@@ -45,9 +45,14 @@ async function registerPack() {
     return { batchId, unitId };
 }
 
-async function ship(from: Client, to: Client, toMsp: string, unitId: string) {
+async function send(from: Client, toMsp: string, unitId: string) {
     const shipmentId = newId('ship');
     await submit(from, 'ShipmentContract', 'TransferMedicine', shipmentId, toMsp, JSON.stringify([unitId]));
+    return shipmentId;
+}
+
+async function ship(from: Client, to: Client, toMsp: string, unitId: string) {
+    const shipmentId = await send(from, toMsp, unitId);
     await submit(to, 'ShipmentContract', 'AcceptShipment', shipmentId);
 }
 
@@ -112,4 +117,29 @@ test('a recalled batch cannot be sold', async () => {
     await submit(manufacturer, 'RecallContract', 'RequestRecall', recallId, batchId, newHash());
     await submit(regulator, 'RecallContract', 'ApproveRecall', recallId);
     await refusedWith(submit(pharmacy, 'VerificationContract', 'RecordSale', unitId), 'RECALLED');
+});
+
+const statusOf = async (unitId: string) =>
+    (await evaluate(regulator, 'VerificationContract', 'VerifyMedicine', unitId)).status as string;
+
+test('a pack recalled in transit cannot be accepted, but can be sent back', async () => {
+    const { batchId, unitId } = await registerPack();
+    const shipmentId = await send(manufacturer, 'DistributorMSP', unitId);
+    const recallId = newId('recall');
+    await submit(manufacturer, 'RecallContract', 'RequestRecall', recallId, batchId, newHash());
+    await submit(regulator, 'RecallContract', 'ApproveRecall', recallId);
+    await refusedWith(submit(distributor, 'ShipmentContract', 'AcceptShipment', shipmentId), 'RECALLED');
+    await submit(distributor, 'ShipmentContract', 'RejectShipment', shipmentId, newHash());
+    strictEqual(await statusOf(unitId), 'REGISTERED');
+});
+
+test('only the sender can cancel a shipment, and the pack can then be shipped again', async () => {
+    const { unitId } = await registerPack();
+    const shipmentId = await send(manufacturer, 'DistributorMSP', unitId);
+    await refusedWith(submit(distributor, 'ShipmentContract', 'CancelShipment', shipmentId, newHash()), 'UNAUTHORISED');
+    await submit(manufacturer, 'ShipmentContract', 'CancelShipment', shipmentId, newHash());
+    strictEqual(await statusOf(unitId), 'REGISTERED');
+    strictEqual((await evaluate(distributor, 'ShipmentContract', 'GetShipment', shipmentId)).status, 'CANCELLED');
+    await ship(manufacturer, distributor, 'DistributorMSP', unitId);
+    strictEqual(await statusOf(unitId), 'AT_DISTRIBUTOR');
 });
