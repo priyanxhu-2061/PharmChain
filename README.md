@@ -40,7 +40,7 @@ There is one orderer, so the network has no fault tolerance for ordering.
 Run these in Ubuntu, from the project folder, without `sudo`.
 
 ```bash
-bash network/install.sh             # once: downloads Fabric tools and images
+bash network/install.sh             # once: downloads Fabric tools (checked by SHA-256) and images
 bash network/network.sh up          # create what is missing and start
 bash network/network.sh deploy      # put the contract on the network
 bash network/network.sh status      # containers and ledger heights
@@ -53,10 +53,12 @@ bash network/network.sh clean       # delete ledgers, keys and passwords
 
 After restarting the computer, start Docker Desktop and run `up` again. It also
 starts the deployed contract. `up` waits until the orderer has elected its leader
-and the peers have found each other, which took up to about half a minute here.
+and the peers have found each other, which took up to about half a minute here,
+and until the deployed contract accepts connections.
 
 `up` creates `network/organizations/` (keys and certificates) and `network/.env`
-(random CA passwords). Both are ignored by Git; never commit or share them.
+(random CA passwords and enrolment secrets). Both are ignored by Git; never commit or
+share them.
 
 To run `peer` commands by hand as one organisation's admin:
 
@@ -70,11 +72,15 @@ peer channel getinfo -c medichannel
 
 `deploy` tests and builds `chaincode/`, then runs it as a service: one container
 for each peer, named `<organisation>-medishield`. The version on the ledger is a
-hash of the built code. Running `deploy` again with unchanged code changes
-nothing; changed code is approved by all four organisations as the next sequence.
+hash of the built code and of the address file's template. Running `deploy` again
+with unchanged code changes nothing; changed code is approved by all four
+organisations as the next sequence.
 
-Three of the four organisations must endorse a change, so the network keeps
-working with one peer stopped and refuses changes with two stopped.
+Three of the four organisations must endorse a change. What is tested: a change
+commits with one other organisation's peer stopped, and two signatures alone are
+refused. This does not mean everything keeps working with a peer down: a client
+connected to the stopped peer cannot work, and with the regulator's peer down
+nothing can be redeemed.
 
 ## Measured
 
@@ -85,18 +91,18 @@ so downloads are not included.
 
 | Step | Time |
 |---|---|
-| `network.sh up` | 13 s (43 s in an earlier run: finding peers varies) |
-| `network.sh deploy` | 35 s |
-| unit tests | 2 s |
-| end-to-end tests (first run, installs their packages) | 59 s |
-| `network.test.sh` | 75 s |
+| `network.sh up` | 41 s (13 s in an earlier run: finding peers varies) |
+| `network.sh deploy` | 37 s |
+| unit tests (114) | 2 s |
+| end-to-end tests (7; first run, installs their packages) | 83 s |
+| `network.test.sh` | 81 s |
 
-One `docker stats --no-stream` reading at 13:18 UTC, just after that sequence,
+One `docker stats --no-stream` reading at 13:39 UTC, just after that sequence,
 with all 14 containers running. Memory use changes with activity and uptime.
 
 | Containers | Memory |
 |---|---|
-| 4 peers | 57 to 63 MiB each |
+| 4 peers | 59 to 65 MiB each |
 | 4 contract services | 28 MiB each |
 | orderer | 17 MiB |
 | 5 certificate authorities | 9 to 11 MiB each |
@@ -112,12 +118,29 @@ with all 14 containers running. Memory use changes with activity and uptime.
   measured here). If `deploy` stops with an error part-way, run it again.
 - All organisations run on one computer, so this shows the rules of the
   network, not the independence of real organisations.
+- Enrolment secrets and CA passwords are passed to the Fabric tools on their
+  command lines, so other users of the same computer can briefly see them.
+- Fabric does not check what a contract container really runs. The version names
+  the code an organisation approved.
+- The contract image starts from `hyperledger/fabric-nodeenv:2.5`, a tag that can
+  move to a newer build.
+- Expiry is judged by the date the client claims for its transaction, in UTC. In
+  Nepal (UTC+05:45) a pack stays saleable until 05:45 on the day after expiry.
+- Expired packs can be shipped but not sold.
 
 ## Likely errors
 
 **Docker is not reachable** (`Docker is not reachable`, or `docker: command not
 found` inside Ubuntu). Start Docker Desktop, check that WSL integration is on for
 Ubuntu-22.04, then close and reopen the Ubuntu window.
+
+**Wrong or Windows Node.js** (`node was not found`, `node ... is too old`, or `a
+path under /mnt/ is a Windows installation`). `deploy` needs a Linux Node.js 22.12
+or newer inside Ubuntu; the Windows one does not work. Do step 4 of the setup,
+open a new window and check that `command -v node npm` shows no `/mnt/` path.
+
+**Older network** (`This network was created by an older version of the project`).
+Run `clean`, then `up` and `deploy`. This erases the ledger.
 
 **Port already in use** (`port is already allocated` or `address already in
 use`). Another program, often another Fabric network, holds one of the ports in
