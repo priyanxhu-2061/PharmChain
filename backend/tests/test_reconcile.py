@@ -30,11 +30,16 @@ def status_is(status: str):
     return lambda call: httpx.Response(200, json={"result": {"status": status}, "txId": None})
 
 
-def each_gateway(maker, regulator):
+def each_gateway(maker, regulator, distributor="NOT_FOUND", pharmacy="NOT_FOUND"):
     """Each is a data hash, a code the gateway refuses with, or "STOPPED"."""
 
     def answer(call):
-        said = {"ManufacturerMSP": maker, "RegulatorMSP": regulator}[call.msp_id]
+        said = {
+            "ManufacturerMSP": maker,
+            "RegulatorMSP": regulator,
+            "DistributorMSP": distributor,
+            "PharmacyMSP": pharmacy,
+        }[call.msp_id]
         if said == "STOPPED":
             raise httpx.ConnectError("refused")
         if said.isupper():
@@ -49,6 +54,7 @@ def world(app, db, ledger, monkeypatch, capsys):
     """Signed-in users, and the command run on the test's session and the fake gateways."""
     maker = make_user(db, MAKER)
     make_user(db, REGULATOR, "RegulatorMSP", "REGULATOR")
+    make_user(db, "clerk@distributor.medishield.example", "DistributorMSP", "DISTRIBUTOR")
     make_user(db, "clerk@pharmacy.medishield.example", "PharmacyMSP", "PHARMACY")
     medicine_id = make_medicine(db, maker.organisation_id).id
     monkeypatch.setattr(reconcile, "Session", lambda engine: nullcontext(db))
@@ -197,6 +203,46 @@ def test_what_the_two_gateways_say_about_a_batch(world, maker, regulator, outcom
     assert world.batches() == ([] if outcome == "FAILED" else [batch_id])
     assert code == (0 if outcome in ("COMMITTED", "FAILED") else 1)
     assert str(batch_id) in output and outcome in output
+    ids_only(output)
+
+
+@pytest.mark.parametrize(
+    "regulator, distributor, pharmacy, outcome",
+    [
+        ("NOT_FOUND", "NOT_FOUND", "NOT_FOUND", "FAILED"),
+        ("NOT_FOUND", "NOT_FOUND", "STOPPED", "FAILED"),
+        ("NOT_FOUND", "STOPPED", "NOT_FOUND", "FAILED"),
+        ("NOT_FOUND", "ORG_NOT_APPROVED", "NOT_FOUND", "FAILED"),
+        # The regulator's word alone removes nothing: its peer may be behind.
+        ("NOT_FOUND", "STOPPED", "STOPPED", "PENDING"),
+        ("NOT_FOUND", "ORG_NOT_APPROVED", "ORG_NOT_APPROVED", "PENDING"),
+        # Any peer that holds the batch counts, with the same comparison of hashes.
+        ("NOT_FOUND", SAME, "NOT_FOUND", "COMMITTED"),
+        ("NOT_FOUND", "NOT_FOUND", SAME, "COMMITTED"),
+        ("STOPPED", "STOPPED", SAME, "COMMITTED"),
+        ("NOT_FOUND", OTHER, "NOT_FOUND", "MISMATCH"),
+        ("NOT_FOUND", SAME, OTHER, "MISMATCH"),
+        # Without the regulator's NOT_FOUND nothing is removed.
+        ("STOPPED", "NOT_FOUND", "NOT_FOUND", "PENDING"),
+    ],
+)
+def test_a_suspended_manufacturer_needs_a_second_witness(
+    world, ledger, regulator, distributor, pharmacy, outcome
+):
+    batch = world.pending_batch()
+    batch_id = batch.id
+    regulator, distributor, pharmacy = (
+        batch.data_hash if a == SAME else a for a in (regulator, distributor, pharmacy)
+    )
+    answer = each_gateway("ORG_NOT_APPROVED", regulator, distributor, pharmacy)
+    code, output = world.run(answer)
+    assert world.row(batch_id).status == ("PENDING" if outcome == "MISMATCH" else outcome)
+    assert world.batches() == ([] if outcome == "FAILED" else [batch_id])
+    assert code == (0 if outcome in ("COMMITTED", "FAILED") else 1)
+    assert str(batch_id) in output and outcome in output
+    assert [c.msp_id for c in ledger.calls] == [
+        "ManufacturerMSP", "RegulatorMSP", "DistributorMSP", "PharmacyMSP",
+    ]  # fmt: skip
     ids_only(output)
 
 
