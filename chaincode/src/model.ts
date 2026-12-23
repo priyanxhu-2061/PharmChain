@@ -7,7 +7,7 @@ export interface Organisation { mspId: string; role: Role; status: OrgStatus; la
 export interface Batch { batchId: string; manufacturerMsp: string; dataHash: string; expiryDate: string; recallStatus: RecallFlag }
 export interface Unit { unitId: string; batchId: string; ownerMsp: string; status: UnitStatus; dataHash: string; currentShipmentId: string }
 export interface Shipment { shipmentId: string; fromMsp: string; toMsp: string; unitIds: string[]; status: 'OPEN' | 'ACCEPTED' | 'REJECTED'; reasonHash: string }
-export interface Recall { recallId: string; batchId: string; requestedBy: string; reasonHash: string; status: 'OPEN' | 'APPROVED' | 'REJECTED' }
+export interface Recall { recallId: string; batchId: string; requestedBy: string; reasonHash: string; rejectionReasonHash: string; status: 'OPEN' | 'APPROVED' | 'REJECTED' }
 
 export const REGULATOR_MSP = 'RegulatorMSP';
 
