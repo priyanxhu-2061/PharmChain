@@ -46,7 +46,7 @@ bash network/network.sh deploy      # put the contract on the network
 bash network/network.sh status      # containers and ledger heights
 (cd chaincode && npm ci && npm test)  # contract unit tests, no network needed
 (cd e2e && npm test)                # contract tests on the running network
-bash network/test/network.test.sh   # checks the network (stops peers, restarts it once)
+bash network/test/network.test.sh   # checks the network (stops and restarts parts of it)
 bash network/network.sh down        # stop; all data is kept
 bash network/network.sh clean       # delete ledgers, keys and passwords
 ```
@@ -78,28 +78,29 @@ working with one peer stopped and refuses changes with two stopped.
 
 ## Measured
 
-One run from nothing (after `clean`), on 2026-12-23, on a cloud Linux container
-with 4 CPUs (Intel Xeon, 2.10 GHz), 15 GB RAM, Ubuntu 24.04 and Docker 29.10.
-Not measured on WSL2. Docker images and the npm cache were already there, so
-downloads are not included.
+One run of the whole sequence from `clean` on 2026-12-23, on a cloud Linux
+container with 4 CPUs (Intel Xeon, 2.10 GHz), 15 GB RAM, Ubuntu 24.04 and Docker
+29.10. Not measured on WSL2. Docker images and the npm cache were already there,
+so downloads are not included.
 
 | Step | Time |
 |---|---|
-| `network.sh up` | 43 s |
+| `network.sh up` | 13 s (43 s in an earlier run: finding peers varies) |
 | `network.sh deploy` | 35 s |
-| unit tests | 1 s |
-| end-to-end tests (first run, installs their packages) | 58 s |
-| `network.test.sh` | 51 s |
+| unit tests | 2 s |
+| end-to-end tests (first run, installs their packages) | 59 s |
+| `network.test.sh` | 75 s |
 
-`docker stats --no-stream` right afterwards, with all 14 containers running:
+One `docker stats --no-stream` reading at 13:18 UTC, just after that sequence,
+with all 14 containers running. Memory use changes with activity and uptime.
 
 | Containers | Memory |
 |---|---|
-| 4 peers | 42 to 57 MiB each |
+| 4 peers | 57 to 63 MiB each |
 | 4 contract services | 28 MiB each |
-| orderer | 18 MiB |
-| 5 certificate authorities | 10 to 11 MiB each |
-| total | about 370 MiB |
+| orderer | 17 MiB |
+| 5 certificate authorities | 9 to 11 MiB each |
+| total | about 420 MiB |
 
 ## Limitations
 

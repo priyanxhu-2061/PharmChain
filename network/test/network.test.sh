@@ -78,29 +78,45 @@ done
 before=$(block_hash)
 [[ -n $before ]] || fail "could not read the block hash"
 
+# data_survived HASH : the newest block and both marker files are still there.
+data_survived() {
+  [[ $(block_hash) == "$1" ]] || fail "the ledger changed after a restart"
+  local marker
+  for marker in "${markers[@]}"; do
+    docker exec "${marker%%:*}" test -f "${marker#*:}" || fail "${marker%%:*} lost its data"
+  done
+}
+
 echo "Restarting the network..."
 bash network/network.sh down >/dev/null 2>&1
 if block_hash >/dev/null 2>&1; then fail "down did not stop the peers"; fi
 [[ -z $(docker ps -q --filter 'name=-medishield$') ]] || fail "down did not stop the chaincode"
 bash network/network.sh up >/dev/null 2>&1 || fail "up after down"
-bash network/network.sh up >/dev/null 2>&1 || fail "second up"
 
-# "up" returns only when the network is usable, so nothing below waits or retries.
+# "up" returns only when the network is usable, so nothing here waits or retries.
+# These run straight after the first "up": later, a missing wait would go unnoticed.
+data_survived "$before"
+out=$(register_batch "after-up-$suffix" "${ORGS[@]}" 2>&1) || fail "a registration failed after up: $out"
 for org in "${ORGS[@]}"; do
   (sees_all_orgs "$org") || fail "after up, the $org peer cannot see all organisations"
-done
-[[ $(block_hash) == "$before" ]] || fail "the ledger changed after a restart"
-for marker in "${markers[@]}"; do
-  docker exec "${marker%%:*}" test -f "${marker#*:}" || fail "${marker%%:*} lost its data"
-  docker exec "${marker%%:*}" rm "${marker#*:}"
-done
-
-# The contract answers on every peer again, and accepts a change.
-for org in "${ORGS[@]}"; do
   use_org "$org"
   query '{"function":"OrganisationContract:GetOrganisation","Args":["RegulatorMSP"]}' >/dev/null ||
     fail "the $org chaincode did not come back"
 done
-out=$(register_batch "after-up-$suffix" "${ORGS[@]}" 2>&1) || fail "a registration failed after up: $out"
+
+# A second "up" on a running network must keep the data too. The registration added a block.
+before=$(block_hash)
+bash network/network.sh up >/dev/null 2>&1 || fail "second up"
+data_survived "$before"
+for marker in "${markers[@]}"; do
+  docker exec "${marker%%:*}" rm "${marker#*:}"
+done
+
+# After a full restart, the wait for the peers can last longer than the orderer's election
+# and so hide a missing wait for the leader. Restarting only the orderer leaves no such cover.
+compose stop orderer >/dev/null 2>&1
+bash network/network.sh up >/dev/null 2>&1 || fail "up after an orderer stop"
+out=$(register_batch "orderer-up-$suffix" "${ORGS[@]}" 2>&1) ||
+  fail "a registration failed after up restarted the orderer: $out"
 
 echo "PASS: ${#ORGS[@]} peers on medichannel, three of four must endorse"
