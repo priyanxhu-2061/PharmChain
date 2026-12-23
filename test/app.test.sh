@@ -16,6 +16,14 @@ for tool in curl openssl python3 script; do
   command -v "$tool" >/dev/null || fail "$tool is missing"
 done
 
+# absent GREP_ARGS... : grep looked, and found nothing. "! grep" would also pass when grep
+# itself fails.
+absent() {
+  local status=0
+  grep "$@" || status=$?
+  [[ $status == 1 ]]
+}
+
 # service NAME : the ID of that container of the application, running or not.
 service() {
   docker ps -aq --filter label=com.docker.compose.project=medishield-app \
@@ -131,10 +139,10 @@ echo "ok: a healthy database on medishield-app only, locked down, with the gener
   cat secrets/db-password secrets/db-app-password
   grep -v '^-----' secrets/token-private.pem
 } >"$tmp/file-secrets"
-grep -q '^$' "$tmp/file-secrets" && fail "an empty line among the secrets would match everything"
+absent -q '^$' "$tmp/file-secrets" || fail "an empty line among the secrets would match everything"
 mapfile -t containers < <(docker ps -aq --filter label=com.docker.compose.project=medishield-app)
 docker inspect "${containers[@]}" >"$tmp/inspect"
-! grep -qF -f "$tmp/file-secrets" "$tmp/inspect" ||
+absent -qF -f "$tmp/file-secrets" "$tmp/inspect" ||
   fail "docker inspect shows a database password or the token key"
 echo "ok: docker inspect shows no database password and no token key"
 
@@ -208,9 +216,12 @@ const msp = org => `${org[0].toUpperCase()}${org.slice(1)}MSP`;
     const key = await importPKCS8(readFileSync("/key.pem", "utf8"), "ES256");
     let failures = 0;
     for (const caller of orgs) {
-        const token = await new SignJWT({ org: msp(caller), role: "admin", admin: true, csrf: randomUUID() })
+        const csrf = randomUUID();
+        const token = await new SignJWT({ org: msp(caller), role: "admin", admin: true, csrf })
             .setProtectedHeader({ alg: "ES256" }).setIssuer("medishield-api").setAudience("medishield")
             .setSubject(randomUUID()).setJti(randomUUID()).setIssuedAt().setExpirationTime("5m").sign(key);
+        // To the file of secrets that the logs are searched for at the end, not to the screen.
+        console.log(`token ${token}\ncsrf ${csrf}`);
         for (const target of orgs) {
             const response = await fetch(`http://gateway-${target}:3000/operations/GetOrganisation`, {
                 method: "POST",
@@ -235,7 +246,7 @@ image=$(inspect manufacturer '{{.Config.Image}}')
 docker run --rm -i --name "$client" --network medishield-app --user "$(id -u):$(id -g)" \
   --read-only --cap-drop ALL \
   -v "$PWD/secrets/token-private.pem:/key.pem:ro" \
-  "$image" node - "${ORGS[@]}" <<<"$calls" || fail "the gateway calls went wrong"
+  "$image" node - "${ORGS[@]}" <<<"$calls" >"$tmp/session-secrets" || fail "the gateway calls went wrong"
 echo "ok: each token works at its own gateway and gives WRONG_ORGANISATION at the other three"
 
 # The API container.
@@ -321,6 +332,11 @@ for org in "${ORGS[@]}"; do
   done
 done
 # Nor to the world outside: no connection by address, and no outside name is looked up.
+# The two settings first, because on a computer without a network the tries below pass anyway.
+[[ $(docker network inspect -f '{{index .Options "com.docker.network.bridge.enable_ip_masquerade"}}' medishield-web) == false ]] ||
+  fail "medishield-web translates addresses, so connections from the API would leave this computer"
+[[ $(docker inspect -f '{{json .HostConfig.Dns}}' "$api") == '["127.0.0.1"]' ]] ||
+  fail "api does not have the DNS setting that stops outside lookups"
 status=0
 docker exec "$api" python -c "$connect" 1.1.1.1 443 || status=$?
 [[ $status == 3 ]] || fail "api can open a connection to the outside (1.1.1.1:443), status $status"
@@ -417,6 +433,8 @@ mfr_email="apitest-mfr-$run@medishield.example"
 pha_email="apitest-pha-$run@medishield.example"
 mfr_password=$(openssl rand -hex 16)
 pha_password=$(openssl rand -hex 16)
+# Noted before they are made, so that an interruption cannot leave an active admin behind.
+test_users=("$mfr_email" "$pha_email")
 printf '%s\n' "$mfr_password" "$pha_password" | docker exec -i "$api" python -c '
 import sys
 from sqlalchemy import select
@@ -437,7 +455,6 @@ with Session(get_engine()) as session:
         audit(session, "user", user.id)
     session.commit()
 ' "$mfr_email" "$pha_email" || fail "could not make the test users"
-test_users=("$mfr_email" "$pha_email")
 
 # field NAME : that field of the last answer.
 field() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$tmp/body" "$1"; }
@@ -445,7 +462,7 @@ field() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.a
 # log_in WHO EMAIL PASSWORD : the cookie is Secure and this is plain HTTP on 127.0.0.1, so
 # curl would not send it back. It is read from Set-Cookie and sent as a header from a file.
 log_in() {
-  local status cookie
+  local status cookie csrf
   printf '{"email":"%s","password":"%s"}' "$2" "$3" >"$tmp/login.json"
   status=$(request -D "$tmp/headers" -o "$tmp/body" -w '%{http_code}' \
     -H 'Content-Type: application/json' --data "@$tmp/login.json" "$API/auth/login")
@@ -455,7 +472,10 @@ log_in() {
     grep -qi "; $flag" <<<"$cookie" || fail "the session cookie is not $flag"
   done
   sed -n 's/^[^=]*=\([^;]*\);.*/\1/p' <<<"$cookie" >"$tmp/$1.token"
-  printf 'Cookie: medishield_session=%s\nX-CSRF-Token: %s\n' "$(<"$tmp/$1.token")" "$(field csrfToken)" >"$tmp/$1.headers"
+  csrf=$(field csrfToken)
+  printf 'Cookie: medishield_session=%s\nX-CSRF-Token: %s\n' "$(<"$tmp/$1.token")" "$csrf" >"$tmp/$1.headers"
+  # Added to, never replaced: a second login must not drop the first token from the search.
+  printf 'token %s\ncsrf %s\n' "$(<"$tmp/$1.token")" "$csrf" >>"$tmp/session-secrets"
 }
 
 # call WHO METHOD PATH [BODY] : prints the status; the answer is left in $tmp/body.
@@ -562,11 +582,10 @@ echo "ok: app.sh reconcile runs and leaves nothing unsettled"
 {
   sed 's/^/file /' "$tmp/file-secrets"
   printf 'password %s\n' "$mfr_password" "$pha_password" "$wrong_password"
-  for who in mfr pha; do
-    printf 'token %s\n' "$(<"$tmp/$who.token")"
-    printf 'csrf %s\n' "$(sed -n 's/^X-CSRF-Token: //p' "$tmp/$who.headers")"
-  done
+  cat "$tmp/session-secrets"
 } >"$tmp/secrets"
+# Four from the temporary client and three logins.
+[[ $(grep -c '^token ' "$tmp/secrets") == 7 ]] || fail "not every token is in the list to search for"
 for project in medishield medishield-app; do
   docker ps -aq --filter "label=com.docker.compose.project=$project"
 done >"$tmp/containers"
@@ -578,10 +597,12 @@ done <"$tmp/containers"
 grep -q 'POST /api/v1/auth/login' "$tmp/logs" || fail "the logs gathered do not even hold the logins"
 while read -r kind value; do
   [[ -n $value ]] || fail "an empty $kind would match everything"
-  ! grep -qF -f <(printf '%s\n' "$value") "$tmp/logs" || fail "a secret ($kind) is in the logs"
+  absent -qF -f <(printf '%s\n' "$value") "$tmp/logs" || fail "a secret ($kind) is in the logs"
 done <"$tmp/secrets"
+# And any other token, such as one that reconcile signs: three parts, the first two JSON.
+absent -qE 'eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' "$tmp/logs" || fail "a token is in the logs"
 # The first passwords are not known here, so their line as app.sh seed prints it is searched.
-! grep -qE 'admin@[a-z]+\.medishield\.example +[A-Za-z0-9_-]{24}' "$tmp/logs" ||
+absent -qE 'admin@[a-z]+\.medishield\.example +[A-Za-z0-9_-]{24}' "$tmp/logs" ||
   fail "a password printed by seed is in the logs"
 echo "ok: the logs of $(wc -l <"$tmp/containers") containers hold no password and no token"
 

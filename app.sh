@@ -107,6 +107,7 @@ create_db_passwords() {
 
 # Starts the database. On its first start only, PostgreSQL needs the owner's password in its
 # environment. "docker inspect" shows that, so the container is then replaced by one without it.
+# A first start interrupted after PG_VERSION is written looks complete; only "clean" repairs it.
 start_db() {
   if ! app_compose run --rm --no-deps --entrypoint test db -f /var/lib/postgresql/data/PG_VERSION; then
     DB_PASSWORD=$(<"$SECRETS/db-password") app_compose up -d --wait --wait-timeout 120 db || return

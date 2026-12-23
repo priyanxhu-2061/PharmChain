@@ -14,7 +14,8 @@ networks:
     name: medishield-app
     internal: true
   # For the API alone, because an internal network cannot publish a port. Without masquerade
-  # its packets to other computers keep a private address, so no answer comes back.
+  # its packets to other computers keep a private address, so no answer comes back and no
+  # connection is made. It does not stop every outgoing packet: one can still leave.
   web:
     name: medishield-web
     driver_opts:

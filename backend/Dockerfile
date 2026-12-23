@@ -24,7 +24,9 @@ COPY --from=build /app/.venv .venv
 COPY alembic.ini ./
 COPY alembic alembic
 COPY app app
-RUN python -m compileall -q app alembic
+# The modes are set here: the files copied keep those of the checkout, which may be readable
+# by their owner only, and then the container's user could not read them.
+RUN chmod -R u=rwX,go=rX alembic.ini alembic app && python -m compileall -q app alembic
 # compose.yaml chooses the user; this is for anyone who runs the image without it.
 USER nobody
 # One process: failed logins are counted in its memory. --no-proxy-headers: without it, a

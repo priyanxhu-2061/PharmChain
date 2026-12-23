@@ -127,32 +127,37 @@ BUILD_CA_CERT=/path/to/certificate.crt bash app.sh up
 
 `seed` creates `admin@<organisation>.medishield.example` for `regulator`,
 `manufacturer`, `distributor` and `pharmacy`, and prints their passwords **once**.
-Write them down. There is no command that shows or resets one: a second `seed`
-changes nothing, and only `clean` (which deletes everything) starts again.
+Write them down. There is no command that shows or resets one, and a second `seed`
+changes nothing. Only `clean` starts again. It deletes the database (every user,
+medicine, batch and audit entry) and keeps the ledger and `secrets/`, so batches
+registered before then stay on the ledger without a database record.
 
 The login cookie is marked `Secure` and the API speaks plain HTTP on this
 computer only, so `curl` does not send the cookie back by itself. Pass it as a
 header from a file, which also keeps it out of the process list:
 
 ```bash
-umask 077 && work=$(mktemp -d) && cd "$work"
+work=$(mktemp -d)   # only you can read a folder that mktemp makes
 read -rsp 'Password: ' p; echo
 printf '{"email":"admin@manufacturer.medishield.example","password":"%s"}' "$p" |
-  curl -sS -D headers.txt -o session.json -H 'Content-Type: application/json' \
-    --data @- http://127.0.0.1:8000/api/v1/auth/login
+  curl --noproxy '*' -sS -D "$work/headers.txt" -o "$work/session.json" \
+    -H 'Content-Type: application/json' --data @- http://127.0.0.1:8000/api/v1/auth/login
 unset p
 printf 'Cookie: %s\nX-CSRF-Token: %s\n' \
-  "$(sed -n 's/^set-cookie: \(medishield_session=[^;]*\).*/\1/Ip' headers.txt)" \
-  "$(python3 -c 'import json; print(json.load(open("session.json"))["csrfToken"])')" > session.txt
-curl -sS -H @session.txt http://127.0.0.1:8000/api/v1/organisations
+  "$(sed -n 's/^set-cookie: \(medishield_session=[^;]*\).*/\1/Ip' "$work/headers.txt")" \
+  "$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["csrfToken"])' "$work/session.json")" \
+  > "$work/session.txt"
+curl --noproxy '*' -sS -H @"$work/session.txt" http://127.0.0.1:8000/api/v1/organisations
 ```
+
+`--noproxy` keeps the password away from a web proxy, if your shell has one set.
 
 A token lasts 15 minutes; log in again after that. Every change needs the
 `X-CSRF-Token` header, and a write to the ledger also needs a header
 `Idempotency-Key` with a new UUID (repeat the same one to retry safely). An admin
 changes a password, their own included, with `PATCH /api/v1/users/{id}` and
 `{"password": "at least 12 characters"}`; their ID is in the answer to
-`/api/v1/auth/me`. Delete the folder `$work` when you are done.
+`/api/v1/auth/me`. When you are done: `rm -rf "$work"`.
 
 | Path under `/api/v1` | Who |
 |---|---|
@@ -180,8 +185,10 @@ PostgreSQL as its `postgres` user.
 The role `medishield_app`, used by the API, `seed` and `reconcile`, reads and
 writes rows. It cannot create, alter or drop tables, and can only add to and read
 the audit log. `medishield-app` has no way in or out of the computer.
-`medishield-web` exists only so that port 8000 can be published on `127.0.0.1`;
-address translation and outside name lookups are off there.
+`medishield-web` exists only so that port 8000 can be published on `127.0.0.1`.
+Address translation and outside name lookups are off there. That stops
+connections to other computers, not every outgoing packet: a packet can still
+leave, with a private address that no reply finds.
 
 `docker inspect` shows a container's environment. The application passes
 passwords as files, with one exception: on the first start of an empty database,
@@ -288,7 +295,8 @@ Application:
   unencrypted PostgreSQL, on one computer. The API is not meant to be reachable
   from another computer.
 - The API cannot open connections to the peers or, as tested on Linux, to the
-  outside. It can still reach this computer through its bridge address, so
+  outside. Packets to the outside are not dropped, though; only replies cannot
+  come back. It can still reach this computer through its bridge address, so
   programs that listen on all interfaces are reachable from it. Docker Desktop
   routes traffic differently, and this block has not been checked there.
 - `reconcile` leaves a row `PENDING` when the ledger cannot prove the outcome,
@@ -300,6 +308,9 @@ Application:
   on could still be committed.
 - `reconcile` asks the manufacturer's and the regulator's peers. If both are
   behind, it can remove a batch that is committed on the ledger.
+- There is no password reset command. An admin can set new passwords for the
+  users of their own organisation; if the only admin's password is lost, only
+  `app.sh clean` helps.
 - The database is not encrypted and has no backup.
 - `network.sh clean` erases the ledger but not the database, so the two then
   disagree. Run `app.sh clean` too.
@@ -342,6 +353,12 @@ above.
 **`The database exists, but .../db-password is missing`**, or the migration fails
 with `password authentication failed`. The files in `secrets/` do not belong to
 this database. Restore them, or run `app.sh clean`, which deletes the database.
+
+**The very first `up` was interrupted**, and now `db` is unhealthy or the
+migration fails (`no pg_hba.conf entry` or `database "medishield" does not
+exist`). PostgreSQL stopped while creating the
+database, but already counts it as created. There is nothing in it yet: run
+`bash app.sh clean`, then `up`.
 
 **Port 8000 or 5433 is taken** (`port is already allocated`). Stop the program
 that holds it (`sudo ss -ltnp | grep -E ':(8000|5433) '`).

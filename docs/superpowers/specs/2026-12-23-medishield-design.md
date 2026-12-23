@@ -110,7 +110,7 @@ Fabric **2.5.17** is chosen over 3.1.6. MediShield needs none of the version 3 a
 | scikit-learn / pandas / NumPy | 1.10 / 3.1 / 2.5 | |
 | React / Vite / Tailwind CSS | 19.3 / 8.4 / 4.3 | |
 
-Exact versions will be locked in `package-lock.json` and `requirements.txt`. The TypeScript compiler version for chaincode will be fixed in Phase 2 after a real build, because contract decorators depend on compiler settings.
+Exact versions will be locked in `package-lock.json` and `uv.lock`. The TypeScript compiler version for chaincode will be fixed in Phase 2 after a real build, because contract decorators depend on compiler settings.
 
 **Windows.** Fabric runs inside WSL2 (Ubuntu) with Docker Desktop integration, which is the path Fabric's own documentation recommends. Keep the repository in the WSL file system.
 
@@ -536,7 +536,7 @@ Phase 2 carries the most technical risk. **If time runs short, cut in this order
 - `RecordSale` reports `NOT_OWNER` when the pharmacy does not hold the unit, to tell this apart from a wrong state.
 - A receiver may accept goods from a sender suspended after dispatch: suspension stops new trade, and these goods are already on the way.
 
-**Changes made in Phase 3 (implementation).** They differ from the approved design and need the project owner's agreement.
+**Changes made in Phase 3 (implementation).** They differ from the approved design. The project owner approved them on 2026-12-23, with the Phase 3 plan that lists them.
 
 1. `users` has `is_admin`. Only an organisation's admin manages its users, since otherwise every user could create users.
 2. There is no `POST /organisations`. `network.sh deploy` already registers and approves all four, so the call could only return `ALREADY_EXISTS`.
