@@ -1,0 +1,519 @@
+# MediShield: Architecture and Design (Phase 1)
+
+Blockchain-Based Medicine Traceability System with Clone Detection
+
+| | |
+|---|---|
+| Status | Approved 2026-12-23. Everything here is **proposed**; nothing is implemented. |
+| Source | The project master prompt. The two project reports were not available, so this document must be reconciled with them (section 16). |
+| Versions checked | 2026-12-23, against npm, PyPI and the Hyperledger repositories |
+
+## 1. Intent, goals and limits
+
+**Intent.** Build a working, defensible prototype that records the movement of medicine packs between organisations and raises evidence-based warnings when a pack identity appears to have been copied.
+
+**Goals**
+
+1. Record registration, transfer, sale, redemption and recall on Hyperledger Fabric, with authorisation enforced in chaincode.
+2. Let a consumer check a pack without an account.
+3. Detect suspected clones using a scratch code, sale status, rules and Isolation Forest.
+4. Measure what each detection mechanism adds, using reproducible simulation.
+
+**Non-goals.** National deployment, integration with real pharmacy systems, payment, prescriptions, cold-chain sensors, location collection, serialised aggregation (cartons and pallets), partial shipment acceptance.
+
+**The project fails, even if it runs, if** it calls a pack "genuine", lets Isolation Forest decide a case alone, or reports results that were not measured.
+
+### What blockchain does and does not protect
+
+| Protects | Does not protect |
+|---|---|
+| Agreed history: a committed record cannot be quietly rewritten by one organisation | The physical medicine inside a pack |
+| Attribution: each transaction is signed by an organisation's certificate | False data entered by an authorised organisation |
+| Detection of changed off-chain records, by comparing hashes | Recovery of changed or deleted off-chain records; that requires backups |
+| Rules on who may change a pack's state | A QR code being photographed and printed on another pack |
+
+## 2. Requirements
+
+### Functional
+
+| ID | Requirement | Module |
+|---|---|---|
+| F1 | Organisations register; the regulator approves or suspends them | M1 |
+| F2 | Users log in and act only within their organisation's role | M1 |
+| F3 | Manufacturers register medicines, batches and units, and print labels | M2 |
+| F4 | Organisations ship, accept and reject units | M3 |
+| F5 | Pharmacies record one sale per unit | M3 |
+| F6 | Manufacturer or regulator requests a recall; regulator approves | M3 |
+| F7 | Consumers scan a QR code, enter a scratch code and receive a clear result | M4 |
+| F8 | The system raises rule warnings and anomaly scores | M5 |
+| F9 | The regulator investigates and records a decision | M5 |
+| F10 | Limited offline check of signed label data | M4 |
+
+### Non-functional
+
+| ID | Requirement |
+|---|---|
+| N1 | Authorisation is checked in both the API and the chaincode |
+| N2 | Private keys, peppers and plaintext scratch codes never enter source control or the ledger |
+| N3 | No personal data on the ledger |
+| N4 | All evaluation runs are reproducible from a recorded seed and configuration |
+| N5 | Latency and throughput are measured and reported; no target is claimed in advance |
+| N6 | Consumer pages work from 375 px width, by keyboard, with text contrast of at least 4.5:1 |
+
+## 3. Problems found in the brief, and corrections
+
+| # | Problem | Correction |
+|---|---|---|
+| 1 | "Already sold" is treated as suspicious, but the pharmacy records the sale before the consumer scans. Every honest buyer would be warned. | Separate `SOLD` from `REDEEMED`. Sold is the expected state. Warn when a code is reused, or used with no sale recorded. |
+| 2 | Consumers have no Fabric identity, yet a redemption must be written to the ledger. | The regulator's gateway submits redemptions as a neutral party. |
+| 3 | `VerifyMedicine` mixes reading and writing. | `VerifyMedicine` is a read-only query. A new `RedeemUnit` performs the one-time write. |
+| 4 | `RegisterOrganisation` suggests a new organisation can join from a web form. Adding a Fabric organisation needs a channel configuration update. | The four organisations are created with the network. The contract controls their business status: pending, approved or suspended. |
+| 5 | A plain SHA-256 hash of a short code can be guessed offline. | Store an HMAC-SHA-256 verifier keyed with a server secret (pepper), off-chain. |
+| 6 | Permanent lockout after wrong codes would let anyone disable a genuine pack. | Temporary cooldown and rate limits; no permanent lock. |
+| 7 | `GetHistoryForKey` is not protected against concurrent changes at commit time, according to the Fabric shim documentation. | Use it only in read-only queries. |
+| 8 | The Fabric transaction timestamp is supplied by the client. | Treat it as claimed time. This limits the strength of the expiry check and must be stated. |
+| 9 | Simulated data written by the same people who write the rules can give inflated scores. | Fix assumptions first, separate tuning from test data, vary the assumptions, and report weak cases (section 12). |
+| 10 | Separate `ownership_transfers` and `pharmacies` tables duplicate the ledger and `organisations`. | Drop both. Read history from the ledger; a pharmacy is an organisation with that role. |
+| 11 | A consumer's phone cannot have cached a pack it has never seen, so cached data alone gives little offline value. | Put a manufacturer-signed label payload inside the QR code. |
+
+## 4. Approaches considered
+
+### 4.1 Application deployment
+
+| Option | Advantage | Disadvantage |
+|---|---|---|
+| **A. One shared API, four gateways (chosen)** | Manageable for a student team; keys remain separated by gateway | The shared API is a trusted component: if compromised, it could issue tokens accepted by any gateway |
+| B. One API, database and gateway per organisation | Closest to a real consortium | Four deployments plus data exchange between them |
+| C. One API and one gateway holding all keys | Simplest | Contradicts the requirement that each organisation controls its own key |
+
+Option A is the choice for this draft. Its weakness must be reported as a limitation, with option B as the future improvement.
+
+### 4.2 Chaincode language
+
+TypeScript is chosen over Go because the gateway is already TypeScript, so the team learns one language for both. Go is also well supported by Fabric, but would add a further language.
+
+### 4.3 Fabric version
+
+Fabric **2.5.17** is chosen over 3.1.6. MediShield needs none of the version 3 additions, such as BFT ordering. The Node chaincode compatibility table states that Fabric 3 continues to use the 2.5 Node chaincode image, so later migration of the contract remains feasible.
+
+## 5. Technology versions
+
+| Component | Version | Constraint found |
+|---|---|---|
+| Hyperledger Fabric | 2.5.17 | Gateway client requires Fabric 2.4 or later |
+| Fabric CA | 1.5.24 | 2.0.0 is still alpha |
+| Node.js (gateway and frontend tooling) | 22 LTS, at least 22.22 | fabric-gateway needs 22.12 or later; react-router 8 needs 22.22 or later |
+| `@hyperledger/fabric-gateway` | 1.13.0 | |
+| `fabric-contract-api`, `fabric-shim` | 2.5.8 | Chaincode image runs Node 22 |
+| Python | 3.12 | scikit-learn 1.10 needs 3.12 or later |
+| FastAPI / SQLAlchemy / Alembic | 0.168 / 2.1 / 1.20 | |
+| scikit-learn / pandas / NumPy | 1.10 / 3.1 / 2.5 | |
+| React / Vite / Tailwind CSS | 19.3 / 8.4 / 4.3 | |
+
+Exact versions will be locked in `package-lock.json` and `requirements.txt`. The TypeScript compiler version for chaincode will be fixed in Phase 2 after a real build, because contract decorators depend on compiler settings.
+
+**Windows.** Fabric runs inside WSL2 (Ubuntu) with Docker Desktop integration, which is the path Fabric's own documentation recommends. Keep the repository in the WSL file system.
+
+## 6. System architecture
+
+```text
+Presentation   React app: regulator | manufacturer | distributor | pharmacy
+               React PWA: consumer verification (no account)
+                               | HTTPS / REST
+Application    FastAPI: auth, catalogue, shipments, verification,
+               rules, Isolation Forest, investigations
+                 |                         | internal REST + user's JWT
+                 | SQL                     v
+                 |          Gateway-REG  Gateway-MFR  Gateway-DST  Gateway-PHA
+Gateway          |          (one org key and certificate in each container)
+                 |                         | gRPC with TLS
+                 v                         v
+Data           PostgreSQL          Fabric channel "medichannel"
+               readable data       4 peer organisations, 1 peer each
+                                   1 ordering organisation (Raft)
+                                   chaincode "medishield"
+```
+
+**Fabric organisations**
+
+| Organisation | MSP ID |
+|---|---|
+| Regulator | `RegulatorMSP` |
+| Manufacturer | `ManufacturerMSP` |
+| Distributor | `DistributorMSP` |
+| Pharmacy | `PharmacyMSP` |
+| Ordering | `OrdererMSP` |
+
+One orderer is enough for a demonstration but gives no fault tolerance. This must be stated.
+
+**Endorsement policy.** A majority of the channel's organisations, that is three of the four. One dishonest organisation therefore cannot commit a change that breaks the contract rules. The cost is that transactions stop if two peers are down.
+
+**Gateway rules**
+
+- Each gateway loads only its own organisation's key, from a read-only mounted file.
+- It verifies the user's JWT itself, using the API's public key, and rejects any token whose organisation is not its own.
+- It exposes a fixed list of named operations, not a general "invoke anything" endpoint.
+- It is reachable only from the internal Docker network.
+
+### Consumer verification sequence
+
+```mermaid
+sequenceDiagram
+  participant C as Consumer PWA
+  participant A as FastAPI
+  participant D as PostgreSQL
+  participant G as Regulator gateway
+  participant F as Fabric
+  C->>A: Signed QR payload
+  A->>A: Check label signature
+  A->>G: VerifyMedicine
+  G->>F: Evaluate query
+  F-->>A: Unit state, hash, recall flag
+  A->>D: Load record, recompute hash, log scan
+  A-->>C: Pack details, ask for scratch code
+  C->>A: Scratch code
+  A->>D: Compare verifier
+  A->>G: RedeemUnit
+  G->>F: Submit transaction
+  F-->>A: Committed or conflict
+  A->>A: Apply rules and anomaly score
+  A-->>C: Result and signed receipt
+```
+
+If two redemptions of one unit arrive together, Fabric's version check at commit lets only one succeed. The API re-reads the state after a conflict and reports the second as already used.
+
+## 7. Data placement
+
+| Data | Fabric | PostgreSQL |
+|---|---|---|
+| Organisation role and status | Authoritative | Contact and display details |
+| Medicine and batch description | Hash only | Full record |
+| Unit owner and state | Authoritative | Rebuildable copy for search |
+| Transfer, sale, redemption, recall | Authoritative, with history | Operational details and transaction ID |
+| Scratch code | Never | HMAC verifier only |
+| Scans, alerts, investigations | Never | Authoritative |
+| User accounts | Never | Authoritative |
+
+**Integrity hash.** Each unit's `dataHash` is SHA-256 over JSON with sorted keys, UTF-8 encoding and no extra whitespace. The fields are the unit ID, medicine code, batch number, manufacture date, expiry date and scratch verifier. Including the verifier means that swapping it in PostgreSQL is detected. The same function and shared test vectors are used everywhere the hash is calculated.
+
+**Consistency between the two stores.** The API writes a `PENDING` row in `blockchain_transactions`, submits to Fabric, then marks the row `COMMITTED` or `FAILED`. A reconciliation command re-reads the ledger for rows left pending. The ledger wins any disagreement.
+
+### Codes and labels
+
+| Item | Design |
+|---|---|
+| Unit ID | 128 random bits from Python `secrets`, encoded in Base32. Not sequential. |
+| Scratch code | 10 characters from a 32-character alphabet without confusing letters, giving 50 bits. Printed as `XXXXX-XXXXX`. |
+| Verifier | HMAC-SHA-256(pepper, unit ID and normalised code), compared in constant time |
+| QR content | HTTPS address whose fragment holds a payload (unit ID, medicine code, batch, expiry) and an ECDSA P-256 signature by the manufacturer's label key |
+| Label key | Separate from the Fabric transaction key. Its public half is stored in the organisation's ledger record. |
+
+Plaintext scratch codes exist only while a label file is generated. The label file is available once and is not stored. If the pepper leaked, a fast attacker could search 50 bits within practical time, so the pepper is a critical secret.
+
+## 8. Smart contract design
+
+### Ledger objects
+
+| Key | Fields |
+|---|---|
+| `ORG~mspId` | role, status, labelPublicKey |
+| `BATCH~batchId` | manufacturerMsp, dataHash, expiryDate, recallStatus (`NONE`, `REQUESTED`, `RECALLED`) |
+| `UNIT~unitId` | batchId, ownerMsp, status, dataHash, currentShipmentId |
+| `SHIP~shipmentId` | fromMsp, toMsp, unitIds, status |
+| `RECALL~recallId` | batchId, requestedBy, reasonHash, status |
+
+Units do not update a counter on their batch, because that shared key would cause conflicts between parallel transactions.
+
+### Unit lifecycle
+
+```mermaid
+stateDiagram-v2
+  [*] --> REGISTERED
+  REGISTERED --> IN_TRANSIT: ship
+  IN_TRANSIT --> AT_DISTRIBUTOR: distributor accepts
+  AT_DISTRIBUTOR --> IN_TRANSIT: ship
+  IN_TRANSIT --> AT_PHARMACY: pharmacy accepts
+  IN_TRANSIT --> REGISTERED: rejected, manufacturer sent
+  IN_TRANSIT --> AT_DISTRIBUTOR: rejected, distributor sent
+  AT_PHARMACY --> SOLD: sale
+  SOLD --> REDEEMED: scratch code accepted
+```
+
+Recall is a batch flag rather than a unit state, so it does not erase where a unit was. The sender remains owner until the receiver accepts.
+
+### Checks common to every function
+
+1. Read the caller's MSP ID from the certificate through `ctx.clientIdentity.getMSPID()`. Never accept it as a parameter.
+2. Load that organisation's ledger record. Except for bootstrap and registration, it must be `APPROVED`.
+3. Validate the format and length of every input.
+4. Failures throw a coded error, so nothing is written.
+
+Common errors: `UNAUTHORISED`, `ORG_NOT_APPROVED`, `INVALID_INPUT`, `NOT_FOUND`.
+
+### Functions that change state
+
+| Function | Purpose | Caller | Inputs | Validation | State change | Event | Specific errors |
+|---|---|---|---|---|---|---|---|
+| `InitLedger` | Create the first approved regulator | `RegulatorMSP` | labelPublicKey (optional) | No regulator record exists | ORG created as `APPROVED` | `LedgerInitialised` | `ALREADY_EXISTS` |
+| `RegisterOrganisation` | Ask to join | The organisation itself | role, labelPublicKey | Role allowed for this MSP; no record exists | ORG created as `PENDING` | `OrganisationRegistered` | `ALREADY_EXISTS`, `ROLE_NOT_ALLOWED` |
+| `ApproveOrganisation` | Permit trading; also reinstates | Regulator | mspId | Target is `PENDING` or `SUSPENDED` | `APPROVED` | `OrganisationApproved` | `INVALID_STATE` |
+| `SuspendOrganisation` | Stop trading | Regulator | mspId | Target is `APPROVED` and not the regulator | `SUSPENDED` | `OrganisationSuspended` | `INVALID_STATE` |
+| `RegisterMedicineBatch` | Record a batch | Manufacturer | batchId, dataHash, expiryDate | ID unused; expiry after claimed time | BATCH created | `BatchRegistered` | `ALREADY_EXISTS`, `INVALID_EXPIRY` |
+| `RegisterMedicineUnits` | Record units in groups | Manufacturer | batchId, list of unitId and dataHash | Caller made the batch; not recalled; IDs unused; group within limit | UNITs created as `REGISTERED` | `UnitsRegistered` | `ALREADY_EXISTS`, `GROUP_TOO_LARGE` |
+| `TransferMedicine` | Create a shipment | Manufacturer or distributor | shipmentId, toMsp, unitIds | Caller owns every unit; correct state; receiver is approved and next in the chain; not recalled | SHIP created; units `IN_TRANSIT` | `ShipmentCreated` | `NOT_OWNER`, `INVALID_ROUTE`, `RECALLED` |
+| `AcceptShipment` | Take ownership | Named receiver | shipmentId | Shipment is open; no unit recalled | Owner and status updated | `ShipmentAccepted` | `INVALID_STATE`, `RECALLED` |
+| `RejectShipment` | Return custody | Named receiver | shipmentId, reasonHash | Shipment is open | Units return to the sender's state | `ShipmentRejected` | `INVALID_STATE` |
+| `RecordSale` | Record one sale | Pharmacy | unitId | Caller owns it; `AT_PHARMACY`; not recalled or expired | `SOLD` | `UnitSold` | `ALREADY_SOLD`, `RECALLED`, `EXPIRED` |
+| `RedeemUnit` | Use the scratch code once | Regulator | unitId | `SOLD`; not recalled | `REDEEMED` | `UnitRedeemed` | `ALREADY_REDEEMED`, `NOT_SOLD` |
+| `RequestRecall` | Start a recall | Batch manufacturer or regulator | recallId, batchId, reasonHash | No open recall for the batch | RECALL `OPEN`; batch `REQUESTED` | `RecallRequested` | `INVALID_STATE` |
+| `ApproveRecall` | Make a recall active | Regulator | recallId | Recall is open | RECALL `APPROVED`; batch `RECALLED` | `RecallApproved` | `INVALID_STATE` |
+| `RejectRecall` | Refuse a recall request | Regulator | recallId, reasonHash | Recall is open | RECALL `REJECTED`; batch `NONE` | `RecallRejected` | `INVALID_STATE` |
+
+`RegisterMedicineUnit` becomes `RegisterMedicineUnits` because one transaction per pack would be needlessly slow. The initial group limit is 100 units, to be adjusted after measurement.
+
+### Read-only functions
+
+| Function | Returns | Caller |
+|---|---|---|
+| `VerifyMedicine(unitId)` | Unit state, hash, expiry and recall status | Any channel member |
+| `GetMedicineHistory(unitId)` | All committed versions with transaction IDs | Any approved organisation |
+| `GetOrganisation(mspId)` | Role, status and label public key | Any channel member |
+
+### Security considerations by group
+
+- **Organisation functions.** The regulator's MSP ID and the MSP-to-role map are constants in the reviewed chaincode, so no request can claim another role.
+- **Registration.** The contract proves who registered a unit, not that the medicine was really made.
+- **Transfer.** Two-step handover prevents an organisation from pushing ownership onto another without consent.
+- **Sale.** The pharmacy could record false sales or omit them. The ledger attributes this but cannot prevent it.
+- **Redemption.** The contract cannot check the scratch code itself. It trusts the regulator's service to have done so, and that trust is attributable to the regulator's certificate.
+- **Recall.** Two steps stop one manufacturer from activating a recall alone. Distribution continues while a request awaits approval, but the consumer sees a caution.
+
+## 9. PostgreSQL design
+
+All primary keys are UUID unless stated. `ts` means `timestamptz`. Every foreign key is indexed.
+
+| Table | Columns (type) | Keys and constraints | Extra indexes |
+|---|---|---|---|
+| `organisations` | id, name varchar(200), role_id, msp_id varchar(64), licence_no varchar(64), address text, contact_email varchar(254), created_at ts | PK id; FK role_id to roles; UNIQUE msp_id, licence_no | |
+| `roles` | id smallint, name varchar(32) | PK id; UNIQUE name | |
+| `users` | id, organisation_id, email varchar(254), password_hash text, is_active bool, created_at ts | PK id; FK organisation_id; UNIQUE email | |
+| `medicines` | id, manufacturer_id, code varchar(64), brand_name varchar(200), generic_name varchar(200), strength varchar(64), dosage_form varchar(64) | PK id; FK manufacturer_id to organisations; UNIQUE (manufacturer_id, code) | generic_name |
+| `medicine_batches` | id, medicine_id, batch_no varchar(64), manufacture_date date, expiry_date date, data_hash char(64) | PK id; FK medicine_id; UNIQUE (medicine_id, batch_no); CHECK expiry after manufacture | expiry_date |
+| `medicine_units` | id, unit_code varchar(32), batch_id, data_hash char(64), owner_id_cache, status_cache varchar(20), synced_at ts | PK id; FK batch_id; FK owner_id_cache to organisations; UNIQUE unit_code | (owner_id_cache, status_cache) |
+| `scratch_verifiers` | unit_id, verifier bytea, key_version smallint | PK and FK unit_id | |
+| `shipments` | id, from_org_id, to_org_id, status varchar(16), note text, created_by, created_at ts, decided_at ts | PK id; FKs to organisations and users; CHECK sender differs from receiver | (to_org_id, status) |
+| `shipment_items` | shipment_id, unit_id | PK (shipment_id, unit_id); both FK | |
+| `sales` | id, unit_id, pharmacy_id, sold_by, sold_at ts | PK id; FKs to units, organisations, users; UNIQUE unit_id | (pharmacy_id, sold_at) |
+| `scan_records` | id bigint, unit_id nullable, submitted_code varchar(64), device_hash char(64) nullable, stage varchar(16), code_result varchar(16), result varchar(32), scanned_at ts | PK id; FK unit_id | (unit_id, scanned_at) |
+| `recalls` | id, batch_id, requested_by_org, reason text, status varchar(16), requested_at ts, approved_at ts | PK id; FKs to batches and organisations | (batch_id, status) |
+| `suspicious_activities` | id, unit_id, rule_code varchar(16) nullable, severity varchar(8), anomaly_score double precision nullable, model_version varchar(32), evidence jsonb, created_at ts | PK id; FK unit_id | (severity, created_at) |
+| `investigations` | id, unit_id, opened_by, status varchar(16), decision varchar(24) nullable, notes text, opened_at ts, closed_at ts | PK id; FKs to units and users | (status, opened_at) |
+| `blockchain_transactions` | id, tx_id varchar(64) nullable, function_name varchar(64), entity_type varchar(32), entity_id varchar(64), idempotency_key uuid, status varchar(12), error_code varchar(48), created_at ts | PK id; UNIQUE tx_id, idempotency_key | (status, created_at) |
+| `audit_logs` | id bigint, user_id nullable, action varchar(64), entity_type varchar(32), entity_id varchar(64), created_at ts | PK id; FK user_id | (user_id, created_at) |
+
+**Relationships.** A role has many organisations; an organisation has many users and medicines; a medicine has many batches; a batch has many units and recalls. A unit has one verifier, at most one sale, and many scans, alerts and investigations. Shipments and units are many-to-many through `shipment_items`.
+
+`owner_id_cache` and `status_cache` are deliberate copies for stock search. They are never used to authorise an action or to produce a consumer result.
+
+## 10. API plan
+
+All paths begin with `/api/v1`.
+
+| Area | Endpoints | Access |
+|---|---|---|
+| Authentication | `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` | Public or signed in |
+| Organisations | `GET, POST /organisations`, `POST /organisations/{id}/approve`, `POST /organisations/{id}/suspend` | Regulator; an organisation submits its own |
+| Users | `GET, POST /users`, `PATCH /users/{id}` | Within own organisation |
+| Medicines | `GET, POST /medicines` | Read all; write manufacturer |
+| Batches | `GET, POST /batches`, `POST /batches/{id}/units`, `POST /batches/{id}/labels` | Manufacturer |
+| Stock and history | `GET /units`, `GET /units/{code}/history` | Own stock; regulator all |
+| Shipments | `GET, POST /shipments`, `POST /shipments/{id}/accept`, `POST /shipments/{id}/reject` | Sender or receiver |
+| Sales | `GET, POST /sales` | Pharmacy |
+| Recalls | `GET, POST /recalls`, `POST /recalls/{id}/approve`, `POST /recalls/{id}/reject` | Manufacturer, regulator |
+| Consumer | `POST /verify/scan`, `POST /verify/redeem`, `GET /verify/offline-bundle` | Public, rate limited |
+| Review | `GET /alerts`, `GET /alerts/{id}`, `GET, POST /investigations`, `PATCH /investigations/{id}` | Regulator |
+
+Label generation and unit registration are one operation: labels are returned in the same response that creates the units, because plaintext codes are not stored. A lost label file therefore requires new units.
+
+**Security controls.** Argon2id password hashes; short-lived JWTs signed with an asymmetric key and held in an `HttpOnly`, `Secure`, `SameSite` cookie, with CSRF protection; Pydantic validation; SQLAlchemy bound parameters; request limits per address and per unit; secrets from environment files excluded by `.gitignore`; audit log entries without secret values. Logout clears the cookie; a copied token remains valid until its short expiry.
+
+## 11. Verification and clone detection
+
+### Consumer results, in order of precedence
+
+| Condition | Result shown |
+|---|---|
+| Bad signature or unknown unit | Not registered |
+| Stored record does not match the ledger hash | Record mismatch: needs review |
+| Batch recalled | Recalled: do not use |
+| Too many attempts | Wait and try again |
+| Wrong scratch code | Scratch code does not match |
+| Right code, no sale recorded | No sale recorded: ask the pharmacy; needs review |
+| Right code, already redeemed, same device receipt | You already checked this pack |
+| Right code, already redeemed, no receipt | Code already used: possible copy |
+| Redeemed now, but a medium or high rule fired | Checks passed, with unusual activity: needs review |
+| Expired | Registered, but expired |
+| All passed | Registered pack: checks passed |
+
+A pack expired at the time of checking always shows the expiry warning, alongside any other result. Every result states that the check covers the pack's identity, not its contents.
+
+**When a genuine buyer is warned.** The receipt prevents a false alarm on a repeat check from the same device. For other cases, the page explains that a warning is not proof, advises against use until checked, and gives a reference number for the pharmacy or regulator.
+
+### Rules
+
+| Code | Condition (initial values) | Severity |
+|---|---|---|
+| R1 | Correct code reused without a matching receipt | High |
+| R2 | Correct code entered while no sale is recorded | High |
+| R3 | Three or more wrong codes in 24 hours | Medium |
+| R4 | Four or more devices for one unit | Medium |
+| R5 | Six or more scans in 10 minutes | Low |
+| R6 | Scan by a different device after redemption | Low |
+
+These values are starting assumptions. They may be tuned only on the tuning dataset.
+
+A device is represented by a random identifier in browser storage, hashed by the server. It resets when storage is cleared, so it is weak evidence. Location is not collected.
+
+### Isolation Forest
+
+- **Features, calculated only from data available at the time of the scan:** total scans, median gap between scans, shortest gap, wrong-code count, distinct devices, scans after redemption, hours since sale, and a flag for missing sale.
+- **Training:** mostly normal simulated behaviour, with a fixed random seed and saved model version.
+- **Use:** the score orders the regulator's queue. It may add a "review" flag. It never sets a consumer result or closes a case by itself.
+- **Why both methods:** rules explain known patterns; the model may surface unusual combinations that no rule describes. Whether it adds value here is a question for the evaluation, not an assumption.
+
+### What cloning looks like to the system
+
+| Attack | Expected behaviour |
+|---|---|
+| Invented serial number | Rejected: not registered or signature invalid |
+| QR copied, no valid scratch code | Code mismatch |
+| QR and code both copied from an opened pack | First redemption passes; later ones are flagged. If the copy is redeemed first, the genuine buyer receives the warning. |
+| Copied pack that nobody scans | Not detected |
+
+### Offline verification
+
+| Check | Online | Offline |
+|---|---|---|
+| Label signed by a known manufacturer | Yes | Yes, with cached public keys |
+| Printed expiry | Yes | Yes, using the device clock |
+| Recall | Current | Only as of the cached list's date |
+| Sale and redemption | Current | No |
+| Scratch code | Yes | No |
+| Copied QR | May be flagged | Cannot be detected |
+
+The offline result is always "Limited check, not current", with the date of the cached data. Codes are never queued for later submission, because the user might mistake a queued code for a completed check.
+
+## 12. Testing and evaluation
+
+### Functional and security tests
+
+| Level | Coverage |
+|---|---|
+| Chaincode unit tests | Every function: allowed caller, wrong role, wrong owner, wrong state, suspended organisation |
+| API tests (pytest) | Permissions, validation, hashing, verifier, rules, result precedence |
+| Integration on real Fabric | Full path from registration to redemption; rejection; recall |
+| Security | Wrong organisation's token at a gateway; bypassing the API with another organisation's certificate; edited PostgreSQL row; duplicate sale; two redemptions at once; code replay; rate limits |
+
+### Clone detection experiment
+
+1. Write and commit the simulation assumptions **before** choosing rule thresholds.
+2. Label each simulated unit as cloned or not. Include awkward normal behaviour: repeat scans, family members, typing errors, cleared browser storage and unrecorded sales.
+3. Generate separate tuning and test data from different seeds.
+4. Compare: (a) serial lookup, (b) rules on scan behaviour, (c) those rules plus Isolation Forest, (d) the full system with scratch and redemption evidence.
+5. For (b) and (c), remove scratch-dependent rules and features. Otherwise the comparison with (d) would be unfair.
+6. Report TP, FP, TN, FN, precision, recall (which is the detection rate), F1 and false alarm rate, as mean and spread over at least 30 seeds, and separately for each attack type.
+7. Repeat with different clone rates, scan rates and probabilities that the attacker knows the code.
+
+Serial lookup cannot detect a copied valid serial by construction, so its low result on that attack is expected and is not a finding. All results describe simulated behaviour and must not be presented as real-world accuracy.
+
+### Performance
+
+Measure registration latency by group size, transfer latency, verification response time, committed transactions per second and detection time, at several concurrency levels. Report median, 95th percentile, sample size, hardware and network configuration.
+
+## 13. User interface
+
+- **Dashboards:** one application shell with a role-specific sidebar, filter bar, data table and detail panel.
+- **Visual style:** plain light surfaces, navy text, blue `#0369A1` actions, Fira Sans, and restrained motion.
+- **Status:** always icon plus text, never colour alone.
+- **Consumer page:** one task per screen: scan, enter code, read result.
+- **Phones:** camera access requires HTTPS outside `localhost`, so the demonstration needs a trusted local certificate or an HTTPS tunnel.
+
+| Role | Pages |
+|---|---|
+| Regulator | Organisations, recalls, alerts, investigations, pack history |
+| Manufacturer | Medicines, batches and labels, shipments, recalls |
+| Distributor | Stock, incoming, outgoing |
+| Pharmacy | Stock, incoming, record sale |
+| Consumer | Verify |
+
+## 14. Folder structure
+
+```text
+medishield/
+  network/            Fabric configuration and start/stop scripts
+  chaincode/          TypeScript contract
+    src/              contracts, models, access checks
+    test/
+  gateway/            TypeScript service, run once per organisation
+    src/
+    test/
+  backend/            FastAPI
+    app/
+      api/            route handlers
+      core/           settings, security, hashing
+      models/         SQLAlchemy models
+      schemas/        Pydantic models
+      services/       business logic, verification, detection
+    alembic/
+    tests/
+  ml/                 simulator, training, evaluation
+    results/          generated output with seed and configuration
+  frontend/           React application and consumer PWA
+    src/
+      features/       one folder per role or task
+      components/
+  docs/               design, report material, diagrams
+  docker-compose.yml
+  .env.example        names only, no values
+```
+
+## 15. Development roadmap
+
+No dates are given, because the deadline, team size and available hours are not known. Each phase ends only when its exit test passes.
+
+| Phase | Work | Exit test |
+|---|---|---|
+| 1. Planning | This document, reconciled with the reports | Supervisor and team approve |
+| 2a. Network | Four organisations and orderer running in WSL2 | A sample transaction is endorsed by three organisations |
+| 2b. Chaincode | Contract and unit tests | Wrong-role and wrong-owner calls fail on the real network |
+| 3. Backend | Database, authentication, one gateway, then four | A user registers a batch through the API; another organisation's token is refused |
+| 4. Traceability | Units, labels, shipments, sale, recall, dashboards | One pack moves from manufacturer to sold |
+| 5. Consumer | PWA, scanning, redemption, offline check | A phone redeems a printed label once; the second attempt is flagged |
+| 6. Detection | Simulator, rules, model, review dashboard | An alert can be investigated and closed |
+| 7. Evaluation | Functional, security, detection and performance runs | Results regenerate from the recorded seeds |
+| 8. Finalisation | Report, diagrams, demonstration, viva preparation | Full rehearsal on the demonstration machine |
+
+Phase 2 carries the most technical risk. **If time runs short, cut in this order:** offline check, dashboard charts, distributor-specific screens. Do not cut chaincode authorisation, one-time redemption or the evaluation.
+
+### Main risks
+
+| Risk | Response |
+|---|---|
+| Fabric setup on Windows consumes time | Use WSL2; start from the official test network, then extend it |
+| Demonstration laptop lacks memory | Test all containers together at the end of Phase 2 |
+| Venue has no internet | Run everything locally; pre-download images |
+| Isolation Forest adds little | Report it honestly; this is a valid finding |
+
+## 16. Open points and author's decisions
+
+**To confirm against the two reports**
+
+1. Do the stated objectives match section 1?
+2. Do the reports name a different Fabric version, contract list or unit lifecycle?
+3. Have the reports already promised location analysis or a particular offline feature?
+
+**Decisions made in this draft, open to change:** shared API with four gateways; Fabric 2.5; TypeScript chaincode; no location collection; majority endorsement; signed QR payload; 10-character scratch code; initial rule thresholds; group limit of 100 units.
+
+**Amendments after approval (Phase 2 planning):** `RejectRecall` was added, because without it a refused request would leave a batch marked `REQUESTED` permanently. Chaincode runs as a service, with one container per organisation, so peers do not need access to the Docker socket and no package download is needed at demonstration time.
+
+**Contribution statement.** MediShield combines established techniques: permissioned ledgers, serialisation, scratch-code authentication and anomaly detection. Its contribution is their integration and a measured comparison of the detection layers. No claim of being first is made.
