@@ -88,6 +88,8 @@ Blockchain-Based Medicine Traceability System with Clone Detection
 
 Option A is the choice for this draft. Its weakness must be reported as a limitation, with option B as the future improvement.
 
+A second limitation follows from passing the user's session token to the gateway. The token includes the `csrf` claim, and a gateway can reach the API. A compromised gateway could therefore act as a user of its own organisation whose request it handled, for up to 15 minutes, including creating a lasting admin if the token is an admin's. A separate token for gateways, which the API itself would refuse, is a future improvement.
+
 ### 4.2 Chaincode language
 
 TypeScript is chosen over Go because the gateway is already TypeScript, so the team learns one language for both. Go is also well supported by Fabric, but would add a further language.
@@ -195,6 +197,18 @@ If two redemptions of one unit arrive together, Fabric's version check at commit
 | User accounts | Never | Authoritative |
 
 **Integrity hash.** Each unit's `dataHash` is SHA-256 over JSON with sorted keys, UTF-8 encoding and no extra whitespace. The fields are the unit ID, medicine code, batch number, manufacture date, expiry date and scratch verifier. Including the verifier means that swapping it in PostgreSQL is detected. The same function and shared test vectors are used everywhere the hash is calculated.
+
+**Batch hash (implemented).** A batch's `dataHash` is computed by `backend/app/core/hashing.py` from exactly these fields, all as text:
+
+| Field | Value |
+|---|---|
+| `batchId` | the batch's UUID, lower case with hyphens |
+| `manufacturerMsp` | the manufacturer's MSP ID |
+| `medicineCode`, `brandName`, `genericName`, `strength`, `dosageForm` | the medicine's `code`, `brand_name`, `generic_name`, `strength` and `dosage_form` |
+| `batchNo` | the batch number |
+| `manufactureDate`, `expiryDate` | `YYYY-MM-DD` |
+
+Each value is normalised to Unicode NFC. The record is then written as compact JSON (keys sorted, no whitespace between tokens, non-ASCII characters written as they are and not as `\u` escapes), encoded as UTF-8 and hashed with SHA-256. The result is 64 lower-case hexadecimal characters. [`docs/hash-vectors.json`](../../hash-vectors.json) gives records with their canonical text and hash.
 
 **Organisation status.** Only the ledger holds it. PostgreSQL has no status column; the API reads the status from the ledger whenever it shows one.
 
@@ -457,9 +471,14 @@ Measure registration latency by group size, transfer latency, verification respo
 
 ## 14. Folder structure
 
+Folders marked "proposed" do not exist yet.
+
 ```text
 medishield/
   network/            Fabric configuration and start/stop scripts
+    configtx/         channel configuration
+    scripts/          steps run by network.sh
+    test/             network checks
   chaincode/          TypeScript contract
     src/              contracts, models, access checks
     test/
@@ -469,20 +488,23 @@ medishield/
   backend/            FastAPI
     app/
       api/            route handlers
-      core/           settings, security, hashing
+      core/           settings, database, security, hashing, errors
       models/         SQLAlchemy models
       schemas/        Pydantic models
-      services/       business logic, verification, detection
-    alembic/
+      services/       business logic
+    alembic/          database migrations
     tests/
-  ml/                 simulator, training, evaluation
+  e2e/                contract tests on the running network
+  test/               checks of the running system
+  docs/               design, plans, hash test vectors
+  ml/                 proposed: simulator, training, evaluation
     results/          generated output with seed and configuration
-  frontend/           React application and consumer PWA
+  frontend/           proposed: React application and consumer PWA
     src/
       features/       one folder per role or task
       components/
-  docs/               design, report material, diagrams
-  docker-compose.yml
+  compose.yaml        database, API and gateways (Fabric has network/compose.yaml)
+  app.sh              starts and stops the application
   .env.example        names only, no values
 ```
 
@@ -549,7 +571,7 @@ The API, the seed command and reconciliation connect to PostgreSQL as a role tha
 
 **Reconciliation as implemented.** The command examines rows that have been `PENDING` for more than five minutes and settles one only when the ledger proves the outcome. Otherwise the row stays `PENDING` and the command exits with status 1.
 
-- *Batches.* The manufacturer's and the regulator's peers are both asked. A record with a different hash is reported and nothing is changed. A record with the same hash gives `COMMITTED`. The row becomes `FAILED`, and the batch is removed, only if the regulator's peer reports `NOT_FOUND` and the manufacturer's reports `NOT_FOUND` or `ORG_NOT_APPROVED`.
+- *Batches.* The manufacturer's and the regulator's peers are both asked. If the manufacturer's answer is `ORG_NOT_APPROVED`, the distributor's and then the pharmacy's peers are asked too. A record with a different hash, from any of them, is reported and nothing is changed. Otherwise a record with the same hash gives `COMMITTED`. The row becomes `FAILED`, and the batch is removed, only if the regulator's peer reports `NOT_FOUND` and so does the manufacturer's or, when that one answered `ORG_NOT_APPROVED`, the distributor's or the pharmacy's.
 - *Approval and suspension.* The row stays `PENDING` if another change for that organisation is pending, or was committed within five minutes of it, because request time does not give ledger order. The state after the change is taken from the next committed change or, if there is none, from two peers that both answer and agree. A state that contradicts the change gives `FAILED`. A consistent state gives `COMMITTED` only if the preceding committed change was not of the same kind and either the row has a transaction ID or the preceding change was the opposite one.
 
 **Contribution statement.** MediShield combines established techniques: permissioned ledgers, serialisation, scratch-code authentication and anomaly detection. Its contribution is their integration and a measured comparison of the detection layers. No claim of being first is made.
