@@ -1,3 +1,4 @@
+import json
 import uuid
 
 import pytest
@@ -5,7 +6,7 @@ from conftest import browser, log_in, make_user
 from sqlalchemy import select
 
 from app.core.hashing import integrity_hash
-from app.models import AuditLog, Medicine
+from app.models import AuditLog, Medicine, MedicineBatch
 
 MAKER = "clerk@manufacturer.medishield.example"
 MEDICINES = "/api/v1/medicines"
@@ -133,3 +134,47 @@ def test_a_name_with_joiners_is_kept_and_hashed_as_it_is(maker, db, ledger):
     )
     (call,) = ledger.calls
     assert call.args["dataHash"] == expected == batch.json()["dataHash"]
+
+
+def send(client, url: str, payload: dict, **headers):
+    # ensure_ascii writes half a character pair as an escape; the client cannot encode it.
+    return client.post(
+        url,
+        content=json.dumps(payload),
+        headers={"content-type": "application/json"} | headers,
+    )
+
+
+# Zero-width space, right-to-left override, byte order mark, soft hyphen, half a character pair.
+INVISIBLE = ["\u200b", "\u202e", "\ufeff", "\u00ad", "\ud800"]
+NAMES = ["brandName", "genericName", "strength", "dosageForm"]
+
+
+@pytest.mark.parametrize("field", NAMES)
+@pytest.mark.parametrize("value", [*(f"Cal{c}mol" for c in INVISIBLE), "\u200d", "\u200c \u200d"])
+def test_a_name_refuses_what_cannot_be_seen(maker, db, field, value):
+    response = send(maker, MEDICINES, NEW | {field: value})
+    assert (response.status_code, response.json()["code"]) == (400, "INVALID_INPUT")
+    assert db.scalars(select(Medicine)).all() == []
+
+
+# A code or a batch number has no use for joiners or line separators either.
+@pytest.mark.parametrize("character", [*INVISIBLE, "\u200c", "\u200d", "\u2028", "\u2029"])
+def test_a_code_and_a_batch_number_refuse_every_invisible_character(maker, db, ledger, character):
+    response = send(maker, MEDICINES, NEW | {"code": f"PCM{character}-500"})
+    assert response.status_code == 400 and db.scalars(select(Medicine)).all() == []
+    medicine_id = maker.post(MEDICINES, json=NEW).json()["id"]
+    response = send(
+        maker,
+        "/api/v1/batches",
+        {
+            "medicineId": medicine_id,
+            # At the end, where it looks exactly like "B-1".
+            "batchNo": f"B-1{character}",
+            "manufactureDate": "2026-01-31",
+            "expiryDate": "2028-01-31",
+        },
+        **{"Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert (response.status_code, response.json()["code"]) == (400, "INVALID_INPUT")
+    assert db.scalars(select(MedicineBatch)).all() == [] and ledger.calls == []

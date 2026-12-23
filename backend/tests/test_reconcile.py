@@ -260,10 +260,10 @@ def test_an_endorsed_change_is_settled_from_the_status(
     code, output = world.run(status_is(ledger_status))
     assert code == 0
     assert world.row(target).status == outcome
-    (call,) = ledger.calls
-    assert (call.msp_id, call.operation, call.args) == (
-        "RegulatorMSP", "GetOrganisation", {"mspId": "PharmacyMSP"},
-    )  # fmt: skip
+    assert [(c.msp_id, c.operation, c.args) for c in ledger.calls] == [
+        ("RegulatorMSP", "GetOrganisation", {"mspId": "PharmacyMSP"}),
+        ("ManufacturerMSP", "GetOrganisation", {"mspId": "PharmacyMSP"}),
+    ]
     assert target in output and outcome in output
 
 
@@ -289,6 +289,86 @@ def test_without_a_transaction_id_the_change_before_is_the_evidence(world, actio
     assert code == (1 if outcome == "PENDING" else 0)
     if outcome == "PENDING":
         assert str(row_id) in output and "cannot tell" in output
+
+
+@pytest.mark.parametrize("minutes_after", [-4, -1, 1, 4])
+@pytest.mark.parametrize("status", ["APPROVED", "SUSPENDED"])
+def test_changes_made_close_together_are_left_to_an_operator(world, minutes_after, status):
+    # They may have overlapped, and the rows are in request order, not in the ledger's.
+    target = world.target()
+    row_id = world.change(target, "approve", 20, status="PENDING", tx_id="tx-lost")
+    world.change(target, "suspend", 20 - minutes_after)
+    code, output = world.run(status_is(status))
+    assert code == 1 and world.status(row_id) == "PENDING"
+    assert "within 5 minutes" in output and str(row_id) in output
+
+
+@pytest.mark.parametrize("status, outcome", [("APPROVED", "PENDING"), ("SUSPENDED", "FAILED")])
+def test_after_the_same_change_a_transaction_id_is_no_proof(world, status, outcome):
+    # Both may have been endorsed, and only the first one committed.
+    target = world.target()
+    world.change(target, "approve", 30)
+    row_id = world.change(target, "approve", 10, status="PENDING", tx_id="tx-lost")
+    world.run(status_is(status))
+    assert world.status(row_id) == outcome
+
+
+def status_from_each(regulator: str, maker: str):
+    def answer(call):
+        said = {"RegulatorMSP": regulator, "ManufacturerMSP": maker}[call.msp_id]
+        if said == "STOPPED":
+            raise httpx.ConnectError("refused")
+        if said == "NOT_FOUND":
+            return refusal(404, said)(call)
+        return status_is(said)(call)
+
+    return answer
+
+
+@pytest.mark.parametrize(
+    "regulator, maker",
+    [
+        ("APPROVED", "SUSPENDED"),
+        ("SUSPENDED", "APPROVED"),
+        ("APPROVED", "STOPPED"),
+        ("STOPPED", "APPROVED"),
+        ("APPROVED", "NOT_FOUND"),
+        ("STOPPED", "STOPPED"),
+    ],
+)
+def test_one_peer_alone_does_not_decide_the_status(world, regulator, maker):
+    target = world.pending_change("approve")
+    code, output = world.run(status_from_each(regulator, maker))
+    assert code == 1 and world.row(target).status == "PENDING"
+    assert target in output
+
+
+def test_a_later_change_settles_without_the_ledger(world):
+    target = world.target()
+    row_id = world.change(target, "approve", 30, status="PENDING", tx_id="tx-lost")
+    world.change(target, "suspend", 20)
+    assert world.run(status_from_each("STOPPED", "STOPPED"))[0] == 0
+    assert world.status(row_id) == "COMMITTED"
+
+
+@pytest.mark.parametrize("applied", [False, True])
+def test_after_a_database_error_the_outcome_is_not_claimed(world, db, monkeypatch, applied):
+    batch = world.pending_batch()
+    batch_id, data_hash = batch.id, batch.data_hash
+    settle = service.settle
+
+    def broken(*args, **kwargs):
+        if applied:
+            settle(*args, **kwargs)  # committed, and then the connection is lost
+        raise OperationalError("COMMIT", {}, Exception("secret detail"))
+
+    monkeypatch.setattr(service, "settle", broken)
+    code, output = world.run(on_ledger(data_hash))
+    assert code == 1
+    assert "not confirmed" in output and "run the command again" in output
+    assert "OperationalError" in output
+    assert "still PENDING" not in output and "secret detail" not in output
+    assert world.row(batch_id).status == ("COMMITTED" if applied else "PENDING")
 
 
 def test_a_lost_approval_followed_by_a_suspension_was_committed(world):
@@ -320,8 +400,6 @@ def test_the_first_later_change_counts_not_the_status_of_today(world, action, ou
 @pytest.mark.parametrize("earlier", [False, True])
 def test_a_refused_approval_that_was_not_recorded_is_never_committed(world, monkeypatch, earlier):
     target = world.target()
-    if earlier:
-        world.change(target, "approve", 30)
 
     def broken(*args, **kwargs):
         raise OperationalError("UPDATE", {}, Exception("gone"))
@@ -329,6 +407,9 @@ def test_a_refused_approval_that_was_not_recorded_is_never_committed(world, monk
     with monkeypatch.context() as patch:
         patch.setattr(service, "settle", broken)
         world.pending_change("approve", answer=refusal(409, "INVALID_STATE"))
+    if earlier:
+        # Written afterwards: pending_change ages every row of the organisation.
+        world.change(target, "approve", 30)
     code, output = world.run(status_is("APPROVED"))
     assert code == 1 and "cannot tell" in output
     statuses = [row.status for row in world.rows(target)]
@@ -437,8 +518,8 @@ def test_no_connection_is_held_while_the_gateway_is_asked(live, capsys, monkeypa
         )
     )
     assert reconcile.main() == 0
-    # Two writes, three organisations in the list, one status and two batch reads.
-    assert in_use == [0] * 8
+    # Two writes, three organisations in the list, two status and two batch reads.
+    assert in_use == [0] * 9
 
 
 def test_the_token_carries_every_claim_the_gateway_requires(world, ledger):

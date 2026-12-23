@@ -424,9 +424,16 @@ def test_a_batch_without_a_gateway_leaves_nothing_pending(rival, db, ledger):
     assert ledger.calls == []
 
 
-def test_a_commit_that_finds_its_row_failed_is_not_reported_as_nothing_written(
-    live_maker, engine, caplog
-):
+CHECK = {
+    "code": "OPERATOR_CHECK_NEEDED",
+    "message": "the ledger holds this transaction but our record says it failed; "
+    "an operator must check",
+}
+
+
+@pytest.fixture
+def failed_meanwhile(live_maker, engine):
+    """The row is marked FAILED while Fabric is committing. Returns a function that registers."""
     app, fake, db, client, new = live_maker
 
     def failed_by_someone_else(call):
@@ -438,15 +445,38 @@ def test_a_commit_that_finds_its_row_failed_is_not_reported_as_nothing_written(
         return fake.succeed(call)
 
     fake.answer = failed_by_someone_else
-    response = client.post(BATCHES, json=new, headers=key())
-    assert response.status_code == 500
-    assert response.json() == {
-        "code": "OPERATOR_CHECK_NEEDED",
-        "message": "the ledger holds this transaction but our record says it failed; "
-        "an operator must check",
-    }
+    headers = key()
+    return lambda: client.post(BATCHES, json=new, headers=headers), fake, db
+
+
+def test_a_commit_that_finds_its_row_failed_is_not_reported_as_nothing_written(
+    failed_meanwhile, caplog
+):
+    post, fake, db = failed_meanwhile
+    first = post()
+    assert (first.status_code, first.json()) == (500, CHECK)
     (record,) = [each for each in caplog.records if each.levelname == "ERROR"]
     assert "tx-1" in record.getMessage()
+    # And so is every repeat of the key.
+    again = post()
+    assert (again.status_code, again.json()) == (500, CHECK)
+    assert len(fake.calls) == 1
+    _, (row,) = rows(db)
+    assert (row.status, row.error_code, row.tx_id) == ("FAILED", "OPERATOR_CHECK_NEEDED", "tx-1")
+
+
+def test_the_warning_is_given_even_if_it_cannot_be_recorded(failed_meanwhile, monkeypatch, caplog):
+    post, fake, db = failed_meanwhile
+
+    def broken(*args, **kwargs):
+        raise OperationalError("UPDATE", {}, Exception("gone"))
+
+    monkeypatch.setattr(service, "mark_for_operator", broken)
+    response = post()
+    assert (response.status_code, response.json()) == (500, CHECK)
+    assert "OperationalError" in caplog.text
+    _, (row,) = rows(db)
+    assert (row.status, row.error_code) == ("FAILED", "NOT_ON_LEDGER")
 
 
 def test_a_repeat_whose_batch_has_just_been_removed_gets_the_failure(

@@ -10,12 +10,29 @@ from pydantic import AfterValidator, BeforeValidator, StringConstraints, model_v
 
 from app.schemas.auth import Input, Output
 
+# Unicode categories: Cc control, Cs half a character pair, Cf invisible formatting, Zl and Zp
+# line and paragraph separators. PostgreSQL cannot store a zero byte, and an invisible character
+# makes two values look the same.
+NOT_IN_A_CODE = {"Cc", "Cs", "Cf", "Zl", "Zp"}
+# The zero-width non-joiner and joiner: Devanagari chooses the form of a letter with them.
+JOINERS = {"\u200c", "\u200d"}
 
-def storable(value: str) -> str:
-    # Refuses control characters (PostgreSQL cannot store a zero byte) and half a character
-    # pair. Nothing else: Devanagari needs the zero-width joiner and non-joiner.
-    if any(unicodedata.category(character) in ("Cc", "Cs") for character in value):
-        raise ValueError("control characters")
+
+def a_code(value: object) -> object:
+    # Runs before the trimming, which would quietly drop a separator at either end.
+    if isinstance(value, str) and any(unicodedata.category(c) in NOT_IN_A_CODE for c in value):
+        raise ValueError("characters that cannot be seen")
+    return value
+
+
+def a_name(value: str) -> str:
+    for character in value:
+        category = unicodedata.category(character)
+        if category in ("Cc", "Cs") or (category == "Cf" and character not in JOINERS):
+            raise ValueError("characters that cannot be seen")
+    # Not only spaces (Z) and characters that show nothing (C).
+    if all(unicodedata.category(character)[0] in "ZC" for character in value):
+        raise ValueError("nothing to see")
     return value
 
 
@@ -26,10 +43,13 @@ def written_out(value: object) -> object:
     return value
 
 
-def text(length: int):
+def text(length: int, check: BeforeValidator | AfterValidator):
     """Trimmed, not empty, and no longer than its column."""
     limits = StringConstraints(strip_whitespace=True, min_length=1, max_length=length)
-    return Annotated[str, limits, AfterValidator(storable)]
+    return Annotated[str, limits, check]
+
+
+Code = text(64, BeforeValidator(a_code))
 
 
 Day = Annotated[date, BeforeValidator(written_out)]
@@ -37,11 +57,11 @@ Day = Annotated[date, BeforeValidator(written_out)]
 
 class MedicineCreate(Input):
     # No manufacturer: it is always the user's own organisation.
-    code: text(64)
-    brand_name: text(200)
-    generic_name: text(200)
-    strength: text(64)
-    dosage_form: text(64)
+    code: Code
+    brand_name: text(200, AfterValidator(a_name))
+    generic_name: text(200, AfterValidator(a_name))
+    strength: text(64, AfterValidator(a_name))
+    dosage_form: text(64, AfterValidator(a_name))
 
 
 class MedicineOut(Output):
@@ -56,7 +76,7 @@ class MedicineOut(Output):
 
 class BatchCreate(Input):
     medicine_id: uuid.UUID
-    batch_no: text(64)
+    batch_no: Code
     manufacture_date: Day
     expiry_date: Day
 

@@ -36,9 +36,18 @@ STATUS = {
     "INVALID_INPUT": 400, "INVALID_EXPIRY": 400, "GROUP_TOO_LARGE": 400,
     "LEDGER_UNAVAILABLE": 503,
     "GATEWAY_ERROR": 502,
+    "OPERATOR_CHECK_NEEDED": 500,
 }  # fmt: skip
 # Set by the reconcile command on a row that the ledger does not hold.
 NOT_ON_LEDGER = "NOT_ON_LEDGER"
+# Fabric committed a transaction that our row, already FAILED, says did not happen.
+OPERATOR_CHECK_NEEDED = "OPERATOR_CHECK_NEEDED"
+MESSAGES = {
+    # The reconcile command's finding, not a refusal the request itself met.
+    NOT_ON_LEDGER: "the ledger did not hold this transaction when checked",
+    OPERATOR_CHECK_NEEDED: "the ledger holds this transaction but our record says it failed; "
+    "an operator must check",
+}
 UNAVAILABLE_MESSAGE = "the ledger could not process the request; nothing was written"
 
 
@@ -70,12 +79,9 @@ def stored_key(actor: CurrentUser, key: uuid.UUID) -> uuid.UUID:
 
 
 def raise_if_failed(row: BlockchainTransaction) -> None:
-    if row.status != "FAILED":
-        return
-    if row.error_code == NOT_ON_LEDGER:
-        # The reconcile command's finding, not a refusal the request itself met.
-        raise failure(row.error_code, "the ledger did not hold this transaction when checked")
-    raise failure(row.error_code)
+    if row.status == "FAILED":
+        message = MESSAGES.get(row.error_code)
+        raise failure(row.error_code, message) if message else failure(row.error_code)
 
 
 def recorded(row: BlockchainTransaction, request_hash: str) -> Outcome:
@@ -114,6 +120,20 @@ def settle(
         session.execute(delete(MedicineBatch).where(MedicineBatch.id == uuid.UUID(entity_id)))
     session.commit()
     return changed is not None
+
+
+def mark_for_operator(session: Session, row_id: uuid.UUID, tx_id: str) -> None:
+    """The one correction of a settled row, so that a repeated request is warned too."""
+    session.execute(
+        update(BlockchainTransaction)
+        .where(
+            BlockchainTransaction.id == row_id,
+            BlockchainTransaction.status == "FAILED",
+            BlockchainTransaction.error_code == NOT_ON_LEDGER,
+        )
+        .values(error_code=OPERATOR_CHECK_NEEDED, tx_id=tx_id)
+    )
+    session.commit()
 
 
 def submit(
@@ -185,12 +205,13 @@ def submit(
             if status == "COMMITTED" and row.status == "FAILED":
                 # Our record is wrong: the caller must not hear that nothing was written.
                 log.error("transaction %s is on the ledger (%s) but FAILED here", row_id, tx_id)
-                raise ApiError(
-                    500,
-                    "OPERATOR_CHECK_NEEDED",
-                    "the ledger holds this transaction but our record says it failed; "
-                    "an operator must check",
-                )
+                try:
+                    mark_for_operator(session, row_id, tx_id)
+                except SQLAlchemyError as fault:
+                    # The caller must be warned all the same.
+                    log.error("transaction %s not marked: %s", row_id, type(fault).__name__)
+                    session.rollback()
+                raise failure(OPERATOR_CHECK_NEEDED, MESSAGES[OPERATOR_CHECK_NEEDED])
             return recorded(row, request_hash)
     except SQLAlchemyError as fault:
         # The row stays PENDING for the reconcile command. After a commit on Fabric the caller

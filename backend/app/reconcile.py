@@ -13,6 +13,7 @@ import uuid
 from datetime import timedelta
 
 from sqlalchemy import Row, func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core import security
@@ -43,10 +44,10 @@ def read(gateway: GatewayClient, account: Row, operation: str, args: dict) -> di
     return gateway.call(account.msp_id, token, operation, args).result
 
 
-def batch_on(gateway: GatewayClient, account: Row, batch_id: str) -> dict | str:
-    """The batch as this gateway's peer has it, or the reason it gave none."""
+def answer_of(gateway: GatewayClient, account: Row, operation: str, args: dict) -> dict | str:
+    """What this gateway's peer holds, or the reason it gave nothing."""
     try:
-        return read(gateway, account, "GetBatch", {"batchId": batch_id})
+        return read(gateway, account, operation, args)
     except LedgerRefused as refused:
         return refused.code
     except LedgerUnavailable:
@@ -67,8 +68,9 @@ def check_batch(session: Session, gateway: GatewayClient, row: Row) -> str | Non
     session.rollback()  # no transaction while the gateways are asked
 
     # Both are asked: one peer may be behind, and a batch removed wrongly cannot be brought back.
-    said_maker = batch_on(gateway, maker, row.entity_id)
-    said_regulator = batch_on(gateway, regulator, row.entity_id)
+    args = {"batchId": row.entity_id}
+    said_maker = answer_of(gateway, maker, "GetBatch", args)
+    said_regulator = answer_of(gateway, regulator, "GetBatch", args)
     found = [said for said in (said_maker, said_regulator) if isinstance(said, dict)]
     if any(said["dataHash"] != batch.data_hash for said in found):
         raise Unsettled("MISMATCH, the ledger holds another hash. Nothing was changed.")
@@ -87,6 +89,7 @@ def check_organisation(session: Session, gateway: GatewayClient, row: Row) -> st
     is. So the two must alternate, and from one change we know the state just before it.
     """
     regulator = session.execute(accounts().where(Role.name == "REGULATOR")).one()
+    maker = session.execute(accounts().where(Role.name == "MANUFACTURER")).one()
     target = session.execute(
         accounts().where(Organisation.id == uuid.UUID(row.entity_id))
     ).one_or_none()
@@ -96,7 +99,11 @@ def check_organisation(session: Session, gateway: GatewayClient, row: Row) -> st
 
     # The ledger first, our records second: any change the ledger already shows has its row by
     # the time the records are read.
-    status = read(gateway, regulator, "GetOrganisation", {"mspId": target.msp_id})["status"]
+    # Two peers are asked, because one may be behind.
+    said = [
+        answer_of(gateway, account, "GetOrganisation", {"mspId": target.msp_id})
+        for account in (regulator, maker)
+    ]
     others = session.execute(
         select(
             BlockchainTransaction.function_name,
@@ -114,6 +121,13 @@ def check_organisation(session: Session, gateway: GatewayClient, row: Row) -> st
     if any(other.status == "PENDING" for other in others):
         raise Unsettled("another change for this organisation is pending too")
     committed = [other for other in others if other.status == "COMMITTED"]
+    # Requests made close together may have overlapped, and "created_at" is the order of the
+    # requests, not of the ledger.
+    if any(abs(other.created_at - row.created_at) <= MIN_AGE for other in committed):
+        raise Unsettled(
+            "another change was made within 5 minutes of it, so their order on the ledger is "
+            "not known; an operator must check"
+        )
     later = [other for other in committed if other.created_at > row.created_at]
     before = [other for other in committed if other.created_at < row.created_at]
 
@@ -122,13 +136,20 @@ def check_organisation(session: Session, gateway: GatewayClient, row: Row) -> st
         suspended_next = later[0].function_name == "SuspendOrganisation"
         state = "APPROVED" if suspended_next else "not APPROVED"
     else:
-        state = status
+        states = [each["status"] if isinstance(each, dict) else each for each in said]
+        if not all(isinstance(each, dict) for each in said) or states[0] != states[1]:
+            raise Unsettled(
+                f"the regulator's gateway: {states[0]}, the manufacturer's: {states[1]}"
+            )
+        state = states[0]
     wanted = EXPECTED[row.function_name]
     if not (state == wanted or (state == "not APPROVED" and wanted == "SUSPENDED")):
         return "FAILED"
     # The state is right, but it may have been so already. A transaction ID means that the peers
-    # endorsed this change, and the opposite change before it means the same.
-    if row.tx_id or (before and before[-1].function_name != row.function_name):
+    # endorsed this change, and the opposite change before it means the same. Not so after the
+    # same change: both may have been endorsed, and only the earlier one committed.
+    previous = before[-1].function_name if before else None
+    if previous != row.function_name and (row.tx_id or previous):
         return "COMMITTED"
     raise Unsettled("the records cannot tell whether it happened; an operator must check")
 
@@ -185,6 +206,10 @@ def reconcile(session: Session, gateway: GatewayClient) -> int:
             print(f"{what}: still PENDING: the ledger could not be reached")
         except LedgerRefused as refused:
             print(f"{what}: still PENDING: the ledger answered {refused.code}")
+        except SQLAlchemyError as error:
+            # A commit may have been applied before the error, so nothing is claimed.
+            name = type(error).__name__
+            print(f"{what}: outcome not confirmed ({name}); run the command again")
         except Exception as error:
             # The class name only: a message could quote data.
             print(f"{what}: still PENDING: {type(error).__name__}")
