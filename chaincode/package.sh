@@ -4,6 +4,8 @@
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")"
+connection=${1:?usage: package.sh CONNECTION_TEMPLATE}
+bash ../network/scripts/check-node.sh
 
 npm ci --no-audit --no-fund
 npm test
@@ -18,7 +20,12 @@ cp -r dist package.json package-lock.json build/image/
 
 # With chaincode as a service, the Fabric package holds only an address. The code's
 # hash is therefore the version, so that approving a version means approving this code.
-# It covers our compiled files and the exact dependency versions, in a fixed order.
-(cd build/image && find dist package-lock.json -type f | LC_ALL=C sort | xargs sha256sum) |
-  sha256sum | cut -c1-12 >build/version
+# The version names the code an organisation approved; Fabric does not check what the
+# container really runs.
+# It covers our compiled files, the exact dependency versions, in a fixed order, and the
+# template of the address file.
+{
+  (cd build/image && find dist package-lock.json -type f | LC_ALL=C sort | xargs sha256sum)
+  echo "$connection"
+} | sha256sum | cut -c1-12 >build/version
 echo "Contract version $(cat build/version)"

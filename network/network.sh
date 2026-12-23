@@ -4,19 +4,36 @@ set -euo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/orgs.sh"
 
-# One random password and enrolment secret for each CA, made only once.
-create_passwords() {
-  [[ -f "$NETWORK_DIR/.env" ]] && return 0
+# The names network/.env holds: a password for each CA, and a separate secret for each
+# identity it registers, so that one secret cannot be used to enrol as another.
+secret_names() {
   local org
+  for org in "${ORGS[@]}"; do
+    echo "${org^^}_"{CA_PASSWORD,PEER_SECRET,ADMIN_SECRET,GATEWAY_SECRET}
+  done
+  echo ORDERER_{CA_PASSWORD,ORDERER_SECRET,ADMIN_SECRET}
+}
+
+# Makes the random values once.
+create_passwords() {
+  local name env="$NETWORK_DIR/.env"
+  if [[ -f $env ]]; then
+    for name in $(secret_names); do
+      grep -q "^$name=" "$env" && continue
+      echo "This network was created by an older version of the project (network/.env has no $name)." >&2
+      echo "Run: network.sh clean, then network.sh up. This erases the ledger." >&2
+      exit 1
+    done
+    return 0
+  fi
   # Only this user may read the file.
   (
     umask 077
-    for org in "${ORGS[@]}" orderer; do
-      echo "${org^^}_CA_PASSWORD=$(openssl rand -hex 16)"
-      echo "${org^^}_ENROL_SECRET=$(openssl rand -hex 16)"
-    done >"$NETWORK_DIR/.env.tmp"
+    for name in $(secret_names); do
+      echo "$name=$(openssl rand -hex 16)"
+    done >"$env.tmp"
   )
-  mv "$NETWORK_DIR/.env.tmp" "$NETWORK_DIR/.env"
+  mv "$env.tmp" "$env"
 }
 
 # Copy the CA's public certificate out of its container, then check it answers.
@@ -46,7 +63,9 @@ up() {
   local block="$NETWORK_DIR/channel-artifacts/$CHANNEL.block"
   if [[ ! -f $block ]]; then
     FABRIC_CFG_PATH="$NETWORK_DIR/configtx" configtxgen \
-      -profile ChannelUsingRaft -channelID "$CHANNEL" -outputBlock "$block"
+      -profile ChannelUsingRaft -channelID "$CHANNEL" -outputBlock "$block.tmp"
+    # Moved into place only when complete: a half-written block would be used by every later "up".
+    mv "$block.tmp" "$block"
   fi
 
   # After a deploy, this also starts the chaincode containers again.
@@ -61,6 +80,10 @@ up() {
   for org in "${ORGS[@]}"; do
     retry sees_all_orgs "$org"
   done
+  if deployed; then
+    echo "Waiting for the contract..."
+    wait_for_contract
+  fi
   if [[ -f $DEPLOYED ]] && ! deployed; then
     echo "The contract image is missing. Run: network.sh deploy"
   fi

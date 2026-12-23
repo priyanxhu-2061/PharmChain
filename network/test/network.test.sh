@@ -10,6 +10,8 @@ fail() {
   exit 1
 }
 
+bash network/test/check-node.test.sh
+
 for org in "${ORGS[@]}"; do
   use_org "$org"
   peer channel getinfo -c medichannel | grep -q '"height"' || fail "$org has not joined"
@@ -20,10 +22,11 @@ for org in "${ORGS[@]}"; do
   retry sees_all_orgs "$org" || fail "the $org peer cannot see all organisations"
 done
 
-# Keys and passwords must never be something Git would commit.
-files=$(git status --porcelain --untracked-files=all)
-if grep -E 'keystore|\.env|_sk' <<<"$files"; then
-  fail "Git can see secret files"
+# Keys and passwords must not be committed, or be something Git would commit.
+files=$(git ls-files && git status --porcelain --untracked-files=all)
+# ".env.example" holds no values. A quote ends a name that has spaces in it.
+if grep -E 'keystore|_sk|\.env|\.(key|pem|crt)"?$' <<<"$files" | grep -vE '\.env\.example"?$'; then
+  fail "Git has, or can see, secret files"
 fi
 
 # Three of the four organisations must endorse a change.
@@ -114,8 +117,11 @@ done
 
 # After a full restart, the wait for the peers can last longer than the orderer's election
 # and so hide a missing wait for the leader. Restarting only the orderer leaves no such cover.
+# If the test stops here, the orderer is started again.
+trap 'compose start orderer >/dev/null 2>&1' EXIT
 compose stop orderer >/dev/null 2>&1
 bash network/network.sh up >/dev/null 2>&1 || fail "up after an orderer stop"
+trap - EXIT
 out=$(register_batch "orderer-up-$suffix" "${ORGS[@]}" 2>&1) ||
   fail "a registration failed after up restarted the orderer: $out"
 
