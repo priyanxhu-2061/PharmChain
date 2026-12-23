@@ -70,11 +70,11 @@ export function fakeNetwork(steps: Partial<Steps> = {}) {
     return { network, calls };
 }
 
-export async function startGateway(steps: Partial<Steps> = {}) {
+export async function startGateway(steps: Partial<Steps> = {}, mspId: string = MSP_ID) {
     const { network, calls } = fakeNetwork(steps);
     const logs: string[] = [];
     const app = createApp({
-        mspId: MSP_ID,
+        mspId,
         verifyToken: await createVerifier(publicKeyPem, MSP_ID),
         ledger: createLedger(network),
         log: line => logs.push(line),

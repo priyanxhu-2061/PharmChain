@@ -145,6 +145,25 @@ test('answers /health without a token', async () => {
     deepStrictEqual(await response.json(), { mspId: MSP_ID });
 });
 
+test('does not log a successful health check', async () => {
+    const { url, post, logs, logged } = await startGateway();
+    await (await fetch(`${url}/health`)).json();
+    // A request that is logged, so that there is something to wait for.
+    await post('GetBatch', {}, 'not-a-token');
+    await logged(1);
+    strictEqual(logs.length, 1);
+    match(logs[0], /^POST GetBatch 401 \d+ms$/);
+});
+
+test('logs a health check that failed', async () => {
+    // An organisation name that cannot be written out is the one way to make /health fail.
+    const broken = { toJSON: () => { throw new SurprisingError(SECRET); } } as unknown as string;
+    const { url, logs, logged } = await startGateway({}, broken);
+    strictEqual((await fetch(`${url}/health`)).status, 500);
+    await logged(1);
+    match(logs[0], /^GET health 500 \d+ms SurprisingError$/);
+});
+
 test('answers an unknown path in the same error format', async () => {
     const { url } = await startGateway();
     const response = await fetch(`${url}/nothing-here`);

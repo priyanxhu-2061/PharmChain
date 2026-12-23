@@ -18,11 +18,15 @@ export function createApp({ mspId, verifyToken, ledger, log }: Options) {
     const app = express();
     app.disable('x-powered-by');
 
-    // One line per request. It holds no token, no body, no address text from the caller and no
+    // One line per request, except a health check that succeeded: Docker asks every few seconds,
+    // which would bury the other lines. A line holds no token, no body, no address text from the caller and no
     // error message; a failure of ours adds only its class name and gRPC code.
     app.use((req, res, next) => {
         const start = Date.now();
         res.on('close', () => {
+            if (res.locals.operation === 'health' && res.writableFinished && res.statusCode < 400) {
+                return;
+            }
             // If the caller left first, the status was never sent, so do not log it.
             const status = res.writableFinished ? res.statusCode : 'aborted';
             const note = res.locals.logNote ? ` ${res.locals.logNote}` : '';

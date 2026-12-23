@@ -95,8 +95,12 @@ up() {
   export KEYS_HASH
 
   # Returns only when every health check passes.
-  app_compose up -d --build --wait --wait-timeout 120 ||
-    fail "The application did not start. See: docker compose -f $ROOT/compose.yaml logs"
+  if ! app_compose up -d --build --wait --wait-timeout 120; then
+    # Shown from here: compose.yaml needs settings that a plain "docker compose" lacks.
+    app_compose ps --all >&2 || true
+    app_compose logs --tail 30 >&2 || true
+    fail "The application did not start. Any containers and their last log lines are above."
+  fi
 }
 
 down() {

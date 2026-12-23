@@ -24,8 +24,6 @@ gateway() {
 # inspect ORG TEMPLATE
 inspect() { docker inspect -f "$2" "$(gateway "$1")"; }
 
-fingerprint() { sha256sum "$1" | cut -d' ' -f1; }
-
 for file in secrets/token-private.pem secrets/token-public.pem; do
   [[ -f $file ]] || fail "$file is missing: run app.sh up"
   [[ $(stat -c %a "$file") == 600 ]] || fail "$file must have mode 600"
@@ -44,14 +42,34 @@ for org in "${ORGS[@]}"; do
   [[ $(inspect "$org" '{{.Config.User}}') == "$(id -u):$(id -g)" ]] || fail "gateway-$org runs as another user"
   [[ $(inspect "$org" '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.HostConfig.SecurityOpt}}') == \
     "true [ALL] [no-new-privileges:true]" ]] || fail "gateway-$org is not locked down"
-done
-echo "ok: four healthy gateways, no published port, locked down"
 
-# Looks through the whole container, as the gateway's own user, for private keys it can read,
-# and prints the SHA-256 of each one. It searches by content, so a renamed copy is found too.
+  # Exactly its organisation's three files and the token's public key, all read-only.
+  dir="$PWD/network/organizations/$(org_domain "$org")"
+  expected=$(printf '%s\n' \
+    "$dir/msp/tlscacerts/ca.crt /run/medishield/tls-ca.crt false" \
+    "$dir/users/gateway/msp/signcerts/cert.pem /run/medishield/cert.pem false" \
+    "$dir/users/gateway/msp/keystore/key.pem /run/medishield/key.pem false" \
+    "$PWD/secrets/token-public.pem /run/medishield/token-public.pem false" | sort)
+  # Source, place in the container, and whether it can be written.
+  actual=$(inspect "$org" '{{range .Mounts}}{{println .Source .Destination .RW}}{{end}}' | sed '/^$/d' | sort)
+  [[ $actual == "$expected" ]] || fail "gateway-$org has the wrong mounts:
+$actual"
+done
+echo "ok: four healthy gateways, no published port, locked down, only their own files mounted"
+
+# Looks through every file the gateway's user can read, and the environment, for PEM private
+# keys, and prints a SHA-256 of each one's contents and where it is. So a renamed copy is found too, also inside
+# a larger file. Not found: a key that is encrypted, compressed or not in PEM form (such as DER),
+# one in a file this user cannot read, and anything under /proc, /sys and /dev (so memory too).
 find_keys='
 const fs = require("fs"), crypto = require("crypto");
-const isKey = text => /^-----BEGIN [A-Z ]*PRIVATE KEY-----/m.test(text.slice(0, 200));
+// A header alone is not a key: libraries name it in their code. "\\n" is a line end inside JSON.
+const pem = /-----BEGIN [A-Z ]*PRIVATE KEY-----((?:[A-Za-z0-9+\/=\s]|\\[rn]){40,})-----END [A-Z ]*PRIVATE KEY-----/g;
+function report(text, place) {
+    for (const [, body] of text.matchAll(pem)) {
+        console.log(crypto.createHash("sha256").update(body.replace(/\\[rn]|\s/g, "")).digest("hex"), place);
+    }
+}
 function walk(dir) {
     let entries = [];
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
@@ -61,26 +79,31 @@ function walk(dir) {
         if (entry.isDirectory()) walk(path);
         if (!entry.isFile() && !entry.isSymbolicLink()) continue;
         try {
-            if (!fs.statSync(path).isFile() || fs.statSync(path).size > 100000) continue;
-            const data = fs.readFileSync(path);
-            if (isKey(data.toString("latin1"))) console.log(crypto.createHash("sha256").update(data).digest("hex"));
+            if (fs.statSync(path).isFile()) report(fs.readFileSync(path, "latin1"), path);
         } catch { /* not readable by this user */ }
     }
 }
 walk("/");
-if (Object.values(process.env).some(isKey)) console.log("a key in the environment");
+Object.values(process.env).forEach(value => report(value, "environment"));
 '
+# The same SHA-256, of a key file on this computer.
+key_hash() { grep -v '^-----' "$1" | tr -d '[:space:]' | sha256sum | cut -d' ' -f1; }
 declare -A keys
-keys[$(fingerprint secrets/token-private.pem)]=token
+keys[$(key_hash secrets/token-private.pem)]=token
 for org in "${ORGS[@]}"; do
-  key=$(fingerprint "network/organizations/$(org_domain "$org")/users/gateway/msp/keystore/key.pem")
-  [[ -z ${keys[$key]-} ]] || fail "two keys are the same file, so this check would prove nothing"
+  key=$(key_hash "network/organizations/$(org_domain "$org")/users/gateway/msp/keystore/key.pem")
+  [[ -z ${keys[$key]-} ]] || fail "two keys are the same, so this check would prove nothing"
   keys[$key]=$org
 done
 for org in "${ORGS[@]}"; do
   seen=$(docker exec -i "$(gateway "$org")" node - <<<"$find_keys") || fail "could not search gateway-$org"
   # Exactly its own key: one line, and the right one.
-  names=$(for key in $seen; do echo "${keys[$key]-unknown}"; done)
+  # The image's GnuTLS library holds public self-test keys. Only those are passed over: one of
+  # our keys would be reported there too.
+  names=$(while read -r key place; do
+    [[ -z ${keys[$key]-} && $place == /usr/lib/*/libgnutls.so* ]] && continue
+    echo "${keys[$key]-unknown}"
+  done <<<"$seen")
   [[ $names == "$org" ]] || fail "gateway-$org can read these keys: ${names//$'\n'/, } (expected only $org)"
 done
 echo "ok: each gateway can read only its own organisation's key, and not the token key"
