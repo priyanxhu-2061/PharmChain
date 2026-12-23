@@ -73,6 +73,19 @@ test('refuses missing, extra and non-string arguments', async () => {
     strictEqual(calls.length, 0);
 });
 
+test('refuses a body that is not sent as JSON', async () => {
+    const { url, calls } = await gateway;
+    calls.length = 0;
+    const response = await fetch(`${url}/operations/RegisterMedicineBatch`, {
+        method: 'POST',
+        headers: { 'content-type': 'text/plain', authorization: `Bearer ${await sign()}` },
+        body: JSON.stringify(batch),
+    });
+    strictEqual(response.status, 400);
+    strictEqual((await response.json() as { code: string }).code, 'INVALID_INPUT');
+    strictEqual(calls.length, 0);
+});
+
 test('refuses a body over 100 kB', async () => {
     const { post, calls } = await gateway;
     calls.length = 0;

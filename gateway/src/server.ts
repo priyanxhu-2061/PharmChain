@@ -18,11 +18,15 @@ export function createApp({ mspId, verifyToken, ledger, log }: Options) {
     const app = express();
     app.disable('x-powered-by');
 
-    // One line per request. It holds no token, no body and no address text from the caller.
+    // One line per request. It holds no token, no body, no address text from the caller and no
+    // error message; a failure of ours adds only its class name and gRPC code.
     app.use((req, res, next) => {
         const start = Date.now();
         res.on('close', () => {
-            log(`${req.method} ${res.locals.operation ?? '-'} ${res.statusCode} ${Date.now() - start}ms`);
+            // If the caller left first, the status was never sent, so do not log it.
+            const status = res.writableFinished ? res.statusCode : 'aborted';
+            const note = res.locals.logNote ? ` ${res.locals.logNote}` : '';
+            log(`${req.method} ${res.locals.operation ?? '-'} ${status} ${Date.now() - start}ms${note}`);
         });
         next();
     });
@@ -68,6 +72,9 @@ export function createApp({ mspId, verifyToken, ledger, log }: Options) {
             : error.status >= 400 && error.status < 500 ? invalidInput('the request could not be read')
                 : new ApiError(500, 'INTERNAL', 'something went wrong');
         const { status, code, message, txId } = known;
+        if (status >= 500) {
+            res.locals.logNote = known.logNote ?? error.constructor.name;
+        }
         res.status(status).json({ code, message, txId });
     };
     app.use(onError);

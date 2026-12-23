@@ -19,8 +19,10 @@ export async function createVerifier(publicKeyPem: string, mspId: string): Promi
                 algorithms: ['ES256'],
                 issuer: 'medishield-api',
                 audience: 'medishield',
-                // Without this, a token with no expiry would be accepted for ever.
-                requiredClaims: ['exp', 'sub', 'org'],
+                // Every claim the API puts in: a token without "exp" would be accepted for ever.
+                requiredClaims: ['sub', 'org', 'role', 'admin', 'csrf', 'iat', 'exp', 'jti'],
+                // Caps the lifetime here too, whatever expiry the token claims.
+                maxTokenAge: '15m',
             }));
         } catch {
             throw new ApiError(401, 'INVALID_TOKEN', 'the token is missing, invalid or expired');

@@ -12,30 +12,19 @@ export const TX_ID = 'tx-0123456789';
 
 export const newKeys = () => generateKeyPairSync('ec', { namedCurve: 'P-256' });
 
-interface TokenOptions {
-    key?: KeyObject;
-    org?: string;
-    issuer?: string;
-    audience?: string;
-    expires?: string | number | null;
-}
-
 export const apiKeys = newKeys();
 export const publicKeyPem = apiKeys.publicKey.export({ type: 'spki', format: 'pem' }).toString();
 
-export function sign({ key = apiKeys.privateKey, org = MSP_ID, issuer = 'medishield-api',
-    audience = 'medishield', expires = '15m' }: TokenOptions = {}): Promise<string> {
-    const token = new SignJWT({ org, role: 'MANUFACTURER' })
-        .setProtectedHeader({ alg: 'ES256' })
-        .setSubject('user-1')
-        .setIssuer(issuer)
-        .setAudience(audience)
-        .setIssuedAt();
-    if (expires !== null) {
-        token.setExpirationTime(expires);
-    }
-    return token.sign(key);
-}
+export const now = () => Math.floor(Date.now() / 1000);
+
+// Every claim the API puts in a token. A test overrides one, or sets it to undefined to leave it out.
+export const claims = (changes: Record<string, unknown> = {}) => ({
+    sub: 'user-1', org: MSP_ID, role: 'MANUFACTURER', admin: false, csrf: 'csrf-value', jti: 'token-1',
+    iss: 'medishield-api', aud: 'medishield', iat: now(), exp: now() + 900, ...changes,
+});
+
+export const sign = (changes: Record<string, unknown> = {}, key: KeyObject = apiKeys.privateKey) =>
+    new SignJWT(claims(changes)).setProtectedHeader({ alg: 'ES256' }).sign(key);
 
 // What the fake network does at each step. A test replaces the step it wants to break.
 export interface Steps {
@@ -109,5 +98,12 @@ export async function startGateway(steps: Partial<Steps> = {}) {
         return { status: response.status, text, body: JSON.parse(text) };
     }
 
-    return { url, post, calls, logs };
+    // The log line is written when the response closes, which can be just after the caller has it.
+    async function logged(count: number) {
+        for (let tries = 0; logs.length < count && tries < 200; tries++) {
+            await new Promise(done => setTimeout(done, 10));
+        }
+    }
+
+    return { url, post, calls, logs, logged };
 }

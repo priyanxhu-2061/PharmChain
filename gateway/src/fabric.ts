@@ -21,6 +21,11 @@ const CONTRACT_STATUS: Record<string, number> = {
     INVALID_INPUT: 400, INVALID_EXPIRY: 400, GROUP_TOO_LARGE: 400,
 };
 
+// What the log may say about a failure: never its message, which can hold addresses.
+const causeOf = (error: unknown) => error instanceof GatewayError
+    ? `${error.constructor.name} ${error.code}`
+    : (error as Error).constructor.name;
+
 // For failures that happen before anything is sent to the orderer, so nothing was written.
 function beforeSending(error: unknown): never {
     if (!(error instanceof GatewayError)) {
@@ -34,7 +39,8 @@ function beforeSending(error: unknown): never {
             throw new ApiError(CONTRACT_STATUS[code] ?? 409, code, text);
         }
     }
-    throw new ApiError(503, 'LEDGER_UNAVAILABLE', 'the ledger cannot be reached; nothing was written');
+    throw new ApiError(503, 'LEDGER_UNAVAILABLE', 'the ledger could not process the request; nothing was written',
+        undefined, causeOf(error));
 }
 
 // Contract functions that return nothing give empty bytes.
@@ -58,15 +64,17 @@ export function createLedger(network: Pick<Network, 'getContract'>): Ledger {
             try {
                 const commit = await transaction.submit();
                 status = await commit.getStatus();
-            } catch {
+            } catch (error) {
                 // A lost reply does not prove the orderer refused it, so never say it failed.
-                throw new ApiError(504, 'COMMIT_UNKNOWN', 'the transaction was sent but its outcome is unknown', txId);
+                throw new ApiError(504, 'COMMIT_UNKNOWN', 'the transaction was sent but its outcome is unknown',
+                    txId, causeOf(error));
             }
-            if (status.code === StatusCode.MVCC_READ_CONFLICT) {
+            // Both mean that data this transaction read had changed by the time it was committed.
+            if (status.code === StatusCode.MVCC_READ_CONFLICT || status.code === StatusCode.PHANTOM_READ_CONFLICT) {
                 throw new ApiError(409, 'CONFLICT', 'another transaction changed the same record; try again');
             }
             if (!status.successful) {
-                throw new Error(`commit failed with status ${status.code}`);
+                throw new ApiError(409, 'COMMIT_FAILED', 'Fabric rejected the transaction; nothing was written', txId);
             }
             return { result: parse(transaction.getResult()), txId };
         },
