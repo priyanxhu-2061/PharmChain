@@ -16,6 +16,7 @@ from app.services import ledger as service
 
 MAKER = "clerk@manufacturer.medishield.example"
 BATCHES = "/api/v1/batches"
+NEW_KEY = "; to try again, use a new Idempotency-Key"
 
 
 def make_medicine(db, manufacturer_id, code: str = "PCM-500") -> Medicine:
@@ -141,10 +142,14 @@ def test_a_refusal_removes_the_batch_and_frees_its_number(maker, db, ledger, sta
     ledger.answer = refusal(status, code, txId="tx-refused")
     response = register(maker)
     assert response.status_code == status
-    assert response.json() == {"code": code, "message": f"the contract says {code}"}
+    # A conflict may pass on a second try, which needs a new key.
+    said = f"the contract says {code}" + (NEW_KEY if code == "CONFLICT" else "")
+    assert response.json() == {"code": code, "message": said}
     batches, (row,) = rows(db)
     assert batches == []
     assert (row.status, row.error_code) == ("FAILED", code)
+    # Only a transaction that Fabric rejected at commit has an ID worth keeping.
+    assert row.tx_id == ("tx-refused" if code == "COMMIT_FAILED" else None)
 
     ledger.answer = ledger.succeed
     assert register(maker).status_code == 201
@@ -189,6 +194,7 @@ def test_a_stopped_ledger_returns_503_and_leaves_nothing_pending(maker, db, ledg
     ledger.answer = answer
     response = register(maker)
     assert (response.status_code, response.json()["code"]) == (503, "LEDGER_UNAVAILABLE")
+    assert response.json()["message"].endswith("nothing was written" + NEW_KEY)
     batches, (row,) = rows(db)
     assert batches == []
     assert (row.status, row.error_code) == ("FAILED", "LEDGER_UNAVAILABLE")
@@ -227,6 +233,8 @@ def test_the_same_key_returns_the_first_result_and_calls_once(maker, db, ledger,
         assert second.json() == first.json()
     else:
         assert second.json()["code"] == first.json()["code"]
+        # The failure is replayed for ever, so the repeat must say how to try again.
+        assert second.json()["message"].endswith(NEW_KEY)
     assert len(ledger.calls) == 1
     assert [len(each) for each in rows(db)] == before
 
