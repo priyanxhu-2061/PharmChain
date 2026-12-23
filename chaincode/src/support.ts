@@ -45,6 +45,12 @@ export function checkId(value: string, name: string): void {
     }
 }
 
+export function checkMspId(value: string, name: string): void {
+    if (!/^[A-Za-z0-9]{1,64}$/.test(value)) {
+        fail('INVALID_INPUT', `${name} must be 1 to 64 letters or digits`);
+    }
+}
+
 export function checkHash(value: string, name: string): void {
     if (!/^[0-9a-f]{64}$/.test(value)) {
         fail('INVALID_INPUT', `${name} must be 64 lowercase hex characters`);
@@ -74,6 +80,13 @@ export function parseList(json: string, name: string): unknown[] {
         fail('GROUP_TOO_LARGE', `${name} may hold at most ${MAX_GROUP} entries`);
     }
     return list;
+}
+
+// A read cannot see this transaction's own writes, so repeats in a list are checked here.
+export function checkNoRepeats(ids: string[], name: string): void {
+    if (new Set(ids).size !== ids.length) {
+        fail('INVALID_INPUT', `${name} repeats a unitId`);
+    }
 }
 
 // The client's claimed time is the same on every peer; a peer's own clock is not.

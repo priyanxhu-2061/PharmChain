@@ -1,6 +1,6 @@
 import { Context, Contract, Returns, Transaction } from 'fabric-contract-api';
 import { Organisation, OrgStatus, REGULATOR_MSP, ROLE_BY_MSP, Role } from './model';
-import { emit, fail, find, load, requireCaller, save } from './support';
+import { checkMspId, emit, fail, find, load, requireCaller, save } from './support';
 
 // The label key is public. This only stops junk or oversized values being stored.
 function checkLabelKey(key: string): void {
@@ -69,9 +69,7 @@ export class OrganisationContract extends Contract {
     }
 
     private async read(ctx: Context, mspId: string): Promise<Organisation> {
-        if (!/^[A-Za-z0-9]{1,64}$/.test(mspId)) {
-            fail('INVALID_INPUT', 'mspId must be 1 to 64 letters or digits');
-        }
+        checkMspId(mspId, 'mspId');
         return load<Organisation>(ctx, 'ORG', mspId);
     }
 

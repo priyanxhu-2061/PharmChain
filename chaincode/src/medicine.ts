@@ -1,6 +1,6 @@
 import { Context, Contract, Transaction } from 'fabric-contract-api';
 import type { Batch, Unit } from './model';
-import { checkDate, checkHash, checkId, claimedDate, emit, fail, find, load, parseList, requireCaller, save } from './support';
+import { checkDate, checkHash, checkId, checkNoRepeats, claimedDate, emit, fail, find, load, parseList, requireCaller, save } from './support';
 
 interface NewUnit { unitId: string; dataHash: string }
 
@@ -52,10 +52,7 @@ export class MedicineContract extends Contract {
         if (batch.recallStatus === 'RECALLED') {
             fail('RECALLED', `batch ${batchId} is recalled`);
         }
-        // A read cannot see this transaction's own writes, so repeats are checked here.
-        if (new Set(units.map(u => u.unitId)).size !== units.length) {
-            fail('INVALID_INPUT', 'unitsJson repeats a unitId');
-        }
+        checkNoRepeats(units.map(u => u.unitId), 'unitsJson');
         for (const { unitId, dataHash } of units) {
             if (await find(ctx, 'UNIT', unitId)) {
                 fail('ALREADY_EXISTS', `unit ${unitId} is already registered`);
