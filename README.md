@@ -249,27 +249,26 @@ not included. Not measured on Windows or WSL2.
 
 | Step | Time |
 |---|---|
-| `network.sh up` and `deploy` | 78 s |
-| gateway tests (36) | 6 s |
-| `app.sh test` (404 backend tests) | 32 s |
-| `app.sh up`, empty database | 11 s |
-| `app.sh seed` | 2 s |
-| `test/app.test.sh` | 60 s |
-| `network.test.sh` | 66 s |
+| `network.sh up` and `deploy` | 77 s |
+| gateway tests (41; one waits 12 s for a peer that is down) | 15 s |
+| `app.sh test` (404 backend tests) | 28 s |
+| `app.sh up`, empty database | 9 s |
+| `test/app.test.sh` | 58 s |
+| `network.test.sh` | 56 s |
 
-One `docker stats --no-stream` reading at 16:28 UTC, just after that run, with the
-network and the application running:
+One `docker stats --no-stream` reading at 17:24 UTC, after that run and one more
+`test/app.test.sh`, with the network and the application running:
 
 | Containers | Memory |
 |---|---|
-| 4 peers | 61 to 67 MiB each |
-| 4 contract services | 26 to 28 MiB each |
-| orderer | 16 MiB |
-| 5 certificate authorities | 10 to 11 MiB each |
-| 4 gateways | 29 to 41 MiB each |
+| 4 peers | 59 to 76 MiB each |
+| 4 contract services | 28 to 29 MiB each |
+| orderer | 18 MiB |
+| 5 certificate authorities | 9 to 12 MiB each |
+| 4 gateways | 29 to 39 MiB each |
 | API | 79 MiB |
-| PostgreSQL | 26 MiB |
-| total, 20 containers | about 690 MiB |
+| PostgreSQL | 27 MiB |
+| total, 20 containers | about 710 MiB |
 
 The test database, which `app.sh test` leaves running until `down`, used another
 75 MiB. Memory use changes with activity: each password check in the API takes
