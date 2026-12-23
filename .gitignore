@@ -7,6 +7,7 @@ network/organizations/
 network/channel-artifacts/
 .env
 network/.env.tmp
+network/chaincode.env
 # Build output
 node_modules/
 dist/

@@ -40,6 +40,18 @@ x-peer-env: &peer-env
   # Chaincode runs as a separate service (Task 7), so the peer needs no Docker.
   CORE_VM_ENDPOINT: ""
 
+# The contract, run as a service: one container for each peer. They start only after
+# "network.sh deploy". The peer link is plain gRPC, so no port is published.
+# Peers call each one by a name that includes the version (see scripts/deploy.sh).
+x-chaincode: &chaincode
+  image: medishield-chaincode:${CHAINCODE_VERSION-none}
+  # Built on this computer, never downloaded.
+  pull_policy: never
+  profiles: [chaincode]
+  environment:
+    CHAINCODE_SERVER_ADDRESS: 0.0.0.0:9999
+    CHAINCODE_ID: ${CHAINCODE_ID-}
+
 services:
   ca.regulator:
     <<: *ca
@@ -202,3 +214,23 @@ services:
       - ./organizations/pharmacy.medishield.example/peer/tls:/etc/hyperledger/fabric/tls:ro
       - peer.pharmacy:/var/hyperledger/production
     ports: ["127.0.0.1:10051:10051"]
+
+  regulator-medishield:
+    <<: *chaincode
+    container_name: regulator-medishield
+    networks: {default: {aliases: ["regulator-medishield-${CHAINCODE_VERSION-none}"]}}
+
+  manufacturer-medishield:
+    <<: *chaincode
+    container_name: manufacturer-medishield
+    networks: {default: {aliases: ["manufacturer-medishield-${CHAINCODE_VERSION-none}"]}}
+
+  distributor-medishield:
+    <<: *chaincode
+    container_name: distributor-medishield
+    networks: {default: {aliases: ["distributor-medishield-${CHAINCODE_VERSION-none}"]}}
+
+  pharmacy-medishield:
+    <<: *chaincode
+    container_name: pharmacy-medishield
+    networks: {default: {aliases: ["pharmacy-medishield-${CHAINCODE_VERSION-none}"]}}

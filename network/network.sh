@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
-# Starts and stops the MediShield network: network.sh up|down|clean|status
+# Runs the MediShield network: network.sh up|deploy|down|clean|status
 set -euo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/orgs.sh"
-
-compose() {
-  docker compose -f "$NETWORK_DIR/compose.yaml" "$@"
-}
 
 # One random password and enrolment secret for each CA, made only once.
 create_passwords() {
@@ -53,15 +49,28 @@ up() {
       -profile ChannelUsingRaft -channelID "$CHANNEL" -outputBlock "$block"
   fi
 
+  # After a deploy, this also starts the chaincode containers again.
   compose up -d
   bash "$NETWORK_DIR/scripts/channel.sh"
+  # "up" must return only when a transaction can succeed.
+  echo "Waiting for the orderer to elect its leader..."
+  retry orderer_has_leader
+  # A client's peer picks the endorsers, so it must know the other organisations' peers.
+  # After a restart that can take half a minute.
+  echo "Waiting for the peers to find each other..."
+  for org in "${ORGS[@]}"; do
+    retry sees_all_orgs "$org"
+  done
+  if [[ -f $DEPLOYED ]] && ! deployed; then
+    echo "The contract image is missing. Run: network.sh deploy"
+  fi
   status
 }
 
 down() {
   # Stop, do not remove: the Fabric images also create unnamed volumes, and new
   # containers would leave the old ones behind on every restart.
-  compose stop
+  compose --profile chaincode stop
 }
 
 clean() {
@@ -69,9 +78,9 @@ clean() {
   echo "This deletes every ledger, key, certificate and password of the network."
   read -r -p "Type medishield to continue: " answer || true
   [[ $answer == medishield ]] || { echo "Nothing was deleted."; exit 1; }
-  compose down --volumes --remove-orphans
+  compose --profile chaincode down --volumes --remove-orphans
   rm -rf "${NETWORK_DIR:?}/organizations" "${NETWORK_DIR:?}/channel-artifacts"
-  rm -f "${NETWORK_DIR:?}/.env"
+  rm -f "${NETWORK_DIR:?}/.env" "${DEPLOYED:?}"
 }
 
 status() {
@@ -89,5 +98,6 @@ status() {
 
 case "${1-}" in
   up | down | clean | status) "$1" ;;
-  *) echo "usage: network.sh up|down|clean|status" >&2; exit 2 ;;
+  deploy) bash "$NETWORK_DIR/scripts/deploy.sh" ;;
+  *) echo "usage: network.sh up|deploy|down|clean|status" >&2; exit 2 ;;
 esac
