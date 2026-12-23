@@ -1,0 +1,414 @@
+import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+
+import httpx
+import pytest
+from conftest import browser, log_in, make_user, refusal
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
+
+from app.core.db import get_engine
+from app.core.hashing import batch_hash
+from app.models import AuditLog, BlockchainTransaction, Medicine, MedicineBatch
+from app.services import ledger as service
+
+MAKER = "clerk@manufacturer.medishield.example"
+BATCHES = "/api/v1/batches"
+
+
+def make_medicine(db, manufacturer_id, code: str = "PCM-500") -> Medicine:
+    medicine = Medicine(
+        manufacturer_id=manufacturer_id,
+        code=code,
+        brand_name="Calmol",
+        generic_name="Paracetamol",
+        strength="500 mg",
+        dosage_form="tablet",
+    )
+    db.add(medicine)
+    db.commit()
+    return medicine
+
+
+def body(medicine_id, batch_no: str = "B-1") -> dict:
+    return {
+        "medicineId": str(medicine_id),
+        "batchNo": batch_no,
+        "manufactureDate": "2026-01-31",
+        "expiryDate": "2028-01-31",
+    }
+
+
+def key(value: uuid.UUID | None = None) -> dict:
+    return {"Idempotency-Key": str(value or uuid.uuid4())}
+
+
+@pytest.fixture
+def maker(client, db, ledger):
+    user = make_user(db, MAKER)
+    medicine = make_medicine(db, user.organisation_id)
+    log_in(client, MAKER)
+    client.medicine_id, client.user_id = medicine.id, user.id
+    return client
+
+
+@pytest.fixture
+def live_maker(live):
+    app, fake, db = live
+    user = make_user(db, MAKER)
+    medicine_id = make_medicine(db, user.organisation_id).id
+    db.rollback()  # the test's own session must hold no connection
+    client = browser(app)
+    log_in(client, MAKER)
+    return app, fake, db, client, body(medicine_id)
+
+
+def register(client, headers=None, **changes):
+    return client.post(BATCHES, json=body(client.medicine_id) | changes, headers=headers or key())
+
+
+def rows(db):
+    """The batches and the transaction rows, as they are stored now."""
+    db.expire_all()
+    return db.scalars(select(MedicineBatch)).all(), db.scalars(select(BlockchainTransaction)).all()
+
+
+def test_a_committed_batch_returns_201_and_the_ledger_got_the_hash_of_the_row(maker, db, ledger):
+    response = register(maker)
+    assert response.status_code == 201
+    (batch,), (row,) = rows(db)
+    medicine = db.get(Medicine, batch.medicine_id)
+    expected = batch_hash(batch, medicine, "ManufacturerMSP")
+    assert batch.data_hash == expected
+    assert response.json() == {
+        "id": str(batch.id),
+        "medicineId": str(medicine.id),
+        "batchNo": "B-1",
+        "manufactureDate": "2026-01-31",
+        "expiryDate": "2028-01-31",
+        "dataHash": expected,
+        "status": "COMMITTED",
+        "txId": "tx-1",
+    }
+    (call,) = ledger.calls
+    assert (call.msp_id, call.operation) == ("ManufacturerMSP", "RegisterMedicineBatch")
+    assert call.args == {"batchId": str(batch.id), "dataHash": expected, "expiryDate": "2028-01-31"}
+    # The user's own token.
+    assert call.token == maker.cookies["medishield_session"]
+    assert (row.status, row.tx_id, row.error_code) == ("COMMITTED", "tx-1", None)
+    assert (row.function_name, row.entity_type, row.entity_id) == (
+        "RegisterMedicineBatch", "medicine_batch", str(batch.id),
+    )  # fmt: skip
+    log = db.scalars(select(AuditLog)).one()
+    assert (log.action, log.user_id, log.entity_id) == (
+        "batch.register", maker.user_id, str(batch.id),
+    )  # fmt: skip
+
+
+def test_the_pending_row_is_saved_first_and_no_connection_is_held(live_maker, engine):
+    app, fake, db, client, new = live_maker
+    seen = {}
+
+    def look(call):
+        seen["connections_in_use"] = get_engine().pool.checkedout()
+        # A session of its own sees only what is committed.
+        with Session(engine) as other:
+            batch, row = (
+                other.scalars(select(MedicineBatch)).one(),
+                other.scalars(select(BlockchainTransaction)).one(),
+            )
+            seen["row"] = (row.status, row.entity_id == str(batch.id))
+        return fake.succeed(call)
+
+    fake.answer = look
+    assert client.post(BATCHES, json=new, headers=key()).status_code == 201
+    assert seen == {"connections_in_use": 0, "row": ("PENDING", True)}
+
+
+@pytest.mark.parametrize(
+    "status, code",
+    [
+        (409, "ALREADY_EXISTS"),
+        (409, "CONFLICT"),
+        (409, "COMMIT_FAILED"),
+        (403, "ORG_NOT_APPROVED"),
+        (400, "INVALID_EXPIRY"),
+    ],
+)
+def test_a_refusal_removes_the_batch_and_frees_its_number(maker, db, ledger, status, code):
+    ledger.answer = refusal(status, code, txId="tx-refused")
+    response = register(maker)
+    assert response.status_code == status
+    assert response.json() == {"code": code, "message": f"the contract says {code}"}
+    batches, (row,) = rows(db)
+    assert batches == []
+    assert (row.status, row.error_code) == ("FAILED", code)
+
+    ledger.answer = ledger.succeed
+    assert register(maker).status_code == 201
+    batches, transactions = rows(db)
+    assert len(batches) == 1 and len(transactions) == 2
+
+
+def dropped(call):
+    raise httpx.RemoteProtocolError("Server disconnected without sending a response.")
+
+
+def timed_out(call):
+    raise httpx.ReadTimeout("slow")
+
+
+@pytest.mark.parametrize(
+    "answer, tx_id",
+    [
+        (refusal(504, "COMMIT_UNKNOWN", txId="tx-lost"), "tx-lost"),
+        (refusal(500, "INTERNAL"), None),
+        (timed_out, None),
+        (dropped, None),
+    ],
+)
+def test_an_unknown_commit_returns_202_and_keeps_the_batch(maker, db, ledger, answer, tx_id):
+    ledger.answer = answer
+    response = register(maker)
+    assert response.status_code == 202
+    assert (response.json()["status"], response.json()["txId"]) == ("PENDING", tx_id)
+    (batch,), (row,) = rows(db)
+    assert response.json()["id"] == str(batch.id)
+    assert (row.status, row.tx_id, row.error_code) == ("PENDING", tx_id, None)
+    assert len(ledger.calls) == 1
+
+
+def stopped(call):
+    raise httpx.ConnectError("refused")
+
+
+@pytest.mark.parametrize("answer", [stopped, refusal(503, "LEDGER_UNAVAILABLE")])
+def test_a_stopped_ledger_returns_503_and_leaves_nothing_pending(maker, db, ledger, answer):
+    ledger.answer = answer
+    response = register(maker)
+    assert (response.status_code, response.json()["code"]) == (503, "LEDGER_UNAVAILABLE")
+    batches, (row,) = rows(db)
+    assert batches == []
+    assert (row.status, row.error_code) == ("FAILED", "LEDGER_UNAVAILABLE")
+
+
+@pytest.mark.parametrize("status, code", [(401, "INVALID_TOKEN"), (403, "WRONG_ORGANISATION")])
+def test_our_own_fault_is_a_502_without_details(maker, db, ledger, status, code):
+    ledger.answer = refusal(status, code)
+    response = register(maker)
+    assert response.status_code == 502
+    assert response.json() == {"code": "GATEWAY_ERROR", "message": "the ledger could not be used"}
+    batches, (row,) = rows(db)
+    assert batches == [] and (row.status, row.error_code) == ("FAILED", "GATEWAY_ERROR")
+
+
+@pytest.mark.parametrize(
+    "answer, status",
+    [
+        (None, 201),
+        (refusal(504, "COMMIT_UNKNOWN", txId="tx-lost"), 202),
+        (refusal(409, "ALREADY_EXISTS"), 409),
+        (refusal(403, "ORG_NOT_APPROVED"), 403),
+        (stopped, 503),
+        (refusal(401, "INVALID_TOKEN"), 502),
+    ],
+)
+def test_the_same_key_returns_the_first_result_and_calls_once(maker, db, ledger, answer, status):
+    ledger.answer = answer or ledger.succeed
+    headers = key()
+    first = register(maker, headers)
+    before = [len(each) for each in rows(db)]
+    ledger.answer = ledger.succeed
+    second = register(maker, headers)
+    assert first.status_code == second.status_code == status
+    if status < 300:
+        assert second.json() == first.json()
+    else:
+        assert second.json()["code"] == first.json()["code"]
+    assert len(ledger.calls) == 1
+    assert [len(each) for each in rows(db)] == before
+
+
+@pytest.mark.parametrize("change", [{"batchNo": "B-2"}, {"expiryDate": "2029-01-31"}])
+def test_the_same_key_with_another_body_gives_409(maker, db, ledger, change):
+    headers = key()
+    register(maker, headers)
+    response = register(maker, headers, **change)
+    assert (response.status_code, response.json()["code"]) == (409, "IDEMPOTENCY_MISMATCH")
+    assert len(ledger.calls) == 1
+    assert [len(each) for each in rows(db)] == [1, 1]
+
+
+def test_two_requests_together_call_the_gateway_once(live_maker, monkeypatch):
+    app, fake, db, client, new = live_maker
+    other = browser(app)
+    log_in(other, MAKER)
+    # Both look for the key before either has saved it, so the database must choose.
+    both_looked = threading.Barrier(2, timeout=10)
+    look_up, waited = service.by_key, threading.local()
+
+    def look_up_together(session, own_key):
+        found = look_up(session, own_key)
+        if not getattr(waited, "done", False):
+            waited.done = True
+            both_looked.wait()
+        return found
+
+    monkeypatch.setattr(service, "by_key", look_up_together)
+    headers = key()
+    with ThreadPoolExecutor(2) as pool:
+        answers = list(
+            pool.map(lambda c: c.post(BATCHES, json=new, headers=headers), [client, other])
+        )
+    assert len(fake.calls) == 1
+    # The loser finds the winner's row, still PENDING or already COMMITTED.
+    assert sorted(a.status_code for a in answers) in ([201, 201], [201, 202])
+    assert answers[0].json()["id"] == answers[1].json()["id"]
+    assert [len(each) for each in rows(db)] == [1, 1]
+
+
+def test_a_repeat_while_the_first_is_waiting_gets_202(live_maker):
+    app, fake, db, client, new = live_maker
+    headers, seen = key(), {}
+
+    def repeat_meanwhile(call):
+        other = browser(app)
+        log_in(other, MAKER)
+        seen["repeat"] = other.post(BATCHES, json=new, headers=headers)
+        return fake.succeed(call)
+
+    fake.answer = repeat_meanwhile
+    first = client.post(BATCHES, json=new, headers=headers)
+    assert (first.status_code, seen["repeat"].status_code) == (201, 202)
+    assert seen["repeat"].json()["id"] == first.json()["id"]
+    assert len(fake.calls) == 1
+
+
+@pytest.mark.parametrize("answer", [None, refusal(409, "ALREADY_EXISTS")])
+def test_a_row_that_is_already_settled_is_not_overwritten(live_maker, engine, answer):
+    app, fake, db, client, new = live_maker
+
+    def settled_by_someone_else(call):
+        with Session(engine) as other:
+            other.execute(update(BlockchainTransaction).values(status="COMMITTED"))
+            other.commit()
+        return (answer or fake.succeed)(call)
+
+    fake.answer = settled_by_someone_else
+    response = client.post(BATCHES, json=new, headers=key())
+    (batch,), (row,) = rows(db)
+    assert (row.status, row.error_code) == ("COMMITTED", None)
+    assert (response.status_code, response.json()["id"]) == (201, str(batch.id))
+
+
+@pytest.mark.parametrize(
+    "answer, status",
+    [(None, 202), (refusal(504, "COMMIT_UNKNOWN"), 202), (refusal(409, "ALREADY_EXISTS"), 409)],
+)
+def test_when_the_outcome_cannot_be_recorded(maker, db, ledger, monkeypatch, answer, status):
+    def broken(*args, **kwargs):
+        raise OperationalError("UPDATE", {}, Exception("gone"))
+
+    monkeypatch.setattr(service, "settle", broken)
+    ledger.answer = answer or ledger.succeed
+    response = register(maker)
+    # A committed batch is never reported as failed. A refusal still is: nothing was written.
+    assert response.status_code == status
+    (batch,), (row,) = rows(db)
+    assert row.status == "PENDING"
+    if status == 202:
+        assert (response.json()["status"], response.json()["id"]) == ("PENDING", str(batch.id))
+
+
+@pytest.mark.parametrize("headers", [{}, {"Idempotency-Key": "not-a-uuid"}])
+def test_a_missing_key_gives_400(maker, db, ledger, headers):
+    response = maker.post(BATCHES, json=body(maker.medicine_id), headers=headers)
+    assert (response.status_code, response.json()["code"]) == (400, "INVALID_INPUT")
+    assert ledger.calls == [] and rows(db) == ([], [])
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"expiryDate": "2026-01-31"},
+        {"expiryDate": "2025-01-01"},
+        {"expiryDate": 1900000000},
+        {"manufactureDate": "31/01/2026"},
+        {"batchNo": " "},
+        {"batchNo": "x" * 65},
+        {"manufacturerMsp": "PharmacyMSP"},
+    ],
+)
+def test_a_batch_that_is_not_valid_is_refused(maker, db, ledger, change):
+    response = register(maker, **change)
+    assert (response.status_code, response.json()["code"]) == (400, "INVALID_INPUT")
+    assert ledger.calls == [] and rows(db) == ([], [])
+
+
+def test_the_same_batch_number_twice_gives_409(maker, db, ledger):
+    register(maker)
+    response = register(maker)
+    assert (response.status_code, response.json()["code"]) == (409, "CONFLICT")
+    assert len(ledger.calls) == 1
+    assert [len(each) for each in rows(db)] == [1, 1]
+
+
+@pytest.fixture
+def rival(app, db):
+    """A second manufacturer with a medicine of its own."""
+    user = make_user(db, "clerk@rival.medishield.example", "RivalMSP", "MANUFACTURER")
+    medicine_id = make_medicine(db, user.organisation_id, "RIVAL").id
+    client = browser(app)
+    log_in(client, user.email)
+    client.medicine_id = medicine_id
+    return client
+
+
+@pytest.mark.parametrize("medicine", ["rival", "unknown"])
+def test_another_manufacturers_medicine_cannot_be_used(maker, rival, db, ledger, medicine):
+    medicine_id = rival.medicine_id if medicine == "rival" else uuid.uuid4()
+    response = register(maker, medicineId=str(medicine_id))
+    assert (response.status_code, response.json()["code"]) == (404, "NOT_FOUND")
+    assert ledger.calls == [] and rows(db) == ([], [])
+
+
+def test_a_manufacturer_sees_only_its_own_batches(maker, rival, db):
+    batch_id = register(maker).json()["id"]
+    assert maker.get(f"{BATCHES}/{batch_id}").json()["status"] == "COMMITTED"
+    assert [each["id"] for each in maker.get(BATCHES).json()] == [batch_id]
+    assert rival.get(BATCHES).json() == []
+    response = rival.get(f"{BATCHES}/{batch_id}")
+    assert (response.status_code, response.json()["code"]) == (404, "NOT_FOUND")
+    assert maker.get(f"{BATCHES}/{uuid.uuid4()}").status_code == 404
+
+
+def test_the_batch_list_shows_the_ledger_state_and_comes_in_pages(maker, db, ledger):
+    first = register(maker, batchNo="A").json()
+    ledger.answer = refusal(504, "COMMIT_UNKNOWN", txId="tx-lost")
+    second = register(maker, batchNo="B").json()
+    assert maker.get(BATCHES).json() == [first, second]
+    assert maker.get(f"{BATCHES}?limit=1&offset=1").json() == [second]
+    assert maker.get(f"{BATCHES}?limit=101").status_code == 400
+
+
+@pytest.mark.parametrize(
+    "msp_id, role",
+    [
+        ("RegulatorMSP", "REGULATOR"),
+        ("DistributorMSP", "DISTRIBUTOR"),
+        ("PharmacyMSP", "PHARMACY"),
+    ],
+)
+def test_only_a_manufacturer_uses_batches(maker, app, db, ledger, msp_id, role):
+    make_user(db, "other@medishield.example", msp_id, role)
+    other = browser(app)
+    log_in(other, "other@medishield.example")
+    attempts = [
+        other.post(BATCHES, json=body(maker.medicine_id), headers=key()),
+        other.get(BATCHES),
+        other.get(f"{BATCHES}/{uuid.uuid4()}"),
+    ]
+    assert [a.status_code for a in attempts] == [403, 403, 403]
+    assert ledger.calls == [] and db.scalar(select(func.count(MedicineBatch.id))) == 0

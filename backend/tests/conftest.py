@@ -1,8 +1,12 @@
 """Tests use a real PostgreSQL, because its constraints are part of what is tested."""
 
+import json
 import os
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
+import httpx
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -19,6 +23,7 @@ from app.core.config import get_settings
 from app.core.db import get_session
 from app.main import create_app
 from app.models import Organisation, Role, User
+from app.services.gateway import URLS, GatewayClient
 
 BACKEND = Path(__file__).parents[1]
 
@@ -157,3 +162,70 @@ def log_in(client: TestClient, email: str, password: str = PASSWORD):
     if response.status_code == 200:
         client.headers["X-CSRF-Token"] = response.json()["csrfToken"]
     return response
+
+
+@dataclass
+class Call:
+    msp_id: str
+    operation: str
+    args: dict
+    token: str
+
+
+class FakeLedger:
+    """Stands for the four gateways. Every write succeeds unless a test sets "answer"."""
+
+    def __init__(self) -> None:
+        self.calls: list[Call] = []
+        # Takes a Call and returns a response or raises an httpx error.
+        self.answer: Callable[[Call], httpx.Response] = self.succeed
+
+    def succeed(self, call: Call) -> httpx.Response:
+        if call.operation.startswith("Get"):
+            return httpx.Response(200, json={"result": {"status": "APPROVED"}, "txId": None})
+        return httpx.Response(200, json={"result": None, "txId": f"tx-{len(self.calls)}"})
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        url = f"{request.url.scheme}://{request.url.host}:{request.url.port}"
+        call = Call(
+            msp_id=next(msp_id for msp_id, base in URLS.items() if base == url),
+            operation=request.url.path.removeprefix("/operations/"),
+            args=json.loads(request.content),
+            token=request.headers["authorization"].removeprefix("Bearer "),
+        )
+        self.calls.append(call)
+        return self.answer(call)
+
+    def client(self) -> GatewayClient:
+        return GatewayClient(transport=httpx.MockTransport(self))
+
+
+def refusal(status: int, code: str, **more) -> Callable[[Call], httpx.Response]:
+    """An "answer" for FakeLedger."""
+    body = {"code": code, "message": f"the contract says {code}", **more}
+    return lambda call: httpx.Response(status, json=body)
+
+
+@pytest.fixture
+def ledger(app):
+    fake = FakeLedger()
+    app.state.gateway = fake.client()
+    return fake
+
+
+@pytest.fixture
+def live(engine):
+    """The application with sessions and pooled connections of its own, as in production.
+    What it commits is really committed, so the tables are emptied afterwards."""
+    app = create_app()
+    fake = FakeLedger()
+    app.state.gateway = fake.client()
+    with Session(engine) as session:
+        yield app, fake, session
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "TRUNCATE audit_logs, blockchain_transactions, medicine_batches, medicines,"
+                " users, organisations"
+            )
+        )

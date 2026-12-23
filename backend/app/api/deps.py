@@ -5,13 +5,14 @@ import uuid
 from collections.abc import Callable
 from typing import Annotated
 
-from fastapi import Cookie, Depends, Header, Request
+from fastapi import Cookie, Depends, Header, Query, Request
 from sqlalchemy.orm import Session
 
 from app.core import security
 from app.core.db import get_session
 from app.core.errors import ApiError
 from app.models import User
+from app.services.gateway import GatewayClient
 from app.services.users import CurrentUser, find_account, signed_in
 
 COOKIE = "medishield_session"
@@ -19,6 +20,18 @@ COOKIE = "medishield_session"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 DbSession = Annotated[Session, Depends(get_session)]
+# One page of a list.
+Limit = Annotated[int, Query(ge=1, le=100)]
+Offset = Annotated[int, Query(ge=0, le=1_000_000)]
+# Every write to the ledger names one, so that a retry is not a second write.
+IdempotencyKey = Annotated[uuid.UUID, Header(alias="Idempotency-Key")]
+
+
+def get_gateway(request: Request) -> GatewayClient:
+    return request.app.state.gateway
+
+
+Gateway = Annotated[GatewayClient, Depends(get_gateway)]
 
 
 def current_user(

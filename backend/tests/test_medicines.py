@@ -1,0 +1,97 @@
+import pytest
+from conftest import browser, log_in, make_user
+from sqlalchemy import select
+
+from app.models import AuditLog, Medicine
+
+MAKER = "clerk@manufacturer.medishield.example"
+MEDICINES = "/api/v1/medicines"
+NEW = {
+    "code": "PCM-500",
+    "brandName": "Calmol",
+    "genericName": "Paracetamol",
+    "strength": "500 mg",
+    "dosageForm": "tablet",
+}
+OTHERS = [
+    ("RegulatorMSP", "REGULATOR"),
+    ("DistributorMSP", "DISTRIBUTOR"),
+    ("PharmacyMSP", "PHARMACY"),
+]
+
+
+@pytest.fixture
+def maker(client, db):
+    make_user(db, MAKER)
+    log_in(client, MAKER)
+    return client
+
+
+def test_manufacturer_creates(maker, db):
+    response = maker.post(MEDICINES, json=NEW)
+    assert response.status_code == 201
+    body = response.json()
+    stored = db.scalars(select(Medicine)).one()
+    assert body == NEW | {"id": str(stored.id), "manufacturerMsp": "ManufacturerMSP"}
+    assert (stored.code, stored.brand_name, stored.dosage_form) == ("PCM-500", "Calmol", "tablet")
+    log = db.scalars(select(AuditLog)).one()
+    assert (log.action, log.entity_type, log.entity_id) == (
+        "medicine.create", "medicine", str(stored.id),
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("msp_id, role", OTHERS)
+def test_other_roles_read_but_cannot_create(maker, app, db, msp_id, role):
+    maker.post(MEDICINES, json=NEW)
+    make_user(db, "other@medishield.example", msp_id, role)
+    other = browser(app)
+    log_in(other, "other@medishield.example")
+    assert [each["code"] for each in other.get(MEDICINES).json()] == ["PCM-500"]
+    response = other.post(MEDICINES, json=NEW | {"code": "OTHER"})
+    assert (response.status_code, response.json()["code"]) == (403, "FORBIDDEN")
+    assert db.scalars(select(Medicine.code)).all() == ["PCM-500"]
+
+
+def test_medicines_need_a_session(client):
+    assert client.get(MEDICINES).status_code == 401
+
+
+def test_the_same_code_twice_gives_409(maker, db):
+    assert maker.post(MEDICINES, json=NEW).status_code == 201
+    response = maker.post(MEDICINES, json=NEW | {"brandName": "Another"})
+    assert (response.status_code, response.json()["code"]) == (409, "CONFLICT")
+    assert db.scalars(select(Medicine.brand_name)).all() == ["Calmol"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"manufacturerId": "11111111-1111-1111-1111-111111111111"},
+        {"manufacturerMsp": "PharmacyMSP"},
+        {"code": ""},
+        {"code": "   "},
+        {"code": "x" * 65},
+        {"brandName": "x" * 201},
+        {"strength": 500},
+        # PostgreSQL cannot store a zero byte.
+        {"dosageForm": "tab\u0000let"},
+    ],
+)
+def test_a_medicine_that_is_not_valid_is_refused(maker, db, change):
+    response = maker.post(MEDICINES, json=NEW | change)
+    assert (response.status_code, response.json()["code"]) == (400, "INVALID_INPUT")
+    assert db.scalars(select(Medicine)).all() == []
+
+
+def test_the_list_comes_in_pages(maker):
+    for code in ["C", "A", "B"]:
+        maker.post(MEDICINES, json=NEW | {"code": code})
+
+    def codes(query: str) -> list[str]:
+        return [each["code"] for each in maker.get(MEDICINES + query).json()]
+
+    assert codes("") == ["A", "B", "C"]
+    assert codes("?limit=2") == ["A", "B"]
+    assert codes("?limit=2&offset=2") == ["C"]
+    for query in ["?limit=0", "?limit=101", "?offset=-1", "?offset=99999999999999999999"]:
+        assert maker.get(MEDICINES + query).status_code == 400

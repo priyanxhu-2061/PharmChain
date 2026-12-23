@@ -1,0 +1,108 @@
+"""Calls the gateway of one organisation and says what is known about the outcome.
+
+LedgerRefused and LedgerUnavailable mean that nothing was written. CommitUnknown means that
+nobody knows: the transaction may be on the ledger, or appear there later.
+"""
+
+import logging
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+
+log = logging.getLogger(__name__)
+
+# The names of the containers in compose.yaml.
+URLS = {
+    "RegulatorMSP": "http://gateway-regulator:3000",
+    "ManufacturerMSP": "http://gateway-manufacturer:3000",
+    "DistributorMSP": "http://gateway-distributor:3000",
+    "PharmacyMSP": "http://gateway-pharmacy:3000",
+}
+# The operations that only read (gateway/src/operations.ts). Any other is treated as a write,
+# which is the careful choice.
+READS = {
+    "GetOrganisation",
+    "GetBatch",
+    "GetShipment",
+    "GetRecall",
+    "VerifyMedicine",
+    "GetMedicineHistory",
+}
+# Longer than the gateway's own deadlines together: 30 s to endorse, 10 s to send, 60 s to commit.
+TIMEOUT = httpx.Timeout(120, connect=5)
+
+
+@dataclass(frozen=True)
+class GatewayResult:
+    result: Any
+    tx_id: str | None
+
+
+class LedgerRefused(Exception):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(code)
+        self.code, self.message = code, message
+
+
+class LedgerUnavailable(Exception):
+    pass
+
+
+class CommitUnknown(Exception):
+    def __init__(self, tx_id: str | None = None) -> None:
+        super().__init__(tx_id)
+        self.tx_id = tx_id
+
+
+def is_id(value: Any) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= 64
+
+
+class GatewayClient:
+    def __init__(self, transport: httpx.BaseTransport | None = None) -> None:
+        # trust_env=False: proxy settings are ignored. The gateways are inside our own network,
+        # and a user's token must never be sent to a web proxy. The client never retries.
+        self.http = httpx.Client(transport=transport, trust_env=False, timeout=TIMEOUT)
+
+    def call(self, msp_id: str, token: str, operation: str, args: dict) -> GatewayResult:
+        # Every "from None": the causes can quote the request or the gateway's answer.
+        read = operation in READS
+        try:
+            response = self.http.post(
+                f"{URLS[msp_id]}/operations/{operation}",
+                json=args,
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as error:
+            # No connection, so nothing was sent.
+            log.warning("gateway of %s not reached: %s", msp_id, type(error).__name__)
+            raise LedgerUnavailable from None
+        except httpx.HTTPError as error:
+            log.warning("no answer from the gateway of %s: %s", msp_id, type(error).__name__)
+            raise (LedgerUnavailable() if read else CommitUnknown()) from None
+
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        body = body if isinstance(body, dict) else {}
+        status, code, message = response.status_code, body.get("code"), body.get("message")
+
+        # Our token or our address is wrong. The user learns nothing about it.
+        if status == 401 or code in ("WRONG_ORGANISATION", "UNKNOWN_OPERATION"):
+            reason = code if is_id(code) else "no code"
+            log.error("gateway of %s refused the API itself: %s %s", msp_id, status, reason)
+            raise LedgerRefused("GATEWAY_ERROR", "the ledger could not be used")
+        if 400 <= status < 500 and is_id(code) and len(code) <= 48 and isinstance(message, str):
+            raise LedgerRefused(code, message)
+        if status == 503 and code == "LEDGER_UNAVAILABLE":
+            raise LedgerUnavailable
+        tx_id = body.get("txId") if is_id(body.get("txId")) else None
+        # A write that succeeded has a transaction ID.
+        if status == 200 and "result" in body and (read or tx_id):
+            return GatewayResult(body["result"], tx_id)
+        log.warning("unclear answer from the gateway of %s: %s %s", msp_id, status, operation)
+        if read:
+            raise LedgerUnavailable
+        raise CommitUnknown(tx_id if status == 504 else None)
