@@ -20,7 +20,8 @@ export function createApp({ mspId, verifyToken, ledger, log }: Options) {
 
     // One line per request, except a health check that succeeded: Docker asks every few seconds,
     // which would bury the other lines. A line holds no token, no body, no address text from the caller and no
-    // error message; a failure of ours adds only its class name and gRPC code.
+    // error message. A failure of the ledger adds where it happened (fabric.ts), any other
+    // failure of ours its class name.
     app.use((req, res, next) => {
         const start = Date.now();
         res.on('close', () => {
@@ -73,12 +74,10 @@ export function createApp({ mspId, verifyToken, ledger, log }: Options) {
     const onError: ErrorRequestHandler = (error, _req, res, _next) => {
         // Express and its body parser mark a bad request with a 4xx status.
         const known = error instanceof ApiError ? error
-            : error.status >= 400 && error.status < 500 ? invalidInput('the request could not be read')
+            : error?.status >= 400 && error.status < 500 ? invalidInput('the request could not be read')
                 : new ApiError(500, 'INTERNAL', 'something went wrong');
         const { status, code, message, txId } = known;
-        if (status >= 500) {
-            res.locals.logNote = known.logNote ?? error.constructor.name;
-        }
+        res.locals.logNote = known.logNote ?? (status >= 500 ? error?.constructor?.name : undefined);
         res.status(status).json({ code, message, txId });
     };
     app.use(onError);

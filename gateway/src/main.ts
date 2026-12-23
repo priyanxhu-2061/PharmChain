@@ -5,6 +5,7 @@ import * as grpc from '@grpc/grpc-js';
 import { connect, signers } from '@hyperledger/fabric-gateway';
 import { loadConfig } from './config';
 import { createLedger } from './fabric';
+import { openPeer } from './peer';
 import { createApp } from './server';
 import { createVerifier } from './token';
 
@@ -14,11 +15,9 @@ const deadline = (seconds: number) => () => ({ deadline: Date.now() + seconds * 
 async function main(): Promise<void> {
     const config = loadConfig(process.env);
 
-    const client = new grpc.Client(config.peerEndpoint, grpc.credentials.createSsl(readFileSync(config.tlsRootPath)), {
-        // The peer is on the local network, so never send the connection through a web proxy.
-        'grpc.enable_http_proxy': 0,
-        ...(config.peerHostAlias && { 'grpc.ssl_target_name_override': config.peerHostAlias }),
-    });
+    const { client, connected } = openPeer(config.peerEndpoint,
+        grpc.credentials.createSsl(readFileSync(config.tlsRootPath)),
+        config.peerHostAlias ? { 'grpc.ssl_target_name_override': config.peerHostAlias } : {});
     const gateway = connect({
         client,
         identity: { mspId: config.mspId, credentials: readFileSync(config.certPath) },
@@ -32,7 +31,7 @@ async function main(): Promise<void> {
     const app = createApp({
         mspId: config.mspId,
         verifyToken: await createVerifier(readFileSync(config.tokenPublicKeyPath, 'utf8'), config.mspId),
-        ledger: createLedger(gateway.getNetwork('medichannel')),
+        ledger: createLedger(gateway.getNetwork('medichannel'), connected),
         log: line => console.log(line),
     });
     const server = app.listen(config.port, error => {
