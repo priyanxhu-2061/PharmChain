@@ -1,1 +1,13 @@
 .superpowers/
+# Downloaded Fabric tools
+network/bin/
+network/config/
+# Generated keys, certificates, blocks and passwords
+network/organizations/
+network/channel-artifacts/
+.env
+network/.env.tmp
+# Build output
+node_modules/
+dist/
+build/

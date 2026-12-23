@@ -1,0 +1,130 @@
+# Channel configuration, following the ChannelUsingRaft profile of the official
+# Fabric test network. configtxgen turns it into the channel's first block.
+Organizations:
+  - &OrdererOrg
+    Name: OrdererMSP
+    ID: OrdererMSP
+    MSPDir: ../organizations/orderer.medishield.example/msp
+    Policies:
+      Readers: {Type: Signature, Rule: "OR('OrdererMSP.member')"}
+      Writers: {Type: Signature, Rule: "OR('OrdererMSP.member')"}
+      Admins: {Type: Signature, Rule: "OR('OrdererMSP.admin')"}
+    OrdererEndpoints:
+      - orderer.medishield.example:7050
+
+  - &Regulator
+    Name: RegulatorMSP
+    ID: RegulatorMSP
+    MSPDir: ../organizations/regulator.medishield.example/msp
+    Policies:
+      Readers: {Type: Signature, Rule: "OR('RegulatorMSP.admin', 'RegulatorMSP.peer', 'RegulatorMSP.client')"}
+      Writers: {Type: Signature, Rule: "OR('RegulatorMSP.admin', 'RegulatorMSP.client')"}
+      Admins: {Type: Signature, Rule: "OR('RegulatorMSP.admin')"}
+      Endorsement: {Type: Signature, Rule: "OR('RegulatorMSP.peer')"}
+    # Lets peers of other organisations find this one (needed by the Gateway).
+    AnchorPeers:
+      - {Host: peer0.regulator.medishield.example, Port: 7051}
+
+  - &Manufacturer
+    Name: ManufacturerMSP
+    ID: ManufacturerMSP
+    MSPDir: ../organizations/manufacturer.medishield.example/msp
+    Policies:
+      Readers: {Type: Signature, Rule: "OR('ManufacturerMSP.admin', 'ManufacturerMSP.peer', 'ManufacturerMSP.client')"}
+      Writers: {Type: Signature, Rule: "OR('ManufacturerMSP.admin', 'ManufacturerMSP.client')"}
+      Admins: {Type: Signature, Rule: "OR('ManufacturerMSP.admin')"}
+      Endorsement: {Type: Signature, Rule: "OR('ManufacturerMSP.peer')"}
+    # Lets peers of other organisations find this one (needed by the Gateway).
+    AnchorPeers:
+      - {Host: peer0.manufacturer.medishield.example, Port: 8051}
+
+  - &Distributor
+    Name: DistributorMSP
+    ID: DistributorMSP
+    MSPDir: ../organizations/distributor.medishield.example/msp
+    Policies:
+      Readers: {Type: Signature, Rule: "OR('DistributorMSP.admin', 'DistributorMSP.peer', 'DistributorMSP.client')"}
+      Writers: {Type: Signature, Rule: "OR('DistributorMSP.admin', 'DistributorMSP.client')"}
+      Admins: {Type: Signature, Rule: "OR('DistributorMSP.admin')"}
+      Endorsement: {Type: Signature, Rule: "OR('DistributorMSP.peer')"}
+    # Lets peers of other organisations find this one (needed by the Gateway).
+    AnchorPeers:
+      - {Host: peer0.distributor.medishield.example, Port: 9051}
+
+  - &Pharmacy
+    Name: PharmacyMSP
+    ID: PharmacyMSP
+    MSPDir: ../organizations/pharmacy.medishield.example/msp
+    Policies:
+      Readers: {Type: Signature, Rule: "OR('PharmacyMSP.admin', 'PharmacyMSP.peer', 'PharmacyMSP.client')"}
+      Writers: {Type: Signature, Rule: "OR('PharmacyMSP.admin', 'PharmacyMSP.client')"}
+      Admins: {Type: Signature, Rule: "OR('PharmacyMSP.admin')"}
+      Endorsement: {Type: Signature, Rule: "OR('PharmacyMSP.peer')"}
+    # Lets peers of other organisations find this one (needed by the Gateway).
+    AnchorPeers:
+      - {Host: peer0.pharmacy.medishield.example, Port: 10051}
+
+Capabilities:
+  Channel: &ChannelCapabilities
+    V2_0: true
+  Orderer: &OrdererCapabilities
+    V2_0: true
+  Application: &ApplicationCapabilities
+    V2_5: true
+
+Application: &ApplicationDefaults
+  Organizations:
+  Policies:
+    Readers: {Type: ImplicitMeta, Rule: "ANY Readers"}
+    Writers: {Type: ImplicitMeta, Rule: "ANY Writers"}
+    Admins: {Type: ImplicitMeta, Rule: "MAJORITY Admins"}
+    # A majority of the four organisations, so three must agree.
+    LifecycleEndorsement: {Type: ImplicitMeta, Rule: "MAJORITY Endorsement"}
+    Endorsement: {Type: ImplicitMeta, Rule: "MAJORITY Endorsement"}
+  Capabilities:
+    <<: *ApplicationCapabilities
+
+Orderer: &OrdererDefaults
+  BatchTimeout: 2s
+  BatchSize:
+    MaxMessageCount: 10
+    AbsoluteMaxBytes: 99 MB
+    PreferredMaxBytes: 512 KB
+  Organizations:
+  Policies:
+    Readers: {Type: ImplicitMeta, Rule: "ANY Readers"}
+    Writers: {Type: ImplicitMeta, Rule: "ANY Writers"}
+    Admins: {Type: ImplicitMeta, Rule: "MAJORITY Admins"}
+    BlockValidation: {Type: ImplicitMeta, Rule: "ANY Writers"}
+
+Channel: &ChannelDefaults
+  Policies:
+    Readers: {Type: ImplicitMeta, Rule: "ANY Readers"}
+    Writers: {Type: ImplicitMeta, Rule: "ANY Writers"}
+    Admins: {Type: ImplicitMeta, Rule: "MAJORITY Admins"}
+  Capabilities:
+    <<: *ChannelCapabilities
+
+Profiles:
+  ChannelUsingRaft:
+    <<: *ChannelDefaults
+    Orderer:
+      <<: *OrdererDefaults
+      OrdererType: etcdraft
+      EtcdRaft:
+        Consenters:
+          - Host: orderer.medishield.example
+            Port: 7050
+            ClientTLSCert: ../organizations/orderer.medishield.example/orderer/tls/server.crt
+            ServerTLSCert: ../organizations/orderer.medishield.example/orderer/tls/server.crt
+      Organizations:
+        - *OrdererOrg
+      Capabilities: *OrdererCapabilities
+    Application:
+      <<: *ApplicationDefaults
+      Organizations:
+        - *Regulator
+        - *Manufacturer
+        - *Distributor
+        - *Pharmacy
+      Capabilities: *ApplicationCapabilities
