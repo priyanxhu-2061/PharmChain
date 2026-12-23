@@ -74,16 +74,41 @@ test('answers 409 COMMIT_FAILED with the transaction ID when Fabric rejects it f
     strictEqual(response.status, 409);
     deepStrictEqual(response.body, { code: 'COMMIT_FAILED', txId: TX_ID,
         message: 'Fabric rejected the transaction; nothing was written' });
+    strictEqual(response.line, `POST RegisterMedicineBatch 409 tx=${TX_ID} phase=commit-status validation=ENDORSEMENT_POLICY_FAILURE`);
+});
+
+test('logs that no connection to the peer came, apart from what a peer answers', async () => {
+    const gateway = await startGateway({}, MSP_ID, async () => { throw new Error(SECRET); });
+    const response = await gateway.post('GetBatch', { batchId: 'batch-0001' }, await sign());
+    await gateway.logged(1);
+    strictEqual(response.status, 503);
+    strictEqual(gateway.calls.length, 0);
+    strictEqual(gateway.logs[0].replace(/ \d+ms/, ''), 'POST GetBatch 503 phase=connect reason=no-connection');
+});
+
+test('logs that a channel failure was one of connecting, without its text', async () => {
+    const lost = { ...grpcError(), code: 14,
+        cause: { details: `No connection established. Last error: ${SECRET}` } as ServiceError };
+    const response = await outcome({ evaluate: throws(new GatewayError(lost)) }, 'GetBatch', { batchId: 'batch-0001' });
+    strictEqual(response.line, 'POST GetBatch 503 phase=evaluate GatewayError UNAVAILABLE peerErrors=0 reason=no-connection');
+});
+
+test('answers 503 when what was thrown is null or undefined', async () => {
+    for (const nothing of [null, undefined]) {
+        const response = await outcome({ evaluate: throws(nothing as unknown as Error) }, 'GetBatch', { batchId: 'batch-0001' });
+        strictEqual(response.status, 500);
+        strictEqual(response.body.code, 'INTERNAL');
+    }
 });
 
 test('answers 503 when the failure came before the transaction was sent, and logs the cause', async () => {
     for (const [response, line] of [
         [await outcome({ endorse: throws(new EndorseError(grpcError())) }),
-            'POST RegisterMedicineBatch 503 EndorseError 10'],
+            `POST RegisterMedicineBatch 503 tx=${TX_ID} phase=endorse EndorseError ABORTED peerErrors=0`],
         [await outcome({ endorse: throws(new EndorseError(grpcError(`connection refused: ${SECRET}`))) }),
-            'POST RegisterMedicineBatch 503 EndorseError 10'],
+            `POST RegisterMedicineBatch 503 tx=${TX_ID} phase=endorse EndorseError ABORTED peerErrors=1`],
         [await outcome({ evaluate: throws(new GatewayError(grpcError())) }, 'GetBatch', { batchId: 'batch-0001' }),
-            'POST GetBatch 503 GatewayError 10'],
+            'POST GetBatch 503 phase=evaluate GatewayError ABORTED peerErrors=0'],
     ] as const) {
         strictEqual(response.status, 503);
         deepStrictEqual(response.body, { code: 'LEDGER_UNAVAILABLE',
@@ -94,16 +119,19 @@ test('answers 503 when the failure came before the transaction was sent, and log
 
 test('answers 504 with the transaction ID when the outcome is unknown after sending, and logs the cause', async () => {
     for (const [steps, cause] of [
-        [{ submit: throws(new SubmitError(grpcError())) }, 'SubmitError 10'],
-        [{ status: throws(new CommitStatusError(grpcError())) }, 'CommitStatusError 10'],
+        [{ submit: throws(new SubmitError(grpcError())) }, 'phase=submit SubmitError ABORTED peerErrors=0'],
+        [{ status: throws(new CommitStatusError(grpcError())) },
+            'phase=commit-status CommitStatusError ABORTED peerErrors=0'],
         // Not a library error, but the transaction has still left.
-        [{ status: throws(new SurprisingError(SECRET)) }, 'SurprisingError'],
+        [{ status: throws(new SurprisingError(SECRET)) }, 'phase=commit-status SurprisingError'],
+        [{ submit: throws(null as unknown as Error) }, 'phase=submit null'],
+        [{ status: throws(undefined as unknown as Error) }, 'phase=commit-status undefined'],
     ] as const) {
         const response = await outcome(steps);
         strictEqual(response.status, 504);
         strictEqual(response.body.code, 'COMMIT_UNKNOWN');
         strictEqual(response.body.txId, TX_ID);
-        strictEqual(response.line, `POST RegisterMedicineBatch 504 ${cause}`);
+        strictEqual(response.line, `POST RegisterMedicineBatch 504 tx=${TX_ID} ${cause}`);
     }
 });
 

@@ -4,7 +4,7 @@ Blockchain-Based Medicine Traceability System with Clone Detection
 
 | | |
 |---|---|
-| Status | Approved 2026-12-23. **Implemented:** Phase 2, the Fabric network and the contract, with their tests. **Proposed, not implemented:** the gateways, FastAPI service, PostgreSQL, web apps, QR labels, scratch codes, clone detection and evaluation. |
+| Status | Approved 2026-12-23. **Implemented:** Phase 2, the Fabric network and the contract, and Phase 3, the gateways, the FastAPI service and PostgreSQL for login, users, organisation status, medicines and batches, with their tests. **Proposed, not implemented:** web apps, QR labels, scratch codes, clone detection and evaluation. |
 | Source | The project master prompt. The two project reports were not available, so this document must be reconciled with them (section 16). |
 | Versions checked | 2026-12-23, against npm, PyPI and the Hyperledger repositories |
 
@@ -110,7 +110,7 @@ Fabric **2.5.17** is chosen over 3.1.6. MediShield needs none of the version 3 a
 | scikit-learn / pandas / NumPy | 1.10 / 3.1 / 2.5 | |
 | React / Vite / Tailwind CSS | 19.3 / 8.4 / 4.3 | |
 
-Exact versions will be locked in `package-lock.json` and `requirements.txt`. The TypeScript compiler version for chaincode will be fixed in Phase 2 after a real build, because contract decorators depend on compiler settings.
+Exact versions will be locked in `package-lock.json` and `uv.lock`. The TypeScript compiler version for chaincode will be fixed in Phase 2 after a real build, because contract decorators depend on compiler settings.
 
 **Windows.** Fabric runs inside WSL2 (Ubuntu) with Docker Desktop integration, which is the path Fabric's own documentation recommends. Keep the repository in the WSL file system.
 
@@ -195,6 +195,8 @@ If two redemptions of one unit arrive together, Fabric's version check at commit
 | User accounts | Never | Authoritative |
 
 **Integrity hash.** Each unit's `dataHash` is SHA-256 over JSON with sorted keys, UTF-8 encoding and no extra whitespace. The fields are the unit ID, medicine code, batch number, manufacture date, expiry date and scratch verifier. Including the verifier means that swapping it in PostgreSQL is detected. The same function and shared test vectors are used everywhere the hash is calculated.
+
+**Organisation status.** Only the ledger holds it. PostgreSQL has no status column; the API reads the status from the ledger whenever it shows one.
 
 **Consistency between the two stores.** The API writes a `PENDING` row in `blockchain_transactions`, submits to Fabric, then marks the row `COMMITTED` or `FAILED`. A reconciliation command re-reads the ledger for rows left pending. The ledger wins any disagreement.
 
@@ -303,7 +305,7 @@ All primary keys are UUID unless stated. `ts` means `timestamptz`. Every foreign
 |---|---|---|---|
 | `organisations` | id, name varchar(200), role_id, msp_id varchar(64), licence_no varchar(64), address text, contact_email varchar(254), created_at ts | PK id; FK role_id to roles; UNIQUE msp_id, licence_no | |
 | `roles` | id smallint, name varchar(32) | PK id; UNIQUE name | |
-| `users` | id, organisation_id, email varchar(254), password_hash text, is_active bool, created_at ts | PK id; FK organisation_id; UNIQUE email | |
+| `users` | id, organisation_id, email varchar(254), password_hash text, is_active bool, is_admin bool, created_at ts | PK id; FK organisation_id; UNIQUE email | |
 | `medicines` | id, manufacturer_id, code varchar(64), brand_name varchar(200), generic_name varchar(200), strength varchar(64), dosage_form varchar(64) | PK id; FK manufacturer_id to organisations; UNIQUE (manufacturer_id, code) | generic_name |
 | `medicine_batches` | id, medicine_id, batch_no varchar(64), manufacture_date date, expiry_date date, data_hash char(64) | PK id; FK medicine_id; UNIQUE (medicine_id, batch_no); CHECK expiry after manufacture | expiry_date |
 | `medicine_units` | id, unit_code varchar(32), batch_id, data_hash char(64), owner_id_cache, status_cache varchar(20), synced_at ts | PK id; FK batch_id; FK owner_id_cache to organisations; UNIQUE unit_code | (owner_id_cache, status_cache) |
@@ -315,7 +317,7 @@ All primary keys are UUID unless stated. `ts` means `timestamptz`. Every foreign
 | `recalls` | id, batch_id, requested_by_org, reason text, status varchar(16), requested_at ts, approved_at ts | PK id; FKs to batches and organisations | (batch_id, status) |
 | `suspicious_activities` | id, unit_id, rule_code varchar(16) nullable, severity varchar(8), anomaly_score double precision nullable, model_version varchar(32), evidence jsonb, created_at ts | PK id; FK unit_id | (severity, created_at) |
 | `investigations` | id, unit_id, opened_by, status varchar(16), decision varchar(24) nullable, notes text, opened_at ts, closed_at ts | PK id; FKs to units and users | (status, opened_at) |
-| `blockchain_transactions` | id, tx_id varchar(64) nullable, function_name varchar(64), entity_type varchar(32), entity_id varchar(64), idempotency_key uuid, status varchar(12), error_code varchar(48), created_at ts | PK id; UNIQUE tx_id, idempotency_key | (status, created_at) |
+| `blockchain_transactions` | id, tx_id varchar(64) nullable, function_name varchar(64), entity_type varchar(32), entity_id varchar(64), idempotency_key uuid, request_hash char(64), status varchar(12), error_code varchar(48), created_at ts | PK id; UNIQUE tx_id, idempotency_key | (status, created_at) |
 | `audit_logs` | id bigint, user_id nullable, action varchar(64), entity_type varchar(32), entity_id varchar(64), created_at ts | PK id; FK user_id | (user_id, created_at) |
 
 **Relationships.** A role has many organisations; an organisation has many users and medicines; a medicine has many batches; a batch has many units and recalls. A unit has one verifier, at most one sale, and many scans, alerts and investigations. Shipments and units are many-to-many through `shipment_items`.
@@ -329,7 +331,7 @@ All paths begin with `/api/v1`.
 | Area | Endpoints | Access |
 |---|---|---|
 | Authentication | `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` | Public or signed in |
-| Organisations | `GET, POST /organisations`, `POST /organisations/{id}/approve`, `POST /organisations/{id}/suspend` | Regulator; an organisation submits its own |
+| Organisations | `GET /organisations`, `POST /organisations/{id}/approve`, `POST /organisations/{id}/suspend` | Read: signed in; approve and suspend: regulator |
 | Users | `GET, POST /users`, `PATCH /users/{id}` | Within own organisation |
 | Medicines | `GET, POST /medicines` | Read all; write manufacturer |
 | Batches | `GET, POST /batches`, `POST /batches/{id}/units`, `POST /batches/{id}/labels` | Manufacturer |
@@ -533,5 +535,21 @@ Phase 2 carries the most technical risk. **If time runs short, cut in this order
 - Unit registration refuses a recalled batch (`RECALLED`) and an expired one (`EXPIRED`), so that no new packs are created that could not be sold. Shipping expired packs stays allowed, because returns and disposal are outside the design.
 - `RecordSale` reports `NOT_OWNER` when the pharmacy does not hold the unit, to tell this apart from a wrong state.
 - A receiver may accept goods from a sender suspended after dispatch: suspension stops new trade, and these goods are already on the way.
+
+**Changes made in Phase 3 (implementation).** They differ from the approved design. The project owner approved them on 2026-12-23, with the Phase 3 plan that lists them.
+
+1. `users` has `is_admin`. Only an organisation's admin manages its users, since otherwise every user could create users.
+2. There is no `POST /organisations`. `network.sh deploy` already registers and approves all four, so the call could only return `ALREADY_EXISTS`.
+3. A batch that the contract refuses is removed from `medicine_batches`; its `FAILED` row in `blockchain_transactions` stays. Otherwise the batch number could never be used again.
+4. Python packages are locked in `uv.lock` instead of `requirements.txt`. One tool then also supplies Python 3.12, which Ubuntu 22.04 lacks.
+5. `blockchain_transactions` has `request_hash`, which detects one idempotency key being used for a different request.
+6. The database, API and gateways are defined in `compose.yaml` in the project root and started by `app.sh`, so that Fabric can stay up while the application is rebuilt.
+
+The API, the seed command and reconciliation connect to PostgreSQL as a role that cannot create, alter or drop objects and can only insert into and read `audit_logs`. Migrations run as the owner in a separate, temporary container.
+
+**Reconciliation as implemented.** The command examines rows that have been `PENDING` for more than five minutes and settles one only when the ledger proves the outcome. Otherwise the row stays `PENDING` and the command exits with status 1.
+
+- *Batches.* The manufacturer's and the regulator's peers are both asked. A record with a different hash is reported and nothing is changed. A record with the same hash gives `COMMITTED`. The row becomes `FAILED`, and the batch is removed, only if the regulator's peer reports `NOT_FOUND` and the manufacturer's reports `NOT_FOUND` or `ORG_NOT_APPROVED`.
+- *Approval and suspension.* The row stays `PENDING` if another change for that organisation is pending, or was committed within five minutes of it, because request time does not give ledger order. The state after the change is taken from the next committed change or, if there is none, from two peers that both answer and agree. A state that contradicts the change gives `FAILED`. A consistent state gives `COMMITTED` only if the preceding committed change was not of the same kind and either the row has a transaction ID or the preceding change was the opposite one.
 
 **Contribution statement.** MediShield combines established techniques: permissioned ledgers, serialisation, scratch-code authentication and anomaly detection. Its contribution is their integration and a measured comparison of the detection layers. No claim of being first is made.

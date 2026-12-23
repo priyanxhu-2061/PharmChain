@@ -8,11 +8,18 @@ networks:
   fabric:
     name: medishield
     external: true
-  # Where the API will call the gateways and keep its database. "internal": no way in or
-  # out of this computer.
+  # Where the API calls the gateways and keeps its database. "internal": no way in or out
+  # of this computer.
   app:
     name: medishield-app
     internal: true
+  # For the API alone, because an internal network cannot publish a port. Without masquerade
+  # its packets to other computers keep a private address, so no answer comes back and no
+  # connection is made. It does not stop every outgoing packet: one can still leave.
+  web:
+    name: medishield-web
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
 
 # Settings shared by the four gateways. Each adds only its organisation.
 x-gateway: &gateway
@@ -47,6 +54,16 @@ x-gateway-env: &gateway-env
   CERT_PATH: /run/medishield/cert.pem
   KEY_PATH: /run/medishield/key.pem
   TOKEN_PUBLIC_KEY_PATH: /run/medishield/token-public.pem
+
+# The API, and the one-off migration that uses the same image.
+x-backend: &backend
+  image: medishield-api:1.0.0
+  pull_policy: never
+  # The password and key files can be read by their owner only, as for the gateways.
+  user: "${APP_UID:?start this with app.sh}:${APP_GID:?start this with app.sh}"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
 
 # What the application database and the test database share.
 x-postgres: &postgres
@@ -134,6 +151,54 @@ services:
       - {<<: *file, source: ./network/organizations/pharmacy.medishield.example/users/gateway/msp/keystore/key.pem, target: /run/medishield/key.pem}
       - {<<: *file, source: ./secrets/token-public.pem, target: /run/medishield/token-public.pem}
 
+  # The HTTP API. It holds the key that signs tokens, and no Fabric identity.
+  api:
+    <<: *backend
+    build:
+      context: ./backend
+      secrets: [build_ca]
+    networks: [app, web]
+    ports: ["127.0.0.1:8000:8000"]
+    # Docker's resolver answers for container names. It passes other names on to this address,
+    # where nothing listens, so no outside name is looked up.
+    dns: [127.0.0.1]
+    environment:
+      # The role that reads and writes rows only (backend/app/migrate.py).
+      DATABASE_URL: postgresql+psycopg://medishield_app@db:5432/medishield
+      DATABASE_PASSWORD_FILE: /run/medishield/db-password
+      TOKEN_PRIVATE_KEY_PATH: /run/medishield/token-private.pem
+    volumes:
+      - {<<: *file, source: ./secrets/token-private.pem, target: /run/medishield/token-private.pem}
+      - {<<: *file, source: ./secrets/db-app-password, target: /run/medishield/db-password}
+    # Read once, at start, like the gateways' files.
+    labels:
+      medishield.keys: ${API_KEYS_HASH-}
+    healthcheck:
+      # The image has no curl, so Python asks.
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+    # A stop lets running requests finish; one may wait 120 s for a gateway.
+    stop_grace_period: 130s
+
+  # Run by app.sh before the API starts, then removed. The only container of ours that gets
+  # the password of the database's owner.
+  migrate:
+    <<: *backend
+    profiles: [tools]
+    command: [python, -m, app.migrate]
+    networks: [app]
+    environment:
+      DATABASE_URL: postgresql+psycopg://medishield@db:5432/medishield
+      DATABASE_PASSWORD_FILE: /run/medishield/db-password
+      APP_DATABASE_PASSWORD_FILE: /run/medishield/db-app-password
+    volumes:
+      - {<<: *file, source: ./secrets/db-password, target: /run/medishield/db-password}
+      - {<<: *file, source: ./secrets/db-app-password, target: /run/medishield/db-app-password}
+
   # The application database. Only containers on medishield-app can reach it.
   db:
     <<: *postgres
@@ -141,8 +206,9 @@ services:
     environment:
       POSTGRES_USER: medishield
       POSTGRES_DB: medishield
-      # app.sh reads it from secrets/db-password. PostgreSQL uses it only when it first
-      # creates the database. Without it, a new database refuses to start.
+      # The owner's password, from secrets/db-password. PostgreSQL needs it only to create the
+      # database, and "docker inspect" shows it, so app.sh sets it for that one start only and
+      # then replaces the container. Without it, a new database refuses to start.
       POSTGRES_PASSWORD: ${DB_PASSWORD-}
     volumes:
       - db-data:/var/lib/postgresql/data

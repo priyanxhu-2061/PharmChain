@@ -1,0 +1,9 @@
+# Everything is left out except what the Dockerfile copies, so that tests, the local .venv
+# and any stray secret never reach the build.
+*
+!pyproject.toml
+!uv.lock
+!alembic.ini
+!alembic
+!app
+**/__pycache__

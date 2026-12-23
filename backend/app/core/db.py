@@ -13,7 +13,7 @@ from app.core.config import get_settings
 def get_engine() -> Engine:
     """One engine, and so one pool of connections, for the whole process."""
     return create_engine(
-        get_settings().database_url.get_secret_value(),
+        get_settings().url(),
         # Replaces a connection that a database restart has closed.
         pool_pre_ping=True,
         # Gives up on an unreachable database instead of hanging the request.

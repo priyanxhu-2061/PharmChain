@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Runs the MediShield application on top of the Fabric network: app.sh up|down
+# Runs the MediShield application on top of the Fabric network:
+# app.sh up|seed|reconcile|test|down|clean
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$ROOT/network/orgs.sh"
 SECRETS="$ROOT/secrets"
+# The volume that holds the database (compose.yaml).
+VOLUME=medishield-app_db-data
 
 # compose.yaml runs the containers as this user, who owns the key files.
 APP_UID=$(id -u)
@@ -80,26 +83,43 @@ create_token_keys() {
     fail "The files in $SECRETS belong to another user. Run app.sh as that user, without sudo."
 }
 
-# The database password. PostgreSQL takes it only when it first creates the database, so
-# an existing one is never replaced.
-create_db_password() {
-  local file="$SECRETS/db-password"
-  # Only this user may read the file.
+# The two database passwords: the owner's, and that of the role the API connects as. An
+# existing one is never replaced.
+create_db_passwords() {
+  local name
+  # Only this user may read the files.
   (
     umask 077
     mkdir -p "$SECRETS"
-    if [[ ! -f $file ]]; then
-      ! docker volume inspect medishield-app_db-data >/dev/null 2>&1 ||
-        fail "The database exists, but $file is missing. Restore the file."
-      openssl rand -hex 32 >"$file.tmp"
+    for name in db-password db-app-password; do
+      [[ ! -f $SECRETS/$name ]] || continue
+      # PostgreSQL takes the owner's password only when it creates the database.
+      [[ $name != db-password ]] || ! docker volume inspect "$VOLUME" >/dev/null 2>&1 ||
+        fail "The database exists, but $SECRETS/$name is missing. Restore the file."
+      openssl rand -hex 32 >"$SECRETS/$name.tmp"
       # Moved into place only when complete.
-      mv "$file.tmp" "$file"
-    fi
+      mv "$SECRETS/$name.tmp" "$SECRETS/$name"
+    done
   )
-  [[ -O $file ]] || fail "$file belongs to another user. Run app.sh as that user, without sudo."
-  # compose.yaml hands it to the database.
-  DB_PASSWORD=$(<"$file")
-  export DB_PASSWORD
+  [[ -O $SECRETS/db-password && -O $SECRETS/db-app-password ]] ||
+    fail "The files in $SECRETS belong to another user. Run app.sh as that user, without sudo."
+}
+
+# Starts the database. On its first start only, PostgreSQL needs the owner's password in its
+# environment. "docker inspect" shows that, so the container is then replaced by one without it.
+# A first start interrupted after PG_VERSION is written looks complete; only "clean" repairs it.
+start_db() {
+  if ! app_compose run --rm --no-deps --entrypoint test db -f /var/lib/postgresql/data/PG_VERSION; then
+    DB_PASSWORD=$(<"$SECRETS/db-password") app_compose up -d --wait --wait-timeout 120 db || return
+  fi
+  app_compose up -d --wait --wait-timeout 120 db
+}
+
+# Shown from here: compose.yaml needs settings that a plain "docker compose" lacks.
+failed() {
+  app_compose ps --all >&2 || true
+  app_compose logs --tail 30 >&2 || true
+  fail "The application did not start. Any containers and their last log lines are above."
 }
 
 up() {
@@ -107,7 +127,7 @@ up() {
   check_docker
   check_fabric
   create_token_keys
-  create_db_password
+  create_db_passwords
 
   # A change in any of these replaces the gateways (see compose.yaml). A private key
   # changes only together with its certificate, so it is not read here.
@@ -115,25 +135,61 @@ up() {
     mapfile -t -O "${#files[@]}" files < <(identity_files "$org" | grep -v keystore)
   done
   KEYS_HASH=$(cat "${files[@]}" "$SECRETS/token-public.pem" | sha256sum | cut -d' ' -f1)
-  export KEYS_HASH
+  # The same for the API. The password is 256 random bits, so its hash gives nothing away.
+  API_KEYS_HASH=$(cat "$SECRETS/token-public.pem" "$SECRETS/db-app-password" | sha256sum | cut -d' ' -f1)
+  export KEYS_HASH API_KEYS_HASH
 
+  app_compose build || fail "The images could not be built."
+  start_db || failed
+  # A container of its own, removed afterwards; its output comes here.
+  app_compose run --rm migrate || fail "The database migration failed."
   # Returns only when every health check passes.
-  if ! app_compose up -d --build --wait --wait-timeout 120; then
-    # Shown from here: compose.yaml needs settings that a plain "docker compose" lacks.
-    app_compose ps --all >&2 || true
-    app_compose logs --tail 30 >&2 || true
-    fail "The application did not start. Any containers and their last log lines are above."
-  fi
+  app_compose up -d --wait --wait-timeout 120 || failed
+}
+
+# run_in_api MODULE : runs it in the API container. What "exec" prints goes to this terminal
+# and, unlike the output of a container, into no log of Docker's.
+run_in_api() {
+  check_docker
+  [[ -n $(app_compose ps --status running --quiet api) ]] ||
+    fail "The application is not running. Run: bash app.sh up"
+  app_compose exec -T api python -m "$1"
+}
+
+seed() { run_in_api app.seed; }
+
+reconcile() { run_in_api app.reconcile; }
+
+# "test" is taken by the shell.
+run_tests() {
+  check_docker
+  command -v uv >/dev/null || fail "uv is missing. See README.md."
+  app_compose --profile test up -d --wait --wait-timeout 120 db-test
+  cd "$ROOT/backend"
+  uv run --locked pytest
 }
 
 down() {
   check_docker
-  # Removes the containers and medishield-app. The keys, the database and the Fabric
-  # network stay.
-  app_compose down
+  # Removes the containers and the networks of the application. The keys, the database and
+  # the Fabric network stay.
+  app_compose --profile test --profile tools down --remove-orphans
+}
+
+clean() {
+  local answer=""
+  check_docker
+  [[ -t 0 ]] || fail "clean asks before it deletes: run it in a terminal. Nothing was deleted."
+  echo "This removes the application containers (with the test database), their networks and the database:"
+  echo "every user, medicine, batch and audit entry in it (volume $VOLUME)."
+  echo "The Fabric network with its ledger, and the files in secrets/, are kept."
+  read -r -p "Type yes to continue: " answer || true
+  [[ $answer == yes ]] || fail "Nothing was deleted."
+  app_compose --profile test --profile tools down --volumes --remove-orphans
 }
 
 case "${1-}" in
-  up | down) "$1" ;;
-  *) echo "usage: app.sh up|down" >&2; exit 2 ;;
+  up | seed | reconcile | down | clean) "$1" ;;
+  test) run_tests ;;
+  *) echo "usage: app.sh up|seed|reconcile|test|down|clean" >&2; exit 2 ;;
 esac

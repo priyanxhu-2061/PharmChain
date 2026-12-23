@@ -75,6 +75,27 @@ def password_mark(password_hash: str) -> str:
     return hashlib.sha256(password_hash.encode()).hexdigest()[:16]
 
 
+def sign_token(
+    subject: str, msp_id: str, role: str, is_admin: bool, jti: str, lifetime: timedelta
+) -> tuple[str, str]:
+    """Every token is made here, so that each carries all the claims the gateway requires."""
+    issued = int(time())
+    csrf = secrets.token_urlsafe(32)
+    claims = {
+        "iss": ISSUER,
+        "aud": AUDIENCE,
+        "sub": subject,
+        "org": msp_id,
+        "role": role,
+        "admin": is_admin,
+        "csrf": csrf,
+        "iat": issued,
+        "exp": issued + int(lifetime.total_seconds()),
+        "jti": jti,
+    }
+    return jwt.encode(claims, token_key(), algorithm=ALGORITHM), csrf
+
+
 def create_token(
     user_id: uuid.UUID,
     msp_id: str,
@@ -82,22 +103,16 @@ def create_token(
     is_admin: bool,
     password_hash: str,
 ) -> tuple[str, str]:
-    """Returns the token and its CSRF value."""
-    issued = int(time())
-    csrf = secrets.token_urlsafe(32)
-    claims = {
-        "iss": ISSUER,
-        "aud": AUDIENCE,
-        "sub": str(user_id),
-        "org": msp_id,
-        "role": role,
-        "admin": is_admin,
-        "csrf": csrf,
-        "iat": issued,
-        "exp": issued + int(LIFETIME.total_seconds()),
-        "jti": f"{uuid.uuid4()}.{password_mark(password_hash)}",
-    }
-    return jwt.encode(claims, token_key(), algorithm=ALGORITHM), csrf
+    """A user's token and its CSRF value."""
+    jti = f"{uuid.uuid4()}.{password_mark(password_hash)}"
+    return sign_token(str(user_id), msp_id, role, is_admin, jti, LIFETIME)
+
+
+def create_service_token(msp_id: str, role: str) -> str:
+    """For app/reconcile.py, which reads the ledger with no user signed in. The API refuses it,
+    because "sub" is not the ID of a user."""
+    subject, lifetime = "service:reconcile", timedelta(minutes=1)
+    return sign_token(subject, msp_id, role, False, str(uuid.uuid4()), lifetime)[0]
 
 
 def read_token(token: str) -> dict | None:

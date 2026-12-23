@@ -52,6 +52,7 @@ export function fakeNetwork(steps: Partial<Steps> = {}) {
             newProposal: (name: string, options: { arguments: string[] }) => {
                 calls.push({ contract, kind: 'submit', name, args: options.arguments });
                 return {
+                    getTransactionId: () => TX_ID,
                     endorse: async () => {
                         await all.endorse();
                         return {
@@ -70,13 +71,14 @@ export function fakeNetwork(steps: Partial<Steps> = {}) {
     return { network, calls };
 }
 
-export async function startGateway(steps: Partial<Steps> = {}, mspId: string = MSP_ID) {
+export async function startGateway(steps: Partial<Steps> = {}, mspId: string = MSP_ID,
+    connected: () => Promise<void> = async () => {}) {
     const { network, calls } = fakeNetwork(steps);
     const logs: string[] = [];
     const app = createApp({
         mspId,
         verifyToken: await createVerifier(publicKeyPem, MSP_ID),
-        ledger: createLedger(network),
+        ledger: createLedger(network, connected),
         log: line => logs.push(line),
     });
     const server = app.listen(0, '127.0.0.1');

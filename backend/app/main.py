@@ -11,10 +11,11 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.api import auth, users
+from app.api import auth, batches, medicines, organisations, users
 from app.core import security
 from app.core.db import get_engine, get_session
 from app.core.errors import ApiError, add_error_handlers
+from app.services.gateway import GatewayClient
 
 router = APIRouter(prefix="/api/v1")
 
@@ -35,7 +36,9 @@ def create_app() -> FastAPI:
     security.dummy_hash()  # made now, so that the first unknown email is not slower
     app = FastAPI(title="MediShield API")
     app.state.login_attempts = security.LoginAttempts()
+    app.state.gateway = GatewayClient()
     add_error_handlers(app)
-    for each in [router, auth.router, users.router]:
+    routers = [auth, users, organisations, medicines, batches]
+    for each in [router, *(module.router for module in routers)]:
         app.include_router(each)
     return app

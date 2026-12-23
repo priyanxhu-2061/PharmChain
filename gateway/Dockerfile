@@ -19,6 +19,8 @@ FROM node:22.24.0-bookworm-slim
 ENV NODE_ENV=production
 WORKDIR /app
 COPY package.json package-lock.json ./
+# Readable whatever the checkout's modes are, because the container runs as another user.
+RUN chmod 644 package.json package-lock.json
 RUN --mount=type=secret,id=build_ca \
     if [ -s /run/secrets/build_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/build_ca; fi; \
     npm ci --omit=dev && npm cache clean --force

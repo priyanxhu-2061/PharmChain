@@ -3,6 +3,18 @@
 A university project that traces medicine packs on Hyperledger Fabric.
 Design: `docs/superpowers/specs/2026-12-23-medishield-design.md`.
 
+| | |
+|---|---|
+| **Implemented** | The Fabric network and contract (Phase 2). Four gateways, the HTTP API with login and users, PostgreSQL, organisation approval and suspension, medicines and batches (Phase 3). |
+| **Proposed, not implemented** | Units and labels, shipments, sales, recalls and dashboards (Phase 4), consumer checks (Phase 5), clone detection (Phase 6) and its evaluation (Phase 7). There is no web page yet: the API is used with `curl` or its `/docs` page. |
+| **Future** | Outside the current plan, for example one API and database for each organisation, TLS between all services and more than one orderer. |
+
+What the ledger can show is whether a record still matches what was written,
+and which organisation wrote it. It cannot show that a physical medicine
+is genuine or safe.
+
+**Not yet run on Windows or WSL2.** Everything below was run on Linux only.
+
 ## The network
 
 | Organisation | MSP ID | Peer port | CA port |
@@ -20,7 +32,8 @@ There is one orderer, so the network has no fault tolerance for ordering.
 
 1. In PowerShell: `wsl --install -d Ubuntu-22.04`, restart if asked, and create
    your Linux user.
-2. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/).
+2. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/),
+   with Docker Engine 25 or later (`docker version` shows it under "Server").
    In Settings > Resources > WSL integration, switch on **Ubuntu-22.04**.
 3. Open Ubuntu and clone the project inside your Linux home folder (`~`), not
    under `/mnt/c`:
@@ -34,6 +47,13 @@ There is one orderer, so the network has no fault tolerance for ordering.
 4. Install Node.js 22 (22.12 or newer) inside Ubuntu, for example with
    [nvm](https://github.com/nvm-sh/nvm): follow its install instructions, open a
    new window, then run `nvm install 22`. `deploy` and the tests need it.
+5. Inside Ubuntu, install the other tools and
+   [uv](https://docs.astral.sh/uv/getting-started/installation/), which runs the
+   backend tests and fetches Python 3.12 by itself:
+
+   ```bash
+   sudo apt update && sudo apt install -y curl openssl python3
+   ```
 
 ## Daily commands
 
@@ -68,6 +88,115 @@ use_org regulator
 peer channel getinfo -c medichannel
 ```
 
+## The application
+
+The API, its database and the four gateways run on top of the network, in their
+own Compose file, `compose.yaml`. Use `app.sh`, not `docker compose`, and no
+`sudo`.
+
+```bash
+bash network/network.sh up && bash network/network.sh deploy   # first
+bash app.sh up          # build, create keys and passwords, update the database, start
+bash app.sh seed        # once: the four organisations and their admins
+bash app.sh reconcile   # settle writes whose outcome nobody learned
+bash app.sh test        # backend tests, on a throwaway database
+bash test/app.test.sh   # checks the running system; needs up and seed
+bash app.sh down        # stop and remove the containers; the database is kept
+bash app.sh clean       # delete the containers and the database; asks first
+```
+
+`up` returns when every container is healthy. It creates what is missing in
+`secrets/` (mode 600, ignored by Git) and never replaces what is there: the key
+pair for user tokens, the password of the database's owner and the password of the
+role that the API uses. Keep these files with the database: without
+`secrets/db-password` an existing database cannot be updated.
+
+`test/app.test.sh` stops the manufacturer's gateway for a short time, and leaves
+behind two deactivated users, one medicine and two batches, in the database and
+on the ledger.
+
+On a network that inspects HTTPS, the image build cannot verify the download
+servers. Give it that network's certificate file, without turning verification
+off:
+
+```bash
+BUILD_CA_CERT=/path/to/certificate.crt bash app.sh up
+```
+
+### First login
+
+`seed` creates `admin@<organisation>.medishield.example` for `regulator`,
+`manufacturer`, `distributor` and `pharmacy`, and prints their passwords **once**.
+Write them down. There is no command that shows or resets one, and a second `seed`
+changes nothing. Only `clean` starts again. It deletes the database (every user,
+medicine, batch and audit entry) and keeps the ledger and `secrets/`, so batches
+registered before then stay on the ledger without a database record.
+
+The login cookie is marked `Secure` and the API speaks plain HTTP on this
+computer only, so `curl` does not send the cookie back by itself. Pass it as a
+header from a file, which also keeps it out of the process list:
+
+```bash
+work=$(mktemp -d)   # only you can read a folder that mktemp makes
+read -rsp 'Password: ' p; echo
+printf '{"email":"admin@manufacturer.medishield.example","password":"%s"}' "$p" |
+  curl --noproxy '*' -sS -D "$work/headers.txt" -o "$work/session.json" \
+    -H 'Content-Type: application/json' --data @- http://127.0.0.1:8000/api/v1/auth/login
+unset p
+printf 'Cookie: %s\nX-CSRF-Token: %s\n' \
+  "$(sed -n 's/^set-cookie: \(medishield_session=[^;]*\).*/\1/Ip' "$work/headers.txt")" \
+  "$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["csrfToken"])' "$work/session.json")" \
+  > "$work/session.txt"
+curl --noproxy '*' -sS -H @"$work/session.txt" http://127.0.0.1:8000/api/v1/organisations
+```
+
+`--noproxy` keeps the password away from a web proxy, if your shell has one set.
+
+A token lasts 15 minutes; log in again after that. Every change needs the
+`X-CSRF-Token` header, and a write to the ledger also needs a header
+`Idempotency-Key` with a new UUID (repeat the same one to retry safely). An admin
+changes a password, their own included, with `PATCH /api/v1/users/{id}` and
+`{"password": "at least 12 characters"}`; their ID is in the answer to
+`/api/v1/auth/me`. When you are done: `rm -rf "$work"`.
+
+| Path under `/api/v1` | Who |
+|---|---|
+| `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` | anyone; signed in |
+| `GET, POST /users`, `PATCH /users/{id}` | an admin, for their own organisation |
+| `GET /organisations`; `POST /organisations/{id}/approve` or `/suspend` | everyone signed in; the regulator |
+| `GET, POST /medicines` | everyone reads; a manufacturer adds |
+| `GET, POST /batches`, `GET /batches/{id}` | a manufacturer, its own |
+| `GET /health` | anyone |
+
+### What each container may read
+
+Every application container runs without capabilities, without new privileges and
+with a read-only file system. The gateways and the API run as your own user,
+PostgreSQL as its `postgres` user.
+
+| Container | Files and secrets it gets | Networks |
+|---|---|---|
+| `gateway-<organisation>` (4) | that organisation's TLS CA certificate, gateway certificate and private key; the token's public key | `medishield` (Fabric), `medishield-app` |
+| `api` | the token's private key; the password of the database role `medishield_app`. No Fabric identity | `medishield-app`, `medishield-web` |
+| `migrate` (runs during `up`, then removed) | both database passwords | `medishield-app` |
+| `db` | the database volume; the owner's password only on its very first start | `medishield-app` |
+| `db-test` (only for `app.sh test`) | nothing secret: data in memory, no password | its own; port 5433 on `127.0.0.1` |
+
+The role `medishield_app`, used by the API, `seed` and `reconcile`, reads and
+writes rows. It cannot create, alter or drop tables, and can only add to and read
+the audit log. `medishield-app` has no way in or out of the computer.
+`medishield-web` exists only so that port 8000 can be published on `127.0.0.1`.
+Address translation and outside name lookups are off there. That stops
+connections to other computers, not every outgoing packet: a packet can still
+leave, with a private address that no reply finds.
+
+`docker inspect` shows a container's environment. The application passes
+passwords as files, with one exception: on the first start of an empty database,
+PostgreSQL gets the owner's password as an environment variable, and `up` then
+replaces that container with one without it. Anyone who may use Docker can read
+every file, volume and container here, so that permission is as strong as holding
+all the keys.
+
 ## The contract
 
 `deploy` tests and builds `chaincode/`, then runs it as a service: one container
@@ -83,6 +212,8 @@ connected to the stopped peer cannot work, and with the regulator's peer down
 nothing can be redeemed.
 
 ## Measured
+
+### The network alone (Phase 2)
 
 One run of the whole sequence from `clean` on 2026-12-23, on a cloud Linux
 container with 4 CPUs (Intel Xeon, 2.10 GHz), 15 GB RAM, Ubuntu 24.04 and Docker
@@ -108,7 +239,82 @@ with all 14 containers running. Memory use changes with activity and uptime.
 | 5 certificate authorities | 9 to 11 MiB each |
 | total | about 420 MiB |
 
+### The complete system (Phase 3)
+
+One run of the whole exit test from a clean state (no containers, volumes, ledger
+or database) on 2026-12-23, on the same kind of machine: a cloud Linux container
+with 4 CPUs (Intel Xeon, 2.10 GHz), 15 GB RAM, Ubuntu 24.04 and Docker 29.10.
+Images and package caches were already there, so downloads and first builds are
+not included. Not measured on Windows or WSL2.
+
+| Step | Time |
+|---|---|
+| `network.sh up` and `deploy` | 77 s |
+| gateway tests (41; one waits 12 s for a peer that is down) | 15 s |
+| `app.sh test` (404 backend tests) | 28 s |
+| `app.sh up`, empty database | 9 s |
+| `test/app.test.sh` | 58 s |
+| `network.test.sh` | 56 s |
+
+One `docker stats --no-stream` reading at 17:24 UTC, after that run and one more
+`test/app.test.sh`, with the network and the application running:
+
+| Containers | Memory |
+|---|---|
+| 4 peers | 59 to 76 MiB each |
+| 4 contract services | 28 to 29 MiB each |
+| orderer | 18 MiB |
+| 5 certificate authorities | 9 to 12 MiB each |
+| 4 gateways | 29 to 39 MiB each |
+| API | 79 MiB |
+| PostgreSQL | 27 MiB |
+| total, 20 containers | about 710 MiB |
+
+The test database, which `app.sh test` leaves running until `down`, used another
+75 MiB. Memory use changes with activity: each password check in the API takes
+64 MiB while it runs, four at most.
+
 ## Limitations
+
+Application:
+
+- **The API holds the key that signs user tokens.** If the API were taken over,
+  it could act as any organisation (design section 4.1).
+- A gateway accepts a token until it expires, at most 15 minutes, even after the
+  user was logged out, deactivated, demoted or given a new password. The API
+  itself refuses a deactivated user or an old password at once.
+- A user who is reactivated within 15 minutes can use an old token again, unless
+  a new password is set.
+- Creating a user tells an admin whether that email already exists in another
+  organisation.
+- Failed logins are counted in the API's memory, so a restart forgets them. The
+  API sees every program on this computer as one address, so five wrong passwords
+  for an email block that email for everyone for up to 15 minutes.
+- Traffic between the browser, API, gateways and database is plain HTTP or
+  unencrypted PostgreSQL, on one computer. The API is not meant to be reachable
+  from another computer.
+- The API cannot open connections to the peers or, as tested on Linux, to the
+  outside. Packets to the outside are not dropped, though; only replies cannot
+  come back. It can still reach this computer through its bridge address, so
+  programs that listen on all interfaces are reachable from it. Docker Desktop
+  routes traffic differently, and this block has not been checked there.
+- `reconcile` leaves a row `PENDING` when the ledger cannot prove the outcome,
+  and no command settles such a row by hand yet.
+- The time of a request is not its order on the ledger.
+- Status changes made outside the API, such as those of `network.sh deploy`, have
+  no row in the database.
+- A transaction has no expiry. After a long orderer outage, one that was given up
+  on could still be committed.
+- `reconcile` asks the manufacturer's and the regulator's peers. If both are
+  behind, it can remove a batch that is committed on the ledger.
+- There is no password reset command. An admin can set new passwords for the
+  users of their own organisation; if the only admin's password is lost, only
+  `app.sh clean` helps.
+- The database is not encrypted and has no backup.
+- `network.sh clean` erases the ledger but not the database, so the two then
+  disagree. Run `app.sh clean` too.
+
+Network and contract:
 
 - The link between a peer and its contract container is plain gRPC, without TLS,
   as in the official Fabric sample. The port is not published: it exists only on
@@ -129,6 +335,47 @@ with all 14 containers running. Memory use changes with activity and uptime.
 - Expired packs can be shipped but not sold.
 
 ## Likely errors
+
+**`The Fabric network is not running`** or **`The contract is not deployed`** from
+`app.sh up`. Run `bash network/network.sh up`, then `deploy`.
+
+**`The application is not running`** from `seed` or `reconcile`. Run
+`bash app.sh up` first.
+
+**The image build cannot download** (`certificate verify failed`,
+`SELF_SIGNED_CERT_IN_CHAIN`). The network inspects HTTPS: set `BUILD_CA_CERT`, as
+above.
+
+**`up` fails with a message about `start_interval`.** Docker Engine is older than
+25. Update Docker Desktop.
+
+**`The database exists, but .../db-password is missing`**, or the migration fails
+with `password authentication failed`. The files in `secrets/` do not belong to
+this database. Restore them, or run `app.sh clean`, which deletes the database.
+
+**The very first `up` was interrupted**, and now `db` is unhealthy or the
+migration fails (`no pg_hba.conf entry` or `database "medishield" does not
+exist`). PostgreSQL stopped while creating the
+database, but already counts it as created. There is nothing in it yet: run
+`bash app.sh clean`, then `up`.
+
+**Port 8000 or 5433 is taken** (`port is already allocated`). Stop the program
+that holds it (`sudo ss -ltnp | grep -E ':(8000|5433) '`).
+
+**`uv is missing`** or `The test database is not running`. Install uv (step 5),
+and use `bash app.sh test`, which starts the test database.
+
+**429 `TOO_MANY_ATTEMPTS`** at login. Wait the seconds in the `Retry-After` header.
+
+**503 `LEDGER_UNAVAILABLE`** on a write, with login and reading still working. The
+gateway or peer of your organisation is not running. Check `network.sh status`;
+`network.sh up` starts a peer, `app.sh up` a gateway.
+
+**202 with `"status": "PENDING"`.** The outcome is not known yet. Wait five
+minutes and run `bash app.sh reconcile`.
+
+**`network.sh clean` leaves the network `medishield` behind** (`Resource is still
+in use`), because the gateways are attached. Run `bash app.sh down` first.
 
 **Docker is not reachable** (`Docker is not reachable`, or `docker: command not
 found` inside Ubuntu). Start Docker Desktop, check that WSL integration is on for

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Checks the running application. Run it after "bash app.sh up".
+# Checks the running application. Run it after "bash app.sh up" and "bash app.sh seed".
 # Nothing is skipped: every check below either passes or stops the script with FAIL.
+# It leaves behind two deactivated users, one medicine and its batches.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -11,20 +12,80 @@ fail() {
   exit 1
 }
 
-# The one temporary container, removed even when a check fails.
-client="medishield-app-test-$$"
-trap 'docker rm -f "$client" >/dev/null 2>&1 || true' EXIT
+for tool in curl openssl python3 script; do
+  command -v "$tool" >/dev/null || fail "$tool is missing"
+done
 
-# gateway ORG : the ID of that organisation's gateway container.
-gateway() {
-  docker ps -q --filter label=com.docker.compose.project=medishield-app \
-    --filter "label=com.docker.compose.service=gateway-$1"
+# absent GREP_ARGS... : grep looked, and found nothing. "! grep" would also pass when grep
+# itself fails.
+absent() {
+  local status=0
+  grep "$@" || status=$?
+  [[ $status == 1 ]]
 }
+
+# service NAME : the ID of that container of the application, running or not.
+service() {
+  docker ps -aq --filter label=com.docker.compose.project=medishield-app \
+    --filter "label=com.docker.compose.service=$1"
+}
+# gateway ORG : the ID of that organisation's gateway container.
+gateway() { service "gateway-$1"; }
+
+# Passwords and tokens used here are kept in files that only this user can read.
+umask 077
+tmp=$(mktemp -d)
+# The one temporary container, and what to put back even when a check fails.
+client="medishield-app-test-$$"
+stopped_gateway=""
+edited_medicine=""
+test_users=()
+brand="API test brand"
+
+sql() { docker exec -i "$(service db)" psql -U medishield -d medishield -qtAX -v ON_ERROR_STOP=1 -c "$1"; }
+
+restore_brand() {
+  sql "UPDATE medicines SET brand_name = '$brand' WHERE id = '$edited_medicine'" >/dev/null &&
+    edited_medicine=""
+}
+
+# Through the application's own code. Test users cannot be deleted: the audit log names them.
+deactivate_users='
+import sys
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from app.core.db import get_engine
+from app.models import User
+from app.seed import audit
+with Session(get_engine()) as session:
+    for user in session.scalars(select(User).where(User.email.in_(sys.argv[1:]))):
+        user.is_active = False
+        audit(session, "user", user.id)
+    session.commit()
+'
+
+cleanup() {
+  local status=$?
+  trap - EXIT
+  docker rm -f "$client" >/dev/null 2>&1 || true
+  if [[ -n $stopped_gateway ]]; then
+    docker start "$stopped_gateway" >/dev/null || echo "FAIL: start the gateway by hand" >&2
+  fi
+  [[ -z $edited_medicine ]] || restore_brand || echo "FAIL: restore medicines.brand_name by hand" >&2
+  if ((${#test_users[@]})); then
+    docker exec -i "$(service api)" python -c "$deactivate_users" "${test_users[@]}" ||
+      { echo "FAIL: the test users are still active: ${test_users[*]}" >&2; status=1; }
+  fi
+  rm -rf "$tmp"
+  exit "$status"
+}
+trap cleanup EXIT
 
 # inspect ORG TEMPLATE
 inspect() { docker inspect -f "$2" "$(gateway "$1")"; }
 
-for file in secrets/token-private.pem secrets/token-public.pem secrets/db-password; do
+for file in secrets/token-private.pem secrets/token-public.pem secrets/db-password \
+  secrets/db-app-password; do
   [[ -f $file ]] || fail "$file is missing: run app.sh up"
   [[ $(stat -c %a "$file") == 600 ]] || fail "$file must have mode 600"
   git check-ignore -q "$file" || fail "Git does not ignore $file"
@@ -57,8 +118,7 @@ $actual"
 done
 echo "ok: four healthy gateways, no published port, locked down, only their own files mounted"
 
-db=$(docker ps -q --filter label=com.docker.compose.project=medishield-app \
-  --filter label=com.docker.compose.service=db)
+db=$(service db)
 [[ -n $db ]] || fail "db is not running: run app.sh up"
 [[ $(docker inspect -f '{{.State.Health.Status}}' "$db") == healthy ]] || fail "db is not healthy"
 [[ $(docker inspect -f '{{len .HostConfig.PortBindings}}' "$db") == 0 ]] || fail "db publishes a port"
@@ -69,7 +129,22 @@ db=$(docker ps -q --filter label=com.docker.compose.project=medishield-app \
 # Over the network, as the API will come, and with the password of the file.
 docker exec -i "$db" sh -c 'PGPASSWORD=$(cat) psql -h db -U medishield -d medishield -qtAc "SELECT 1"' \
   <secrets/db-password >/dev/null || fail "db does not take the password in secrets/db-password"
-echo "ok: a healthy database on medishield-app only, locked down, with the generated password"
+docker exec -i "$db" sh -c 'PGPASSWORD=$(cat) psql -h db -U medishield_app -d medishield -qtAc "SELECT 1"' \
+  <secrets/db-app-password >/dev/null || fail "db does not take the password in secrets/db-app-password"
+echo "ok: a healthy database on medishield-app only, locked down, with the generated passwords"
+
+# "docker inspect" shows environment, command and labels to everyone who may use Docker.
+# The search takes its pattern from a file, so that no secret is in a process list.
+{
+  cat secrets/db-password secrets/db-app-password
+  grep -v '^-----' secrets/token-private.pem
+} >"$tmp/file-secrets"
+absent -q '^$' "$tmp/file-secrets" || fail "an empty line among the secrets would match everything"
+mapfile -t containers < <(docker ps -aq --filter label=com.docker.compose.project=medishield-app)
+docker inspect "${containers[@]}" >"$tmp/inspect"
+absent -qF -f "$tmp/file-secrets" "$tmp/inspect" ||
+  fail "docker inspect shows a database password or the token key"
+echo "ok: docker inspect shows no database password and no token key"
 
 # Looks through every file the gateway's user can read, and the environment, for PEM private
 # keys, and prints a SHA-256 of each one's contents and where it is. So a renamed copy is found too, also inside
@@ -109,15 +184,22 @@ for org in "${ORGS[@]}"; do
   [[ -z ${keys[$key]-} ]] || fail "two keys are the same, so this check would prove nothing"
   keys[$key]=$org
 done
-for org in "${ORGS[@]}"; do
-  seen=$(docker exec -i "$(gateway "$org")" node - <<<"$find_keys") || fail "could not search gateway-$org"
-  # Exactly its own key: one line, and the right one.
-  # The image's GnuTLS library holds public self-test keys. Only those are passed over: one of
-  # our keys would be reported there too.
-  names=$(while read -r key place; do
+# key_names : turns the lines "hash place" of a search into the names of the keys.
+# Passed over: a key found in the GnuTLS library file that is none of our five. The library
+# carries public self-test keys. So another, unknown key hidden in that file would be missed;
+# one of our own keys would still be reported.
+key_names() {
+  local key place
+  while read -r key place; do
     [[ -z ${keys[$key]-} && $place == /usr/lib/*/libgnutls.so* ]] && continue
     echo "${keys[$key]-unknown}"
-  done <<<"$seen")
+  done
+}
+for org in "${ORGS[@]}"; do
+  seen=$(docker exec -i "$(gateway "$org")" node - <<<"$find_keys") || fail "could not search gateway-$org"
+  [[ -n $seen ]] || fail "the key search found no private key in gateway-$org, not even its own"
+  # Exactly its own key: one line, and the right one.
+  names=$(key_names <<<"$seen")
   [[ $names == "$org" ]] || fail "gateway-$org can read these keys: ${names//$'\n'/, } (expected only $org)"
 done
 echo "ok: each gateway can read only its own organisation's key, and not the token key"
@@ -134,9 +216,12 @@ const msp = org => `${org[0].toUpperCase()}${org.slice(1)}MSP`;
     const key = await importPKCS8(readFileSync("/key.pem", "utf8"), "ES256");
     let failures = 0;
     for (const caller of orgs) {
-        const token = await new SignJWT({ org: msp(caller), role: "admin", admin: true, csrf: randomUUID() })
+        const csrf = randomUUID();
+        const token = await new SignJWT({ org: msp(caller), role: "admin", admin: true, csrf })
             .setProtectedHeader({ alg: "ES256" }).setIssuer("medishield-api").setAudience("medishield")
             .setSubject(randomUUID()).setJti(randomUUID()).setIssuedAt().setExpirationTime("5m").sign(key);
+        // To the file of secrets that the logs are searched for at the end, not to the screen.
+        console.log(`token ${token}\ncsrf ${csrf}`);
         for (const target of orgs) {
             const response = await fetch(`http://gateway-${target}:3000/operations/GetOrganisation`, {
                 method: "POST",
@@ -161,7 +246,364 @@ image=$(inspect manufacturer '{{.Config.Image}}')
 docker run --rm -i --name "$client" --network medishield-app --user "$(id -u):$(id -g)" \
   --read-only --cap-drop ALL \
   -v "$PWD/secrets/token-private.pem:/key.pem:ro" \
-  "$image" node - "${ORGS[@]}" <<<"$calls" || fail "the gateway calls went wrong"
+  "$image" node - "${ORGS[@]}" <<<"$calls" >"$tmp/session-secrets" || fail "the gateway calls went wrong"
 echo "ok: each token works at its own gateway and gives WRONG_ORGANISATION at the other three"
 
-echo "PASS: ${#ORGS[@]} gateways, one organisation each"
+# The API container.
+api=$(service api)
+[[ -n $api ]] || fail "api is not running: run app.sh up"
+[[ $(docker inspect -f '{{.State.Health.Status}}' "$api") == healthy ]] || fail "api is not healthy"
+[[ $(docker inspect -f '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.HostConfig.SecurityOpt}}' "$api") == \
+  "$(id -u):$(id -g) true [ALL] [no-new-privileges:true]" ]] || fail "api is not locked down"
+[[ $(docker inspect -f '{{json .HostConfig.PortBindings}}' "$api") == \
+  '{"8000/tcp":[{"HostIp":"127.0.0.1","HostPort":"8000"}]}' ]] || fail "api is not published on 127.0.0.1:8000 only"
+[[ $(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' "$api") == \
+  "medishield-app medishield-web " ]] || fail "api is on the wrong networks"
+[[ $(docker network inspect -f '{{range .Containers}}{{.Name}} {{end}}' medishield-web) == \
+  "$(docker inspect -f '{{slice .Name 1}}' "$api") " ]] || fail "something else is on medishield-web"
+expected=$(printf '%s\n' \
+  "$PWD/secrets/token-private.pem /run/medishield/token-private.pem false" \
+  "$PWD/secrets/db-app-password /run/medishield/db-password false" | sort)
+actual=$(docker inspect -f '{{range .Mounts}}{{println .Source .Destination .RW}}{{end}}' "$api" | sed '/^$/d' | sort)
+[[ $actual == "$expected" ]] || fail "api has the wrong mounts:
+$actual"
+
+# curl, never through a web proxy.
+request() { curl --noproxy '*' -sS --max-time 150 "$@"; }
+API=http://127.0.0.1:8000/api/v1
+[[ $(request -o /dev/null -w '%{http_code}' "$API/health") == 200 ]] || fail "the API does not answer on 127.0.0.1:8000"
+# An address of this computer that is not 127.0.0.1.
+other=$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' medishield-web)
+! request -o /dev/null --max-time 5 "http://$other:8000/api/v1/health" 2>/dev/null ||
+  fail "the API answers on $other too, not only on 127.0.0.1"
+echo "ok: a healthy, locked-down API with two files, published on 127.0.0.1:8000 only"
+
+# The same search as in the gateways, in Python.
+find_keys_python='
+import hashlib, os, re
+pem = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----((?:[A-Za-z0-9+/=\s]|\\[rn]){40,})-----END [A-Z ]*PRIVATE KEY-----")
+def report(text, place):
+    for body in pem.findall(text):
+        print(hashlib.sha256(re.sub(r"\\[rn]|\s", "", body).encode()).hexdigest(), place)
+for folder, folders, files in os.walk("/"):
+    folders[:] = [name for name in folders if os.path.join(folder, name) not in ("/proc", "/sys", "/dev")]
+    for name in files:
+        path = os.path.join(folder, name)
+        try:
+            if os.path.isfile(path):
+                with open(path, "rb") as file:
+                    report(file.read().decode("latin1"), path)
+        except OSError:
+            pass  # not readable by this user
+for value in os.environ.values():
+    report(value, "environment")
+'
+seen=$(docker exec -i "$api" python - <<<"$find_keys_python") || fail "could not search api"
+[[ -n $seen ]] || fail "the key search found no private key in api, not even the token key"
+names=$(key_names <<<"$seen")
+[[ $names == token ]] || fail "api can read these keys: ${names//$'\n'/, } (expected only token)"
+docker exec "$api" python -c '
+import importlib.util, os, sys
+found = [name for name in ("pytest", "ruff", "httpx2") if importlib.util.find_spec(name)]
+found += [path for path in ("/app/tests", "/app/.venv/bin/pytest", "/app/.env") if os.path.exists(path)]
+sys.exit(f"in the image: {found}" if found else 0)' || fail "the image holds tests or development packages"
+echo "ok: the API holds the token key and no Fabric key, and no tests or development packages"
+
+# Nothing from the API reaches a peer, by name or by address.
+connect='
+import socket, sys
+try:
+    socket.create_connection((sys.argv[1], int(sys.argv[2])), 5).close()
+except OSError:
+    sys.exit(3)
+'
+for org in "${ORGS[@]}"; do
+  name="peer0.$(org_domain "$org")"
+  port=$(org_peer_port "$org")
+  address=$(docker inspect -f '{{(index .NetworkSettings.Networks "medishield").IPAddress}}' "$name")
+  # That the address is right: the gateway reaches it.
+  docker exec "$(gateway "$org")" node -e "
+    require('net').connect($port, '$address').on('connect', () => process.exit(0)).on('error', () => process.exit(1))" ||
+    fail "gateway-$org cannot reach $address:$port"
+  for target in "$name" "$address"; do
+    status=0
+    docker exec "$api" python -c "$connect" "$target" "$port" || status=$?
+    [[ $status == 3 ]] || fail "api can open a connection to $target:$port (or the check broke: $status)"
+  done
+done
+# Nor to the world outside: no connection by address, and no outside name is looked up.
+# The two settings first, because on a computer without a network the tries below pass anyway.
+[[ $(docker network inspect -f '{{index .Options "com.docker.network.bridge.enable_ip_masquerade"}}' medishield-web) == false ]] ||
+  fail "medishield-web translates addresses, so connections from the API would leave this computer"
+[[ $(docker inspect -f '{{json .HostConfig.Dns}}' "$api") == '["127.0.0.1"]' ]] ||
+  fail "api does not have the DNS setting that stops outside lookups"
+status=0
+docker exec "$api" python -c "$connect" 1.1.1.1 443 || status=$?
+[[ $status == 3 ]] || fail "api can open a connection to the outside (1.1.1.1:443), status $status"
+status=0
+docker exec "$api" python -c "$connect" example.com 443 || status=$?
+[[ $status == 3 ]] || fail "api can reach example.com, status $status"
+docker exec "$api" python -c '
+import socket, sys
+try:
+    socket.getaddrinfo("pypi.org", 443)
+except socket.gaierror:
+    sys.exit(0)
+sys.exit(1)' || fail "api can look up outside names"
+echo "ok: the API reaches no peer and nothing outside"
+
+# The API, seed and reconcile run in this container, with this database role.
+docker exec -i "$api" python - <<'EOF' || fail "the database role of the API has too much power"
+import sys
+
+from sqlalchemy import text
+from sqlalchemy.exc import ProgrammingError
+
+from app.core.db import get_engine
+
+wrong = []
+with get_engine().connect() as connection:
+    role = connection.execute(text(
+        "SELECT rolname, rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls "
+        "FROM pg_roles WHERE rolname = current_user"
+    )).one()
+    if role[0] != "medishield_app" or any(role[1:]):
+        wrong.append(f"the role is {tuple(role)}")
+    connection.execute(text("SELECT count(*) FROM audit_logs"))
+    for statement in [
+        "CREATE TABLE made_by_the_api (x int)",
+        "CREATE TEMPORARY TABLE made_by_the_api (x int)",
+        "CREATE SCHEMA made_by_the_api",
+        "CREATE ROLE made_by_the_api",
+        "ALTER TABLE users ADD COLUMN x int",
+        "DROP TABLE audit_logs",
+        "UPDATE audit_logs SET action = action",
+        "DELETE FROM audit_logs",
+        "TRUNCATE audit_logs",
+    ]:
+        # A savepoint for each, and nothing is kept, even if one is allowed.
+        savepoint = connection.begin_nested()
+        try:
+            connection.execute(text(statement))
+            wrong.append(f"allowed: {statement}")
+        except ProgrammingError as error:
+            if error.orig.sqlstate != "42501":  # "insufficient privilege"
+                wrong.append(f"{statement}: {error.orig.sqlstate}")
+        savepoint.rollback()
+    connection.rollback()
+if wrong:
+    sys.exit("\n".join(wrong))
+EOF
+echo "ok: its database role creates, alters and drops nothing, and only adds to and reads audit_logs"
+
+[[ $(sql "SELECT count(*) FROM organisations WHERE msp_id IN ('RegulatorMSP','ManufacturerMSP','DistributorMSP','PharmacyMSP')") == 4 ]] ||
+  fail "the four organisations are missing: run app.sh seed first"
+snapshot() {
+  sql "SELECT (SELECT count(*) FROM organisations), (SELECT count(*) FROM users),
+    (SELECT count(*) FROM audit_logs), (SELECT md5(string_agg(password_hash, ',' ORDER BY id)) FROM users)"
+}
+before=$(snapshot)
+said=$(bash app.sh seed) || fail "seed failed on a database that is seeded already"
+[[ $said == *"Nothing was changed."* ]] || fail "a second seed did not say that nothing changed"
+[[ $(snapshot) == "$before" ]] || fail "a second seed changed the database"
+echo "ok: seed run again changes nothing"
+
+# Contents and time of change of every secret file. Hashes only, never printed.
+secret_files() { sha256sum secrets/* && stat -c '%n %y %a' secrets/*; }
+before=$(secret_files)
+bash app.sh up >"$tmp/up.log" 2>&1 || { tail -30 "$tmp/up.log" >&2; fail "a second up failed"; }
+[[ $(secret_files) == "$before" ]] || fail "a second up changed a password or key file"
+api=$(service api)
+db=$(service db)
+echo "ok: a second up leaves every password and key file unchanged"
+
+refused=0
+said=$(bash app.sh clean </dev/null 2>&1) || refused=$?
+[[ $refused != 0 && $said == *terminal* ]] || fail "clean without a terminal did not refuse: $said"
+refused=0
+said=$(printf 'no\n' | script -qec "bash app.sh clean" /dev/null) || refused=$?
+[[ $refused != 0 && $said == *"Nothing was deleted."* ]] || fail "clean did not stop at the answer no"
+[[ $(service api) == "$api" && $(service db) == "$db" ]] || fail "clean removed containers without yes"
+docker volume inspect medishield-app_db-data >/dev/null 2>&1 || fail "clean removed the database without yes"
+echo "ok: clean refuses without a terminal and without yes"
+
+# Two users of this run, made by the application's code, with random passwords.
+run=$(openssl rand -hex 4)
+mfr_email="apitest-mfr-$run@medishield.example"
+pha_email="apitest-pha-$run@medishield.example"
+mfr_password=$(openssl rand -hex 16)
+pha_password=$(openssl rand -hex 16)
+# Noted before they are made, so that an interruption cannot leave an active admin behind.
+test_users=("$mfr_email" "$pha_email")
+printf '%s\n' "$mfr_password" "$pha_password" | docker exec -i "$api" python -c '
+import sys
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from app.core import security
+from app.core.db import get_engine
+from app.models import Organisation, User
+from app.seed import audit
+passwords = sys.stdin.read().split()
+users = [("ManufacturerMSP", sys.argv[1], True), ("PharmacyMSP", sys.argv[2], False)]
+with Session(get_engine()) as session:
+    for (msp_id, email, is_admin), password in zip(users, passwords, strict=True):
+        organisation = session.scalar(select(Organisation.id).where(Organisation.msp_id == msp_id))
+        user = User(organisation_id=organisation, email=email, is_admin=is_admin,
+                    password_hash=security.hash_password(password))
+        session.add(user)
+        session.flush()
+        audit(session, "user", user.id)
+    session.commit()
+' "$mfr_email" "$pha_email" || fail "could not make the test users"
+
+# field NAME : that field of the last answer.
+field() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$tmp/body" "$1"; }
+
+# log_in WHO EMAIL PASSWORD : the cookie is Secure and this is plain HTTP on 127.0.0.1, so
+# curl would not send it back. It is read from Set-Cookie and sent as a header from a file.
+log_in() {
+  local status cookie csrf
+  printf '{"email":"%s","password":"%s"}' "$2" "$3" >"$tmp/login.json"
+  status=$(request -D "$tmp/headers" -o "$tmp/body" -w '%{http_code}' \
+    -H 'Content-Type: application/json' --data "@$tmp/login.json" "$API/auth/login")
+  [[ $status == 200 ]] || fail "$1 cannot log in: $status"
+  cookie=$(grep -i '^set-cookie: medishield_session=' "$tmp/headers") || fail "no session cookie"
+  for flag in HttpOnly Secure SameSite=strict; do
+    grep -qi "; $flag" <<<"$cookie" || fail "the session cookie is not $flag"
+  done
+  sed -n 's/^[^=]*=\([^;]*\);.*/\1/p' <<<"$cookie" >"$tmp/$1.token"
+  csrf=$(field csrfToken)
+  printf 'Cookie: medishield_session=%s\nX-CSRF-Token: %s\n' "$(<"$tmp/$1.token")" "$csrf" >"$tmp/$1.headers"
+  # Added to, never replaced: a second login must not drop the first token from the search.
+  printf 'token %s\ncsrf %s\n' "$(<"$tmp/$1.token")" "$csrf" >>"$tmp/session-secrets"
+}
+
+# call WHO METHOD PATH [BODY] : prints the status; the answer is left in $tmp/body.
+call() {
+  local args=(-o "$tmp/body" -w '%{http_code}' -X "$2" -H "@$tmp/$1.headers")
+  [[ -z ${4-} ]] || args+=(-H 'Content-Type: application/json' -H "Idempotency-Key: $(</proc/sys/kernel/random/uuid)" --data "$4")
+  request "${args[@]}" "$API$3"
+}
+# expect STATUS WHAT ARGS... : "call ARGS" must give STATUS.
+expect() {
+  local wanted="$1" what="$2" status
+  shift 2
+  status=$(call "$@")
+  [[ $status == "$wanted" ]] || fail "$what: $status instead of $wanted $(head -c 300 "$tmp/body")"
+}
+
+log_in mfr "$mfr_email" "$mfr_password"
+log_in pha "$pha_email" "$pha_password"
+expect 201 "creating a medicine" mfr POST /medicines \
+  "{\"code\":\"APITEST-$run\",\"brandName\":\"$brand\",\"genericName\":\"paracetamol\",\"strength\":\"500 mg\",\"dosageForm\":\"tablet\"}"
+medicine=$(field id)
+batch_body() {
+  echo "{\"medicineId\":\"$medicine\",\"batchNo\":\"$1-$run\",\"manufactureDate\":\"2026-01-01\",\"expiryDate\":\"2028-01-01\"}"
+}
+expect 201 "registering a batch" mfr POST /batches "$(batch_body A)"
+batch=$(field id)
+data_hash=$(field dataHash)
+[[ $(field status) == COMMITTED && $(field txId) != None ]] || fail "the batch is not committed"
+echo "ok: a manufacturer admin logs in, creates a medicine and registers a batch"
+
+# hashes : the hash on the ledger, the one stored, and the one of the row as it is now.
+hashes() {
+  docker exec -i "$api" python -c '
+import sys, uuid
+from sqlalchemy.orm import Session
+from app.core.db import get_engine
+from app.core.hashing import batch_hash
+from app.models import Medicine, MedicineBatch
+from app.services.gateway import GatewayClient
+token = sys.stdin.read().strip()
+result = GatewayClient().call("ManufacturerMSP", token, "GetBatch", {"batchId": sys.argv[1]}).result
+with Session(get_engine()) as session:
+    batch = session.get(MedicineBatch, uuid.UUID(sys.argv[1]))
+    medicine = session.get(Medicine, batch.medicine_id)
+    print(result["dataHash"], batch.data_hash, batch_hash(batch, medicine, "ManufacturerMSP"))
+' "$batch" <"$tmp/mfr.token"
+}
+[[ $(hashes) == "$data_hash $data_hash $data_hash" ]] || fail "the ledger and the database disagree"
+echo "ok: GetBatch on the ledger gives the same hash as the database"
+
+edited_medicine=$medicine
+sql "UPDATE medicines SET brand_name = brand_name || ' (edited)' WHERE id = '$medicine'"
+read -r on_ledger stored recalculated <<<"$(hashes)"
+[[ $on_ledger == "$data_hash" && $stored == "$data_hash" && $recalculated =~ ^[0-9a-f]{64}$ && $recalculated != "$on_ledger" ]] ||
+  fail "an edited brand_name was not noticed"
+restore_brand || fail "could not restore brand_name"
+[[ $(hashes) == "$data_hash $data_hash $data_hash" ]] || fail "brand_name was not restored"
+echo "ok: an edit made directly in PostgreSQL no longer matches the ledger (and was undone)"
+
+answer=$(docker exec -i "$api" python -c '
+import sys, httpx
+response = httpx.post("http://gateway-regulator:3000/operations/GetOrganisation", trust_env=False, timeout=30,
+    json={"mspId": "ManufacturerMSP"}, headers={"Authorization": "Bearer " + sys.stdin.read().strip()})
+print(response.status_code, response.json().get("code"))' <"$tmp/mfr.token")
+[[ $answer == "403 WRONG_ORGANISATION" ]] || fail "the manufacturer's token at the regulator's gateway gave $answer"
+echo "ok: the manufacturer's token gives WRONG_ORGANISATION at the regulator's gateway"
+
+expect 403 "a pharmacy user registering a batch" pha POST /batches "$(batch_body P)"
+[[ $(field code) == FORBIDDEN ]] || fail "a pharmacy user was refused with $(field code)"
+echo "ok: a pharmacy user registering a batch gets 403"
+
+stopped_gateway=$(gateway manufacturer)
+docker stop "$stopped_gateway" >/dev/null
+expect 503 "a batch with the manufacturer's gateway stopped" mfr POST /batches "$(batch_body B)"
+[[ $(field code) == LEDGER_UNAVAILABLE ]] || fail "it gave $(field code)"
+log_in mfr "$mfr_email" "$mfr_password"
+expect 200 "reading medicines with the gateway stopped" mfr GET /medicines
+docker start "$stopped_gateway" >/dev/null
+for ((i = 0; ; i++)); do
+  [[ $(docker inspect -f '{{.State.Health.Status}}' "$stopped_gateway") != healthy ]] || break
+  ((i < 60)) || fail "gateway-manufacturer did not become healthy again"
+  sleep 1
+done
+stopped_gateway=""
+expect 201 "the refused batch number, after the gateway is back" mfr POST /batches "$(batch_body B)"
+echo "ok: with a gateway stopped a batch gives 503, login and reading work, and it recovers"
+
+# Five wrong passwords, then even a new X-Forwarded-For does not help.
+wrong_password=$(openssl rand -hex 16)
+printf '{"email":"nobody-%s@medishield.example","password":"%s"}' "$run" "$wrong_password" >"$tmp/login.json"
+for i in 1 2 3 4 5 6; do
+  status=$(request -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+    -H "X-Forwarded-For: 203.0.113.$i" --data "@$tmp/login.json" "$API/auth/login")
+  if ((i < 6)); then wanted=401; else wanted=429; fi
+  [[ $status == "$wanted" ]] || fail "wrong login $i with a forged X-Forwarded-For: $status instead of $wanted"
+done
+echo "ok: X-Forwarded-For does not get around the limit on failed logins"
+
+said=$(bash app.sh reconcile) || fail "reconcile left something unsettled:
+$said"
+echo "ok: app.sh reconcile runs and leaves nothing unsettled"
+
+# Last, so that the logs hold everything done above. Every container of both projects.
+{
+  sed 's/^/file /' "$tmp/file-secrets"
+  printf 'password %s\n' "$mfr_password" "$pha_password" "$wrong_password"
+  cat "$tmp/session-secrets"
+} >"$tmp/secrets"
+# Four from the temporary client and three logins.
+[[ $(grep -c '^token ' "$tmp/secrets") == 7 ]] || fail "not every token is in the list to search for"
+for project in medishield medishield-app; do
+  docker ps -aq --filter "label=com.docker.compose.project=$project"
+done >"$tmp/containers"
+: >"$tmp/logs"
+while read -r container; do
+  docker logs "$container" >>"$tmp/logs" 2>&1 || fail "could not read the logs of $container"
+done <"$tmp/containers"
+# That the search looks in the right place.
+grep -q 'POST /api/v1/auth/login' "$tmp/logs" || fail "the logs gathered do not even hold the logins"
+while read -r kind value; do
+  [[ -n $value ]] || fail "an empty $kind would match everything"
+  absent -qF -f <(printf '%s\n' "$value") "$tmp/logs" || fail "a secret ($kind) is in the logs"
+done <"$tmp/secrets"
+# And any other token, such as one that reconcile signs: three parts, the first two JSON.
+absent -qE 'eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' "$tmp/logs" || fail "a token is in the logs"
+# The first passwords are not known here, so their line as app.sh seed prints it is searched.
+absent -qE 'admin@[a-z]+\.medishield\.example +[A-Za-z0-9_-]{24}' "$tmp/logs" ||
+  fail "a password printed by seed is in the logs"
+echo "ok: the logs of $(wc -l <"$tmp/containers") containers hold no password and no token"
+
+echo "PASS: ${#ORGS[@]} gateways, one organisation each, and the complete system behind them"
