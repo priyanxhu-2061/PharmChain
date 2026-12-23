@@ -1,0 +1,49 @@
+"""Every error leaves the API as {"code": "...", "message": "..."}."""
+
+from http import HTTPStatus
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
+
+
+class ApiError(Exception):
+    """Raised by our own code. The message must never contain what the caller sent."""
+
+    def __init__(self, status: int, code: str, message: str) -> None:
+        super().__init__(message)
+        self.status, self.code, self.message = status, code, message
+
+
+def reply(status: int, code: str, message: str, headers=None) -> JSONResponse:
+    return JSONResponse({"code": code, "message": message}, status, headers)
+
+
+def invalid_input(headers=None) -> JSONResponse:
+    # A fixed text: FastAPI's details repeat the body, and a password may be in it.
+    return reply(400, "INVALID_INPUT", "the request is not valid", headers)
+
+
+def add_error_handlers(app: FastAPI) -> None:
+    @app.exception_handler(ApiError)
+    def our_error(request: Request, error: ApiError) -> JSONResponse:
+        return reply(error.status, error.code, error.message)
+
+    @app.exception_handler(RequestValidationError)
+    def bad_request(request: Request, error: RequestValidationError) -> JSONResponse:
+        return invalid_input()
+
+    # Unknown paths, wrong methods and bodies that cannot be read.
+    @app.exception_handler(HTTPException)
+    def http_error(request: Request, error: HTTPException) -> JSONResponse:
+        if error.status_code == 400:
+            return invalid_input(error.headers)
+        status = HTTPStatus(error.status_code)
+        # The standard name of the status, never error.detail.
+        return reply(status, status.name, status.phrase.lower(), error.headers)
+
+    # Anything unforeseen. The server still logs the cause.
+    @app.exception_handler(Exception)
+    def crash(request: Request, error: Exception) -> JSONResponse:
+        return reply(500, "INTERNAL", "something went wrong")

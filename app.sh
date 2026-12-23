@@ -80,11 +80,34 @@ create_token_keys() {
     fail "The files in $SECRETS belong to another user. Run app.sh as that user, without sudo."
 }
 
+# The database password. PostgreSQL takes it only when it first creates the database, so
+# an existing one is never replaced.
+create_db_password() {
+  local file="$SECRETS/db-password"
+  # Only this user may read the file.
+  (
+    umask 077
+    mkdir -p "$SECRETS"
+    if [[ ! -f $file ]]; then
+      ! docker volume inspect medishield-app_db-data >/dev/null 2>&1 ||
+        fail "The database exists, but $file is missing. Restore the file."
+      openssl rand -hex 32 >"$file.tmp"
+      # Moved into place only when complete.
+      mv "$file.tmp" "$file"
+    fi
+  )
+  [[ -O $file ]] || fail "$file belongs to another user. Run app.sh as that user, without sudo."
+  # compose.yaml hands it to the database.
+  DB_PASSWORD=$(<"$file")
+  export DB_PASSWORD
+}
+
 up() {
   local org files=()
   check_docker
   check_fabric
   create_token_keys
+  create_db_password
 
   # A change in any of these replaces the gateways (see compose.yaml). A private key
   # changes only together with its certificate, so it is not read here.
@@ -105,7 +128,8 @@ up() {
 
 down() {
   check_docker
-  # Removes the containers and medishield-app. The keys and the Fabric network stay.
+  # Removes the containers and medishield-app. The keys, the database and the Fabric
+  # network stay.
   app_compose down
 }
 

@@ -8,7 +8,8 @@ networks:
   fabric:
     name: medishield
     external: true
-  # Where the API will call the gateways. "internal": no way in or out of this computer.
+  # Where the API will call the gateways and keep its database. "internal": no way in or
+  # out of this computer.
   app:
     name: medishield-app
     internal: true
@@ -47,6 +48,23 @@ x-gateway-env: &gateway-env
   KEY_PATH: /run/medishield/key.pem
   TOKEN_PUBLIC_KEY_PATH: /run/medishield/token-public.pem
 
+# What the application database and the test database share.
+x-postgres: &postgres
+  image: postgres:17-alpine
+  # The image's own non-root user. It needs nothing that only root can do.
+  user: postgres
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  healthcheck:
+    # Over TCP: while the database is first being set up it listens on a local socket only.
+    test: [CMD, pg_isready, -h, 127.0.0.1]
+    interval: 10s
+    timeout: 5s
+    retries: 3
+    start_period: 30s
+    start_interval: 1s
+
 # One file, read-only. A missing file is an error; Docker would otherwise make a folder there.
 x-file: &file
   type: bind
@@ -58,6 +76,9 @@ x-file: &file
 secrets:
   build_ca:
     file: ${BUILD_CA_CERT:-/dev/null}
+
+volumes:
+  db-data:
 
 # Each gateway gets its own organisation's three files and the token's public key, one by
 # one, never a whole organisation folder.
@@ -112,3 +133,32 @@ services:
       - {<<: *file, source: ./network/organizations/pharmacy.medishield.example/users/gateway/msp/signcerts/cert.pem, target: /run/medishield/cert.pem}
       - {<<: *file, source: ./network/organizations/pharmacy.medishield.example/users/gateway/msp/keystore/key.pem, target: /run/medishield/key.pem}
       - {<<: *file, source: ./secrets/token-public.pem, target: /run/medishield/token-public.pem}
+
+  # The application database. Only containers on medishield-app can reach it.
+  db:
+    <<: *postgres
+    networks: [app]
+    environment:
+      POSTGRES_USER: medishield
+      POSTGRES_DB: medishield
+      # app.sh reads it from secrets/db-password. PostgreSQL uses it only when it first
+      # creates the database. Without it, a new database refuses to start.
+      POSTGRES_PASSWORD: ${DB_PASSWORD-}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    # Where PostgreSQL writes its socket and temporary files.
+    tmpfs: [/var/run/postgresql, /tmp]
+
+  # A throwaway database for the backend tests, started only with "--profile test". It is
+  # held in memory and takes no password, so it is published to this computer alone.
+  db-test:
+    <<: *postgres
+    profiles: [test]
+    # Not on medishield-app: an internal network cannot publish a port.
+    ports: ["127.0.0.1:5433:5432"]
+    environment:
+      POSTGRES_DB: medishield_test
+      POSTGRES_HOST_AUTH_METHOD: trust
+      # A folder inside the memory disk, so that the postgres user owns it.
+      PGDATA: /var/lib/postgresql/data/pgdata
+    tmpfs: [/var/lib/postgresql/data, /var/run/postgresql, /tmp]

@@ -24,7 +24,7 @@ gateway() {
 # inspect ORG TEMPLATE
 inspect() { docker inspect -f "$2" "$(gateway "$1")"; }
 
-for file in secrets/token-private.pem secrets/token-public.pem; do
+for file in secrets/token-private.pem secrets/token-public.pem secrets/db-password; do
   [[ -f $file ]] || fail "$file is missing: run app.sh up"
   [[ $(stat -c %a "$file") == 600 ]] || fail "$file must have mode 600"
   git check-ignore -q "$file" || fail "Git does not ignore $file"
@@ -56,6 +56,20 @@ for org in "${ORGS[@]}"; do
 $actual"
 done
 echo "ok: four healthy gateways, no published port, locked down, only their own files mounted"
+
+db=$(docker ps -q --filter label=com.docker.compose.project=medishield-app \
+  --filter label=com.docker.compose.service=db)
+[[ -n $db ]] || fail "db is not running: run app.sh up"
+[[ $(docker inspect -f '{{.State.Health.Status}}' "$db") == healthy ]] || fail "db is not healthy"
+[[ $(docker inspect -f '{{len .HostConfig.PortBindings}}' "$db") == 0 ]] || fail "db publishes a port"
+[[ $(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' "$db") == "medishield-app " ]] ||
+  fail "db is on the wrong networks"
+[[ $(docker inspect -f '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.HostConfig.SecurityOpt}}' "$db") == \
+  "postgres true [ALL] [no-new-privileges:true]" ]] || fail "db is not locked down"
+# Over the network, as the API will come, and with the password of the file.
+docker exec -i "$db" sh -c 'PGPASSWORD=$(cat) psql -h db -U medishield -d medishield -qtAc "SELECT 1"' \
+  <secrets/db-password >/dev/null || fail "db does not take the password in secrets/db-password"
+echo "ok: a healthy database on medishield-app only, locked down, with the generated password"
 
 # Looks through every file the gateway's user can read, and the environment, for PEM private
 # keys, and prints a SHA-256 of each one's contents and where it is. So a renamed copy is found too, also inside
