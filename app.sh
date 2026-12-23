@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the MediShield application on top of the Fabric network:
-# app.sh up|seed|reconcile|test|down|clean
+# app.sh up [--no-build]|seed|reconcile|test|down|clean
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -122,6 +122,17 @@ failed() {
   fail "The application did not start. Any containers and their last log lines are above."
 }
 
+# Without internet nothing can be built or downloaded, so every image must be there already.
+check_images() {
+  local image images
+  images=$(app_compose config --images | sort -u)
+  for image in $images; do
+    docker image inspect "$image" >/dev/null 2>&1 ||
+      fail "The image $image is missing. With internet, run: bash app.sh up"
+  done
+}
+
+# up [--no-build]
 up() {
   local org files=()
   check_docker
@@ -139,7 +150,12 @@ up() {
   API_KEYS_HASH=$(cat "$SECRETS/token-public.pem" "$SECRETS/db-app-password" | sha256sum | cut -d' ' -f1)
   export KEYS_HASH API_KEYS_HASH
 
-  app_compose build || fail "The images could not be built."
+  if [[ ${1-} == --no-build ]]; then
+    check_images
+  else
+    app_compose build ||
+      fail "The images could not be built. Without internet, start the images you have: bash app.sh up --no-build"
+  fi
   start_db || failed
   # A container of its own, removed afterwards; its output comes here.
   app_compose run --rm migrate || fail "The database migration failed."
@@ -188,8 +204,17 @@ clean() {
   app_compose --profile test --profile tools down --volumes --remove-orphans
 }
 
+usage() {
+  echo "usage: app.sh up [--no-build]|seed|reconcile|test|down|clean" >&2
+  exit 2
+}
+
 case "${1-}" in
-  up | seed | reconcile | down | clean) "$1" ;;
+  up)
+    [[ $# == 1 || ($# == 2 && $2 == --no-build) ]] || usage
+    up "${2-}"
+    ;;
+  seed | reconcile | down | clean) "$1" ;;
   test) run_tests ;;
-  *) echo "usage: app.sh up|seed|reconcile|test|down|clean" >&2; exit 2 ;;
+  *) usage ;;
 esac
