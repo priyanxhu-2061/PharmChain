@@ -1,6 +1,6 @@
 import { doesNotThrow, rejects, strictEqual, throws } from 'node:assert';
 import { test } from 'node:test';
-import { checkDate, checkHash, checkId, claimedDate, requireCaller, save } from '../src/support';
+import { checkDate, checkHash, checkId, claimedDate, find, requireCaller, save } from '../src/support';
 import { FakeLedger } from './fake';
 
 test('requireCaller checks the record and role before the status', async () => {
@@ -38,4 +38,14 @@ test('the claimed date is the UTC date of the transaction', async () => {
     const ledger = new FakeLedger();
     ledger.now = new Date('2027-03-01T23:59:59.999Z');
     strictEqual(await ledger.run('RegulatorMSP', async c => claimedDate(c)), '2027-03-01');
+});
+
+// Contracts must not rely on reading back their own writes, so the fake must not allow it.
+test('a read does not see a write from the same transaction', async () => {
+    const ledger = new FakeLedger();
+    const found = await ledger.run('RegulatorMSP', async c => {
+        await save(c, 'BATCH', 'batch-001', {});
+        return find(c, 'BATCH', 'batch-001');
+    });
+    strictEqual(found, undefined);
 });

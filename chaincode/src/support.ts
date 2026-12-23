@@ -2,7 +2,7 @@
 // Everything here must give the same result on every peer.
 import type { Context } from 'fabric-contract-api';
 import stringify from 'json-stringify-deterministic';
-import type { Organisation, Role } from './model';
+import { MAX_GROUP, type Organisation, type Role } from './model';
 
 export type Kind = 'ORG' | 'BATCH' | 'UNIT' | 'SHIP' | 'RECALL';
 
@@ -57,6 +57,23 @@ export function checkDate(value: string, name: string): void {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
         fail('INVALID_INPUT', `${name} must be a real date written YYYY-MM-DD`);
     }
+}
+
+// Lists travel as JSON strings. Callers still have to check each entry.
+export function parseList(json: string, name: string): unknown[] {
+    let list: unknown;
+    try {
+        list = JSON.parse(json);
+    } catch {
+        // Left undefined, so the check below rejects it.
+    }
+    if (!Array.isArray(list) || list.length === 0) {
+        fail('INVALID_INPUT', `${name} must be a non-empty JSON array`);
+    }
+    if (list.length > MAX_GROUP) {
+        fail('GROUP_TOO_LARGE', `${name} may hold at most ${MAX_GROUP} entries`);
+    }
+    return list;
 }
 
 // The client's claimed time is the same on every peer; a peer's own clock is not.
