@@ -2,9 +2,11 @@ import { deepStrictEqual, rejects, strictEqual } from 'node:assert';
 import { beforeEach, test } from 'node:test';
 import { OrganisationContract } from '../src/organisation';
 import { FakeLedger } from './fake';
+import { ledgerHelpers } from './helpers';
 
 const org = new OrganisationContract();
 let ledger: FakeLedger;
+const { lastEvent, refused } = ledgerHelpers(() => ledger);
 beforeEach(() => { ledger = new FakeLedger(); });
 
 const init = () => ledger.run('RegulatorMSP', c => org.InitLedger(c, ''));
@@ -87,4 +89,71 @@ test('a missing or malformed organisation is refused', async () => {
     await init();
     await rejects(approve('PharmacyMSP'), /^Error: NOT_FOUND/);
     await rejects(approve('bad id!'), /^Error: INVALID_INPUT/);
+});
+
+test('initialising, approving and suspending announce the organisation', async () => {
+    await init();
+    deepStrictEqual(lastEvent(), ['LedgerInitialised', { mspId: 'RegulatorMSP' }]);
+    await register('PharmacyMSP', 'PHARMACY');
+    await approve('PharmacyMSP');
+    deepStrictEqual(lastEvent(), ['OrganisationApproved', { mspId: 'PharmacyMSP' }]);
+    await suspend('PharmacyMSP');
+    deepStrictEqual(lastEvent(), ['OrganisationSuspended', { mspId: 'PharmacyMSP' }]);
+});
+
+test('only the regulator suspends', async () => {
+    await init();
+    await register('ManufacturerMSP', 'MANUFACTURER');
+    await approve('ManufacturerMSP');
+    for (const by of ['ManufacturerMSP', 'DistributorMSP']) {
+        await refused(() => ledger.run(by, c => org.SuspendOrganisation(c, 'ManufacturerMSP')), /^Error: UNAUTHORISED/, by);
+    }
+});
+
+const KEY = '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAGb9ECWmEzf6FQbrBZ9w7lshQhqowtrbLDFw4rXAxZuE=\n-----END PUBLIC KEY-----\n';
+const setKey = (mspId: string, key = KEY) => ledger.run(mspId, c => org.SetLabelKey(c, key));
+const approved = async (mspId: string, role: string) => {
+    await register(mspId, role);
+    await approve(mspId);
+};
+
+test('each approved organisation can set its own label key once', async () => {
+    await init();
+    await approved('ManufacturerMSP', 'MANUFACTURER');
+    await approved('PharmacyMSP', 'PHARMACY');
+    for (const mspId of ['RegulatorMSP', 'ManufacturerMSP']) {
+        const before = await get(mspId);
+        await setKey(mspId);
+        deepStrictEqual(await get(mspId), { ...before, labelPublicKey: KEY });
+        deepStrictEqual(lastEvent(), ['LabelKeySet', { mspId }]);
+        // Replacing the key would invalidate printed labels.
+        await refused(() => setKey(mspId), /^Error: INVALID_STATE/, mspId);
+        await refused(() => setKey(mspId, KEY.replace('MCow', 'MCox')), /^Error: INVALID_STATE/, mspId);
+    }
+    // Nobody else's record changed.
+    strictEqual((await get('PharmacyMSP')).labelPublicKey, '');
+});
+
+test('a label key given at registration cannot be replaced', async () => {
+    await init();
+    await ledger.run('PharmacyMSP', c => org.RegisterOrganisation(c, 'PHARMACY', KEY));
+    await approve('PharmacyMSP');
+    await refused(() => setKey('PharmacyMSP'), /^Error: INVALID_STATE/);
+});
+
+test('only an approved organisation can set a label key', async () => {
+    await init();
+    await refused(() => setKey('PharmacyMSP'), /^Error: UNAUTHORISED/);
+    await register('PharmacyMSP', 'PHARMACY');
+    await refused(() => setKey('PharmacyMSP'), /^Error: ORG_NOT_APPROVED/);
+    await approve('PharmacyMSP');
+    await suspend('PharmacyMSP');
+    await refused(() => setKey('PharmacyMSP'), /^Error: ORG_NOT_APPROVED/);
+});
+
+test('an empty or malformed label key is refused', async () => {
+    await init();
+    for (const key of ['', 'not a key', KEY.replace('MCow', 'MCow'.repeat(600))]) {
+        await refused(() => setKey('RegulatorMSP', key), /^Error: INVALID_INPUT/);
+    }
 });

@@ -4,7 +4,7 @@ Blockchain-Based Medicine Traceability System with Clone Detection
 
 | | |
 |---|---|
-| Status | Approved 2026-12-23. Everything here is **proposed**; nothing is implemented. |
+| Status | Approved 2026-12-23. **Implemented:** Phase 2, the Fabric network and the contract, with their tests. **Proposed, not implemented:** the gateways, FastAPI service, PostgreSQL, web apps, QR labels, scratch codes, clone detection and evaluation. |
 | Source | The project master prompt. The two project reports were not available, so this document must be reconciled with them (section 16). |
 | Versions checked | 2026-12-23, against npm, PyPI and the Hyperledger repositories |
 
@@ -219,8 +219,8 @@ Plaintext scratch codes exist only while a label file is generated. The label fi
 | `ORG~mspId` | role, status, labelPublicKey |
 | `BATCH~batchId` | manufacturerMsp, dataHash, expiryDate, recallStatus (`NONE`, `REQUESTED`, `RECALLED`) |
 | `UNIT~unitId` | batchId, ownerMsp, status, dataHash, currentShipmentId |
-| `SHIP~shipmentId` | fromMsp, toMsp, unitIds, status |
-| `RECALL~recallId` | batchId, requestedBy, reasonHash, status |
+| `SHIP~shipmentId` | fromMsp, toMsp, unitIds, status (`OPEN`, `ACCEPTED`, `REJECTED`, `CANCELLED`), reasonHash |
+| `RECALL~recallId` | batchId, requestedBy, reasonHash, rejectionReasonHash, status |
 
 Units do not update a counter on their batch, because that shared key would cause conflicts between parallel transactions.
 
@@ -233,8 +233,8 @@ stateDiagram-v2
   IN_TRANSIT --> AT_DISTRIBUTOR: distributor accepts
   AT_DISTRIBUTOR --> IN_TRANSIT: ship
   IN_TRANSIT --> AT_PHARMACY: pharmacy accepts
-  IN_TRANSIT --> REGISTERED: rejected, manufacturer sent
-  IN_TRANSIT --> AT_DISTRIBUTOR: rejected, distributor sent
+  IN_TRANSIT --> REGISTERED: rejected or cancelled, manufacturer sent
+  IN_TRANSIT --> AT_DISTRIBUTOR: rejected or cancelled, distributor sent
   AT_PHARMACY --> SOLD: sale
   SOLD --> REDEEMED: scratch code accepted
 ```
@@ -258,12 +258,14 @@ Common errors: `UNAUTHORISED`, `ORG_NOT_APPROVED`, `INVALID_INPUT`, `NOT_FOUND`.
 | `RegisterOrganisation` | Ask to join | The organisation itself | role, labelPublicKey | Role allowed for this MSP; no record exists | ORG created as `PENDING` | `OrganisationRegistered` | `ALREADY_EXISTS`, `ROLE_NOT_ALLOWED` |
 | `ApproveOrganisation` | Permit trading; also reinstates | Regulator | mspId | Target is `PENDING` or `SUSPENDED` | `APPROVED` | `OrganisationApproved` | `INVALID_STATE` |
 | `SuspendOrganisation` | Stop trading | Regulator | mspId | Target is `APPROVED` and not the regulator | `SUSPENDED` | `OrganisationSuspended` | `INVALID_STATE` |
+| `SetLabelKey` | Record the organisation's label public key | Any approved organisation, own record only | labelPublicKey | Non-empty PEM public key; no key stored yet | ORG key stored | `LabelKeySet` | `INVALID_STATE` |
 | `RegisterMedicineBatch` | Record a batch | Manufacturer | batchId, dataHash, expiryDate | ID unused; expiry after claimed time | BATCH created | `BatchRegistered` | `ALREADY_EXISTS`, `INVALID_EXPIRY` |
-| `RegisterMedicineUnits` | Record units in groups | Manufacturer | batchId, list of unitId and dataHash | Caller made the batch; not recalled; IDs unused; group within limit | UNITs created as `REGISTERED` | `UnitsRegistered` | `ALREADY_EXISTS`, `GROUP_TOO_LARGE` |
-| `TransferMedicine` | Create a shipment | Manufacturer or distributor | shipmentId, toMsp, unitIds | Caller owns every unit; correct state; receiver is approved and next in the chain; not recalled | SHIP created; units `IN_TRANSIT` | `ShipmentCreated` | `NOT_OWNER`, `INVALID_ROUTE`, `RECALLED` |
-| `AcceptShipment` | Take ownership | Named receiver | shipmentId | Shipment is open; no unit recalled | Owner and status updated | `ShipmentAccepted` | `INVALID_STATE`, `RECALLED` |
-| `RejectShipment` | Return custody | Named receiver | shipmentId, reasonHash | Shipment is open | Units return to the sender's state | `ShipmentRejected` | `INVALID_STATE` |
-| `RecordSale` | Record one sale | Pharmacy | unitId | Caller owns it; `AT_PHARMACY`; not recalled or expired | `SOLD` | `UnitSold` | `ALREADY_SOLD`, `RECALLED`, `EXPIRED` |
+| `RegisterMedicineUnits` | Record units in groups | Manufacturer | batchId, list of unitId and dataHash | Caller made the batch; not recalled; not expired at the claimed date (the expiry date itself is allowed); IDs unused; group within limit | UNITs created as `REGISTERED` | `UnitsRegistered` | `ALREADY_EXISTS`, `GROUP_TOO_LARGE`, `RECALLED`, `EXPIRED` |
+| `TransferMedicine` | Create a shipment | Manufacturer or distributor | shipmentId, toMsp, unitIds | Caller owns every unit; correct state; receiver is approved and next in the chain; not recalled (expiry is not checked) | SHIP created; units `IN_TRANSIT` | `ShipmentCreated` | `NOT_OWNER`, `INVALID_ROUTE`, `RECALLED` |
+| `AcceptShipment` | Take ownership | Named receiver | shipmentId | Shipment is open; no unit recalled; the sender may have been suspended since dispatch | Owner and status updated | `ShipmentAccepted` | `INVALID_STATE`, `RECALLED` |
+| `RejectShipment` | Return custody | Named receiver | shipmentId, reasonHash | Shipment is open | Units return to the sender's state; SHIP `REJECTED` with reasonHash | `ShipmentRejected` | `INVALID_STATE` |
+| `CancelShipment` | Take back a shipment | The shipment's sender | shipmentId, reasonHash | Shipment is open; recalls do not block it | Units return to the sender's state; SHIP `CANCELLED` with reasonHash | `ShipmentCancelled` | `INVALID_STATE` |
+| `RecordSale` | Record one sale | Pharmacy | unitId | Caller owns it; `AT_PHARMACY`; not recalled or expired | `SOLD` | `UnitSold` | `NOT_OWNER`, `ALREADY_SOLD`, `INVALID_STATE`, `RECALLED`, `EXPIRED` |
 | `RedeemUnit` | Use the scratch code once | Regulator | unitId | `SOLD`; not recalled | `REDEEMED` | `UnitRedeemed` | `ALREADY_REDEEMED`, `NOT_SOLD` |
 | `RequestRecall` | Start a recall | Batch manufacturer or regulator | recallId, batchId, reasonHash | No open recall for the batch | RECALL `OPEN`; batch `REQUESTED` | `RecallRequested` | `INVALID_STATE` |
 | `ApproveRecall` | Make a recall active | Regulator | recallId | Recall is open | RECALL `APPROVED`; batch `RECALLED` | `RecallApproved` | `INVALID_STATE` |
@@ -278,6 +280,11 @@ Common errors: `UNAUTHORISED`, `ORG_NOT_APPROVED`, `INVALID_INPUT`, `NOT_FOUND`.
 | `VerifyMedicine(unitId)` | Unit state, hash, expiry and recall status | Any channel member |
 | `GetMedicineHistory(unitId)` | All committed versions with transaction IDs | Any approved organisation |
 | `GetOrganisation(mspId)` | Role, status and label public key | Any channel member |
+| `GetBatch(batchId)` | The full stored batch record | Any approved organisation |
+| `GetShipment(shipmentId)` | The full stored shipment record | Any approved organisation |
+| `GetRecall(recallId)` | The full stored recall record | Any approved organisation |
+
+"Claimed date" is the date of the time the client puts in the transaction, in UTC. Expired packs may still be shipped, but not sold.
 
 ### Security considerations by group
 
@@ -515,5 +522,16 @@ Phase 2 carries the most technical risk. **If time runs short, cut in this order
 **Decisions made in this draft, open to change:** shared API with four gateways; Fabric 2.5; TypeScript chaincode; no location collection; majority endorsement; signed QR payload; 10-character scratch code; initial rule thresholds; group limit of 100 units.
 
 **Amendments after approval (Phase 2 planning):** `RejectRecall` was added, because without it a refused request would leave a batch marked `REQUESTED` permanently. Chaincode runs as a service, with one container per organisation, so peers do not need access to the Docker socket and no package download is needed at demonstration time.
+
+**Amendments during Phase 2 (implementation):**
+
+- `SetLabelKey` was added: section 7 puts the label key on the ledger, but nothing could record it for an organisation created without one. It works once, because a new key would invalidate labels already printed.
+- `GetBatch`, `GetShipment` and `GetRecall` were added for approved organisations, so that PostgreSQL can be compared with the ledger. Suspended organisations cannot use them.
+- `CancelShipment` was added, so that packs are not stuck when the receiver is suspended or silent. If the sender is suspended too, they wait for reinstatement.
+- The shipment record holds `reasonHash`, so that a rejection or cancellation has a reason that can be checked.
+- The recall record holds `rejectionReasonHash`, so that refusing a request does not overwrite its reason.
+- Unit registration refuses a recalled batch (`RECALLED`) and an expired one (`EXPIRED`), so that no new packs are created that could not be sold. Shipping expired packs stays allowed, because returns and disposal are outside the design.
+- `RecordSale` reports `NOT_OWNER` when the pharmacy does not hold the unit, to tell this apart from a wrong state.
+- A receiver may accept goods from a sender suspended after dispatch: suspension stops new trade, and these goods are already on the way.
 
 **Contribution statement.** MediShield combines established techniques: permissioned ledgers, serialisation, scratch-code authentication and anomaly detection. Its contribution is their integration and a measured comparison of the detection layers. No claim of being first is made.

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# The one list of organisations, MSP IDs, domains and ports.
+# The list of organisations, MSP IDs, domains and ports that the scripts and tests use.
+# compose.yaml, configtx/configtx.yaml and the table in README.md repeat ports and domains,
+# so change those too. (The contract has its own list of MSP IDs, in chaincode/src/model.ts.)
 # Source this file; do not run it.
 #
 # Identities are written by scripts/identities.sh:
@@ -54,6 +56,14 @@ DEPLOYED="$NETWORK_DIR/chaincode.env"
 deployed() {
   [[ -f $DEPLOYED ]] &&
     docker image inspect "medishield-chaincode:$(sed -n 's/^CHAINCODE_VERSION=//p' "$DEPLOYED")" >/dev/null 2>&1
+}
+
+# The contract containers accept connections. Peers can call them only after this.
+wait_for_contract() {
+  local org
+  for org in "${ORGS[@]}"; do
+    retry docker exec "$org-$CHAINCODE" nc -z 127.0.0.1 9999
+  done
 }
 
 # docker compose for this network. Once deployed, the chaincode containers are part

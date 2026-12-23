@@ -1,5 +1,5 @@
 import { Context, Contract, Returns, Transaction } from 'fabric-contract-api';
-import type { Batch, RecallFlag, Unit, UnitStatus } from './model';
+import { ALL_ROLES, type Batch, type RecallFlag, type Unit, type UnitStatus } from './model';
 import { checkId, claimedDate, emit, fail, load, loadUnrecalledBatch, requireCaller, save } from './support';
 
 interface VerifyResult { unitId: string; batchId: string; status: UnitStatus; dataHash: string; expiryDate: string; recallStatus: RecallFlag; manufacturerMsp: string }
@@ -15,7 +15,7 @@ export class VerificationContract extends Contract {
         super('VerificationContract');
     }
 
-    // A unit can be sold only once, so a cloned label cannot be sold a second time.
+    // Only one sale can be recorded per unit ID. This does not show which physical pack was sold.
     @Transaction()
     async RecordSale(ctx: Context, unitId: string): Promise<void> {
         const { mspId } = await requireCaller(ctx, 'PHARMACY');
@@ -31,7 +31,9 @@ export class VerificationContract extends Contract {
             fail('INVALID_STATE', `unit ${unitId} is ${unit.status}`);
         }
         const batch = await loadUnrecalledBatch(ctx, unit.batchId);
-        // The expiry date itself is still a valid day to sell.
+        // The expiry date itself is still a valid day to sell. The date is claimed by the client
+        // and is in UTC, so in Nepal (UTC+05:45) a pack stays saleable until 05:45 local time
+        // on the day after expiry.
         if (claimedDate(ctx) > batch.expiryDate) {
             fail('EXPIRED', `unit ${unitId} expired after ${batch.expiryDate}`);
         }
@@ -71,7 +73,7 @@ export class VerificationContract extends Contract {
     @Transaction(false)
     @Returns('string')
     async GetMedicineHistory(ctx: Context, unitId: string): Promise<string> {
-        await requireCaller(ctx, 'REGULATOR', 'MANUFACTURER', 'DISTRIBUTOR', 'PHARMACY');
+        await requireCaller(ctx, ...ALL_ROLES);
         checkId(unitId, 'unitId');
         const entries: HistoryEntry[] = [];
         for await (const { txId, timestamp, value } of ctx.stub.getHistoryForKey(ctx.stub.createCompositeKey('UNIT', [unitId]))) {

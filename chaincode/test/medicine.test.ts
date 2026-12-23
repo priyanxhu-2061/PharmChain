@@ -11,7 +11,7 @@ const org = new OrganisationContract();
 const medicine = new MedicineContract();
 const HASH = 'a'.repeat(64);
 let ledger: FakeLedger;
-const { lastEvent } = ledgerHelpers(() => ledger);
+const { lastEvent, refused } = ledgerHelpers(() => ledger);
 
 beforeEach(async () => {
     ledger = new FakeLedger();
@@ -149,4 +149,20 @@ test('one bad unit registers none of the group', async () => {
     strictEqual(await unit('unit-0001'), undefined);
     strictEqual(await unit('unit-0002'), undefined);
     strictEqual(ledger.events.length, events);
+});
+
+test('units cannot be added after the batch has expired', async () => {
+    await addBatch();
+    // The expiry date itself is still allowed, as for sales.
+    ledger.now = new Date('2028-01-31T23:59:59Z');
+    await addUnits('unit-0001');
+    ledger.now = new Date('2028-02-01T00:00:00Z');
+    await refused(() => addUnits('unit-0002'), /^Error: EXPIRED/);
+});
+
+test('an existing unit means the new one beside it is not registered', async () => {
+    await addBatch();
+    await addUnits('unit-0001');
+    await refused(() => addUnits('unit-0002', 'unit-0001'), /^Error: ALREADY_EXISTS/);
+    strictEqual(await unit('unit-0002'), undefined);
 });

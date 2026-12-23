@@ -2,7 +2,7 @@ import { deepStrictEqual, strictEqual } from 'node:assert';
 import { beforeEach, test } from 'node:test';
 import { contracts } from '../src';
 import { MedicineContract } from '../src/medicine';
-import type { Batch, Recall } from '../src/model';
+import type { Batch, Recall, Unit } from '../src/model';
 import { OrganisationContract } from '../src/organisation';
 import { RecallContract } from '../src/recall';
 import { ShipmentContract } from '../src/shipment';
@@ -201,6 +201,11 @@ test('an approved recall blocks acceptance but not rejection', async () => {
     await refused(() => accept(DIST, 'ship-0001'), /^Error: RECALLED/);
     await ledger.run(DIST, c => shipments.RejectShipment(c, 'ship-0001', HASH));
     strictEqual(lastEvent()[0], 'ShipmentRejected');
+    for (const unitId of UNITS) {
+        const unit = await ledger.run(REG, c => find<Unit>(c, 'UNIT', unitId));
+        strictEqual(unit?.status, 'REGISTERED', unitId);
+        strictEqual(unit?.currentShipmentId, '', unitId);
+    }
 });
 
 test('an approved recall blocks a sale', async () => {
@@ -222,6 +227,8 @@ test('unit history is unchanged by a recall', async () => {
     // Caught in transit, so both the unit and the shipment are live.
     await ship(MAKER, DIST, 'ship-0001');
     const before = custody();
+    // Two units and one shipment: an empty comparison would prove nothing.
+    strictEqual(before.size, 3);
     const past = await history();
     await request();
     await reject();
@@ -230,3 +237,22 @@ test('unit history is unchanged by a recall', async () => {
     deepStrictEqual(custody(), before);
     deepStrictEqual(await history(), past);
 });
+
+// GetBatch and GetRecall: the full record, for approved organisations of any role.
+for (const [name, id, read] of [
+    ['batch', 'batch-001', (by: string, id: string) => ledger.run(by, c => medicine.GetBatch(c, id))],
+    ['recall', 'recall-001', (by: string, id: string) => ledger.run(by, c => recalls.GetRecall(c, id))],
+] as const) {
+    test(`an approved organisation of any role can read a ${name}`, async () => {
+        await request();
+        const stored = name === 'batch' ? await batch() : await recall();
+        for (const by of [REG, MAKER, DIST, PHARM]) {
+            deepStrictEqual(JSON.parse(await read(by, id)), stored, by);
+        }
+        await refused(() => read('OtherMSP', id), /^Error: UNAUTHORISED/);
+        await refused(() => read(REG, `${name}-999`), /^Error: NOT_FOUND/);
+        await refused(() => read(REG, 'short'), /^Error: INVALID_INPUT/);
+        await ledger.run(REG, c => org.SuspendOrganisation(c, DIST));
+        await refused(() => read(DIST, id), /^Error: ORG_NOT_APPROVED/);
+    });
+}

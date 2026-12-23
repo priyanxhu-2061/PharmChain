@@ -9,7 +9,7 @@ import { connect as connectGateway, type Contract, signers } from '@hyperledger/
 // The compiled file is in e2e/build/src.
 const NETWORK = resolve(__dirname, '../../../network');
 
-// Ports, domains and MSP IDs are listed once, in network/orgs.sh, so ask it.
+// network/orgs.sh lists the ports, domains and MSP IDs, so ask it.
 function lookUp(org: string): { port: string; mspId: string; domain: string } {
     const script = 'source "$1"; org_peer_port "$2"; org_msp "$2"; org_domain "$2"';
     const [port, mspId, domain] = execFileSync('bash', ['-c', script, 'bash', join(NETWORK, 'orgs.sh'), org])

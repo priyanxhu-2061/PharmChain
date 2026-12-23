@@ -1,5 +1,5 @@
-import { Context, Contract, Transaction } from 'fabric-contract-api';
-import { type Organisation, type Role, ROLE_BY_MSP, type Shipment, type Unit, type UnitStatus } from './model';
+import { Context, Contract, Returns, Transaction } from 'fabric-contract-api';
+import { ALL_ROLES, type Organisation, type Role, ROLE_BY_MSP, type Shipment, type Unit, type UnitStatus } from './model';
 import { checkHash, checkId, checkMspId, checkNoRepeats, emit, fail, find, load, loadUnrecalledBatch, parseList, requireCaller, save } from './support';
 
 // The only permitted moves, by the sender's role. A unit leaves from `holds` (and returns
@@ -18,10 +18,21 @@ function checkUnitId(entry: unknown): string {
     return entry;
 }
 
+// Invariant: every unit of an OPEN shipment stays IN_TRANSIT with that currentShipmentId.
+// No other function changes a unit in that state, so accepting, rejecting and cancelling
+// do not check the units' state or owner again.
+
 // Many units share a batch, so each batch is read once.
 async function refuseRecalled(ctx: Context, units: Unit[]): Promise<void> {
     for (const batchId of new Set(units.map(u => u.batchId))) {
         await loadUnrecalledBatch(ctx, batchId);
+    }
+}
+
+// A shipment is answered or cancelled only once.
+function checkOpen({ shipmentId, status }: Shipment): void {
+    if (status !== 'OPEN') {
+        fail('INVALID_STATE', `shipment ${shipmentId} is already ${status}`);
     }
 }
 
@@ -33,9 +44,7 @@ async function loadForReceiver(ctx: Context, shipmentId: string): Promise<Shipme
     if (shipment.toMsp !== mspId) {
         fail('UNAUTHORISED', `${mspId} is not the receiver of shipment ${shipmentId}`);
     }
-    if (shipment.status !== 'OPEN') {
-        fail('INVALID_STATE', `shipment ${shipmentId} is already ${shipment.status}`);
-    }
+    checkOpen(shipment);
     return shipment;
 }
 
@@ -51,6 +60,19 @@ async function loadUnits(ctx: Context, unitIds: string[]): Promise<Unit[]> {
 // Events stay small: the unit list is on the shipment record.
 function announce(ctx: Context, name: string, { shipmentId, fromMsp, toMsp, unitIds }: Shipment): void {
     emit(ctx, name, { shipmentId, fromMsp, toMsp, count: unitIds.length });
+}
+
+// Ends an open shipment without a handover: the sender gets its units back.
+async function returnUnits(ctx: Context, shipment: Shipment, status: 'REJECTED' | 'CANCELLED', reasonHash: string): Promise<void> {
+    checkHash(reasonHash, 'reasonHash');
+    const units = await loadUnits(ctx, shipment.unitIds);
+
+    // The sender's role is fixed, so this works even if the sender is now suspended.
+    const { holds } = ROUTES[ROLE_BY_MSP[shipment.fromMsp]]!;
+    for (const unit of units) {
+        await save<Unit>(ctx, 'UNIT', unit.unitId, { ...unit, status: holds, currentShipmentId: '' });
+    }
+    await save<Shipment>(ctx, 'SHIP', shipment.shipmentId, { ...shipment, status, reasonHash });
 }
 
 export class ShipmentContract extends Contract {
@@ -96,6 +118,8 @@ export class ShipmentContract extends Contract {
         announce(ctx, 'ShipmentCreated', shipment);
     }
 
+    // Accepting is allowed if the sender was suspended after dispatch: suspension stops new
+    // trade, but these goods are already on the way.
     @Transaction()
     async AcceptShipment(ctx: Context, shipmentId: string): Promise<void> {
         const shipment = await loadForReceiver(ctx, shipmentId);
@@ -114,15 +138,30 @@ export class ShipmentContract extends Contract {
     @Transaction()
     async RejectShipment(ctx: Context, shipmentId: string, reasonHash: string): Promise<void> {
         const shipment = await loadForReceiver(ctx, shipmentId);
-        checkHash(reasonHash, 'reasonHash');
-        const units = await loadUnits(ctx, shipment.unitIds);
-
-        // The sender's role is fixed, so this works even if the sender is now suspended.
-        const { holds } = ROUTES[ROLE_BY_MSP[shipment.fromMsp]]!;
-        for (const unit of units) {
-            await save<Unit>(ctx, 'UNIT', unit.unitId, { ...unit, status: holds, currentShipmentId: '' });
-        }
-        await save<Shipment>(ctx, 'SHIP', shipmentId, { ...shipment, status: 'REJECTED', reasonHash });
+        await returnUnits(ctx, shipment, 'REJECTED', reasonHash);
         announce(ctx, 'ShipmentRejected', shipment);
+    }
+
+    // Frees the units when the receiver is suspended or silent. Recalls do not block it either.
+    @Transaction()
+    async CancelShipment(ctx: Context, shipmentId: string, reasonHash: string): Promise<void> {
+        const { mspId } = await requireCaller(ctx, 'MANUFACTURER', 'DISTRIBUTOR');
+        checkId(shipmentId, 'shipmentId');
+        const shipment = await load<Shipment>(ctx, 'SHIP', shipmentId);
+        if (shipment.fromMsp !== mspId) {
+            fail('UNAUTHORISED', `${mspId} is not the sender of shipment ${shipmentId}`);
+        }
+        checkOpen(shipment);
+        await returnUnits(ctx, shipment, 'CANCELLED', reasonHash);
+        announce(ctx, 'ShipmentCancelled', shipment);
+    }
+
+    // The stored record, for comparing other copies of the data with the ledger.
+    @Transaction(false)
+    @Returns('string')
+    async GetShipment(ctx: Context, shipmentId: string): Promise<string> {
+        await requireCaller(ctx, ...ALL_ROLES);
+        checkId(shipmentId, 'shipmentId');
+        return JSON.stringify(await load<Shipment>(ctx, 'SHIP', shipmentId));
     }
 }

@@ -13,14 +13,11 @@ field() {
   node -pe 'JSON.parse(require("fs").readFileSync(0))[process.argv[1]]' "$1"
 }
 
-command -v npm >/dev/null || { echo "Node.js 22 and npm are needed to build the contract." >&2; exit 1; }
+bash "$NETWORK_DIR/scripts/check-node.sh"
 for org in "${ORGS[@]}"; do
   { use_org "$org" && peer channel getinfo -c "$CHANNEL" >/dev/null 2>&1; } ||
     { echo "The $org peer is not ready. Run: network.sh up" >&2; exit 1; }
 done
-
-bash "$root/chaincode/package.sh"
-version=$(<"$root/chaincode/build/version")
 
 # The Fabric package holds only where each peer finds the service. "{{.peername}}" is
 # filled in by each peer from its CHAINCODE_AS_A_SERVICE_BUILDER_CONFIG.
@@ -28,6 +25,12 @@ version=$(<"$root/chaincode/build/version")
 # name that no longer exists, and calls fail at once. With one address for all versions,
 # a peer reached the new container while waiting for the old one, and froze its ledger
 # for the five minutes of its start-up timeout.
+# The template is part of the version's hash, so a change to it alone is a new version too.
+connection='{"address":"{{.peername}}-medishield-VERSION:9999","dial_timeout":"10s","tls_required":false}'
+
+bash "$root/chaincode/package.sh" "$connection"
+version=$(<"$root/chaincode/build/version")
+
 # The package ID is a hash of this file, so times, owners and modes are fixed:
 # the same code must give the same ID.
 pack() {
@@ -38,7 +41,7 @@ rm -rf "${work:?}"
 mkdir -p "$work"
 (
   cd "$work"
-  echo '{"address":"{{.peername}}-medishield-'"$version"':9999","dial_timeout":"10s","tls_required":false}' >connection.json
+  echo "${connection/VERSION/$version}" >connection.json
   echo "{\"type\":\"ccaas\",\"label\":\"${CHAINCODE}_$version\"}" >metadata.json
   pack connection.json >code.tar.gz
   pack code.tar.gz metadata.json >package.tar.gz
@@ -61,20 +64,20 @@ printf 'CHAINCODE_ID=%s\nCHAINCODE_VERSION=%s\n' "$package_id" "$version" >"$DEP
 services=()
 for org in "${ORGS[@]}"; do services+=("$org-$CHAINCODE"); done
 compose up -d "${services[@]}"
-for service in "${services[@]}"; do
-  retry docker exec "$service" nc -z 127.0.0.1 9999
-done
+wait_for_contract
 
 # A new sequence is needed only if the channel's definition has another version.
 use_org regulator
 sequence=1
 committed_version=""
-if out=$(peer lifecycle chaincode querycommitted -C "$CHANNEL" -n "$CHAINCODE" -O json 2>&1); then
+# Errors go to a file: warnings mixed into the JSON would break reading it.
+errors="$work/errors"
+if out=$(peer lifecycle chaincode querycommitted -C "$CHANNEL" -n "$CHAINCODE" -O json 2>"$errors"); then
   committed_version=$(field version <<<"$out")
   sequence=$(field sequence <<<"$out")
   [[ $committed_version == "$version" ]] || sequence=$((sequence + 1))
-elif [[ $out != *"is not defined"* ]]; then
-  echo "$out" >&2
+elif ! grep -q "is not defined" "$errors"; then
+  cat "$errors" >&2
   exit 1
 fi
 
@@ -99,12 +102,12 @@ fi
 org_status() {
   local out
   use_org regulator
-  if out=$(query "{\"function\":\"OrganisationContract:GetOrganisation\",\"Args\":[\"$1\"]}" 2>&1); then
+  if out=$(query "{\"function\":\"OrganisationContract:GetOrganisation\",\"Args\":[\"$1\"]}" 2>"$errors"); then
     field status <<<"$out"
-  elif [[ $out == *"NOT_FOUND: "* ]]; then
+  elif grep -q "NOT_FOUND: " "$errors"; then
     echo NONE
   else
-    echo "$out" >&2
+    cat "$errors" >&2
     return 1
   fi
 }
