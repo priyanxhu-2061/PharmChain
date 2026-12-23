@@ -1,0 +1,27 @@
+{
+    "name": "medishield-chaincode",
+    "version": "1.0.0",
+    "private": true,
+    "description": "MediShield smart contracts",
+    "main": "dist/index.js",
+    "engines": {
+        "node": ">=22"
+    },
+    "scripts": {
+        "build": "tsc",
+        "test": "tsc -p tsconfig.test.json && CORE_CHAINCODE_LOGGING_LEVEL=error node --test \"build/test/**/*.test.js\"",
+        "start": "fabric-chaincode-node start",
+        "start:server": "fabric-chaincode-node server --chaincode-address=$CHAINCODE_SERVER_ADDRESS --chaincode-id=$CHAINCODE_ID"
+    },
+    "dependencies": {
+        "fabric-contract-api": "2.5.8",
+        "fabric-shim": "2.5.8",
+        "json-stringify-deterministic": "1.0.19"
+    },
+    "devDependencies": {
+        "@tsconfig/node22": "22.0.8",
+        "@types/node": "22.20.8",
+        "long": "5.3.2",
+        "typescript": "5.8.3"
+    }
+}

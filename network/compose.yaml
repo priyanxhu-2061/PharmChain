@@ -1,0 +1,204 @@
+# Containers for the MediShield network. Start it with network.sh, not directly.
+# Ports are published on 127.0.0.1 only, so other computers cannot reach them.
+name: medishield
+
+networks:
+  default:
+    name: medishield
+
+volumes:
+  ca.regulator:
+  ca.manufacturer:
+  ca.distributor:
+  ca.pharmacy:
+  ca.orderer:
+  orderer:
+  peer.regulator:
+  peer.manufacturer:
+  peer.distributor:
+  peer.pharmacy:
+
+# Settings shared by the five certificate authorities.
+x-ca: &ca
+  image: hyperledger/fabric-ca:1.5.24
+  # "$$" leaves the variable for the shell in the container to expand.
+  command: sh -c 'exec fabric-ca-server start -b "admin:$$CA_ADMIN_PASSWORD"'
+
+x-ca-env: &ca-env
+  FABRIC_CA_SERVER_TLS_ENABLED: "true"
+
+# Settings shared by the four peers.
+x-peer: &peer
+  image: hyperledger/fabric-peer:2.5.17
+  command: peer node start
+
+x-peer-env: &peer-env
+  CORE_PEER_TLS_ENABLED: "true"
+  CORE_PEER_TLS_CERT_FILE: /etc/hyperledger/fabric/tls/server.crt
+  CORE_PEER_TLS_KEY_FILE: /etc/hyperledger/fabric/tls/server.key
+  CORE_PEER_TLS_ROOTCERT_FILE: /etc/hyperledger/fabric/tls/ca.crt
+  # Chaincode runs as a separate service (Task 7), so the peer needs no Docker.
+  CORE_VM_ENDPOINT: ""
+
+services:
+  ca.regulator:
+    <<: *ca
+    container_name: ca.regulator.medishield.example
+    environment:
+      <<: *ca-env
+      FABRIC_CA_SERVER_CA_NAME: ca-regulator
+      FABRIC_CA_SERVER_PORT: 7054
+      FABRIC_CA_SERVER_CSR_HOSTS: ca.regulator.medishield.example,localhost
+      CA_ADMIN_PASSWORD: ${REGULATOR_CA_PASSWORD-}
+    volumes: [ca.regulator:/etc/hyperledger/fabric-ca-server]
+    ports: ["127.0.0.1:7054:7054"]
+
+  ca.manufacturer:
+    <<: *ca
+    container_name: ca.manufacturer.medishield.example
+    environment:
+      <<: *ca-env
+      FABRIC_CA_SERVER_CA_NAME: ca-manufacturer
+      FABRIC_CA_SERVER_PORT: 8054
+      FABRIC_CA_SERVER_CSR_HOSTS: ca.manufacturer.medishield.example,localhost
+      CA_ADMIN_PASSWORD: ${MANUFACTURER_CA_PASSWORD-}
+    volumes: [ca.manufacturer:/etc/hyperledger/fabric-ca-server]
+    ports: ["127.0.0.1:8054:8054"]
+
+  ca.distributor:
+    <<: *ca
+    container_name: ca.distributor.medishield.example
+    environment:
+      <<: *ca-env
+      FABRIC_CA_SERVER_CA_NAME: ca-distributor
+      FABRIC_CA_SERVER_PORT: 9054
+      FABRIC_CA_SERVER_CSR_HOSTS: ca.distributor.medishield.example,localhost
+      CA_ADMIN_PASSWORD: ${DISTRIBUTOR_CA_PASSWORD-}
+    volumes: [ca.distributor:/etc/hyperledger/fabric-ca-server]
+    ports: ["127.0.0.1:9054:9054"]
+
+  ca.pharmacy:
+    <<: *ca
+    container_name: ca.pharmacy.medishield.example
+    environment:
+      <<: *ca-env
+      FABRIC_CA_SERVER_CA_NAME: ca-pharmacy
+      FABRIC_CA_SERVER_PORT: 10054
+      FABRIC_CA_SERVER_CSR_HOSTS: ca.pharmacy.medishield.example,localhost
+      CA_ADMIN_PASSWORD: ${PHARMACY_CA_PASSWORD-}
+    volumes: [ca.pharmacy:/etc/hyperledger/fabric-ca-server]
+    ports: ["127.0.0.1:10054:10054"]
+
+  ca.orderer:
+    <<: *ca
+    container_name: ca.orderer.medishield.example
+    environment:
+      <<: *ca-env
+      FABRIC_CA_SERVER_CA_NAME: ca-orderer
+      FABRIC_CA_SERVER_PORT: 11054
+      FABRIC_CA_SERVER_CSR_HOSTS: ca.orderer.medishield.example,localhost
+      CA_ADMIN_PASSWORD: ${ORDERER_CA_PASSWORD-}
+    volumes: [ca.orderer:/etc/hyperledger/fabric-ca-server]
+    ports: ["127.0.0.1:11054:11054"]
+
+  orderer:
+    image: hyperledger/fabric-orderer:2.5.17
+    container_name: orderer.medishield.example
+    command: orderer
+    environment:
+      ORDERER_GENERAL_LISTENADDRESS: 0.0.0.0
+      ORDERER_GENERAL_LISTENPORT: 7050
+      ORDERER_GENERAL_LOCALMSPID: OrdererMSP
+      ORDERER_GENERAL_LOCALMSPDIR: /var/hyperledger/orderer/msp
+      ORDERER_GENERAL_TLS_ENABLED: "true"
+      ORDERER_GENERAL_TLS_CERTIFICATE: /var/hyperledger/orderer/tls/server.crt
+      ORDERER_GENERAL_TLS_PRIVATEKEY: /var/hyperledger/orderer/tls/server.key
+      ORDERER_GENERAL_TLS_ROOTCAS: "[/var/hyperledger/orderer/tls/ca.crt]"
+      ORDERER_GENERAL_CLUSTER_CLIENTCERTIFICATE: /var/hyperledger/orderer/tls/server.crt
+      ORDERER_GENERAL_CLUSTER_CLIENTPRIVATEKEY: /var/hyperledger/orderer/tls/server.key
+      ORDERER_GENERAL_CLUSTER_ROOTCAS: "[/var/hyperledger/orderer/tls/ca.crt]"
+      # No system channel: channels are joined through the admin port.
+      ORDERER_GENERAL_BOOTSTRAPMETHOD: none
+      ORDERER_CHANNELPARTICIPATION_ENABLED: "true"
+      ORDERER_ADMIN_LISTENADDRESS: 0.0.0.0:7053
+      ORDERER_ADMIN_TLS_ENABLED: "true"
+      ORDERER_ADMIN_TLS_CERTIFICATE: /var/hyperledger/orderer/tls/server.crt
+      ORDERER_ADMIN_TLS_PRIVATEKEY: /var/hyperledger/orderer/tls/server.key
+      ORDERER_ADMIN_TLS_CLIENTROOTCAS: "[/var/hyperledger/orderer/tls/ca.crt]"
+    volumes:
+      - ./organizations/orderer.medishield.example/orderer/msp:/var/hyperledger/orderer/msp:ro
+      - ./organizations/orderer.medishield.example/orderer/tls:/var/hyperledger/orderer/tls:ro
+      - orderer:/var/hyperledger/production/orderer
+    ports: ["127.0.0.1:7050:7050", "127.0.0.1:7053:7053"]
+
+  peer.regulator:
+    <<: *peer
+    container_name: peer0.regulator.medishield.example
+    environment:
+      <<: *peer-env
+      CORE_PEER_ID: peer0.regulator.medishield.example
+      CORE_PEER_LOCALMSPID: RegulatorMSP
+      CORE_PEER_ADDRESS: peer0.regulator.medishield.example:7051
+      CORE_PEER_LISTENADDRESS: 0.0.0.0:7051
+      CORE_PEER_GOSSIP_BOOTSTRAP: peer0.regulator.medishield.example:7051
+      CORE_PEER_GOSSIP_EXTERNALENDPOINT: peer0.regulator.medishield.example:7051
+      CHAINCODE_AS_A_SERVICE_BUILDER_CONFIG: '{"peername":"regulator"}'
+    volumes:
+      - ./organizations/regulator.medishield.example/peer/msp:/etc/hyperledger/fabric/msp:ro
+      - ./organizations/regulator.medishield.example/peer/tls:/etc/hyperledger/fabric/tls:ro
+      - peer.regulator:/var/hyperledger/production
+    ports: ["127.0.0.1:7051:7051"]
+
+  peer.manufacturer:
+    <<: *peer
+    container_name: peer0.manufacturer.medishield.example
+    environment:
+      <<: *peer-env
+      CORE_PEER_ID: peer0.manufacturer.medishield.example
+      CORE_PEER_LOCALMSPID: ManufacturerMSP
+      CORE_PEER_ADDRESS: peer0.manufacturer.medishield.example:8051
+      CORE_PEER_LISTENADDRESS: 0.0.0.0:8051
+      CORE_PEER_GOSSIP_BOOTSTRAP: peer0.manufacturer.medishield.example:8051
+      CORE_PEER_GOSSIP_EXTERNALENDPOINT: peer0.manufacturer.medishield.example:8051
+      CHAINCODE_AS_A_SERVICE_BUILDER_CONFIG: '{"peername":"manufacturer"}'
+    volumes:
+      - ./organizations/manufacturer.medishield.example/peer/msp:/etc/hyperledger/fabric/msp:ro
+      - ./organizations/manufacturer.medishield.example/peer/tls:/etc/hyperledger/fabric/tls:ro
+      - peer.manufacturer:/var/hyperledger/production
+    ports: ["127.0.0.1:8051:8051"]
+
+  peer.distributor:
+    <<: *peer
+    container_name: peer0.distributor.medishield.example
+    environment:
+      <<: *peer-env
+      CORE_PEER_ID: peer0.distributor.medishield.example
+      CORE_PEER_LOCALMSPID: DistributorMSP
+      CORE_PEER_ADDRESS: peer0.distributor.medishield.example:9051
+      CORE_PEER_LISTENADDRESS: 0.0.0.0:9051
+      CORE_PEER_GOSSIP_BOOTSTRAP: peer0.distributor.medishield.example:9051
+      CORE_PEER_GOSSIP_EXTERNALENDPOINT: peer0.distributor.medishield.example:9051
+      CHAINCODE_AS_A_SERVICE_BUILDER_CONFIG: '{"peername":"distributor"}'
+    volumes:
+      - ./organizations/distributor.medishield.example/peer/msp:/etc/hyperledger/fabric/msp:ro
+      - ./organizations/distributor.medishield.example/peer/tls:/etc/hyperledger/fabric/tls:ro
+      - peer.distributor:/var/hyperledger/production
+    ports: ["127.0.0.1:9051:9051"]
+
+  peer.pharmacy:
+    <<: *peer
+    container_name: peer0.pharmacy.medishield.example
+    environment:
+      <<: *peer-env
+      CORE_PEER_ID: peer0.pharmacy.medishield.example
+      CORE_PEER_LOCALMSPID: PharmacyMSP
+      CORE_PEER_ADDRESS: peer0.pharmacy.medishield.example:10051
+      CORE_PEER_LISTENADDRESS: 0.0.0.0:10051
+      CORE_PEER_GOSSIP_BOOTSTRAP: peer0.pharmacy.medishield.example:10051
+      CORE_PEER_GOSSIP_EXTERNALENDPOINT: peer0.pharmacy.medishield.example:10051
+      CHAINCODE_AS_A_SERVICE_BUILDER_CONFIG: '{"peername":"pharmacy"}'
+    volumes:
+      - ./organizations/pharmacy.medishield.example/peer/msp:/etc/hyperledger/fabric/msp:ro
+      - ./organizations/pharmacy.medishield.example/peer/tls:/etc/hyperledger/fabric/tls:ro
+      - peer.pharmacy:/var/hyperledger/production
+    ports: ["127.0.0.1:10051:10051"]

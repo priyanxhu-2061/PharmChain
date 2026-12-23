@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Starts and stops the MediShield network: network.sh up|down|clean|status
+set -euo pipefail
+
+source "$(dirname "${BASH_SOURCE[0]}")/orgs.sh"
+
+compose() {
+  docker compose -f "$NETWORK_DIR/compose.yaml" "$@"
+}
+
+# One random password and enrolment secret for each CA, made only once.
+create_passwords() {
+  [[ -f "$NETWORK_DIR/.env" ]] && return 0
+  local org
+  # Only this user may read the file.
+  (
+    umask 077
+    for org in "${ORGS[@]}" orderer; do
+      echo "${org^^}_CA_PASSWORD=$(openssl rand -hex 16)"
+      echo "${org^^}_ENROL_SECRET=$(openssl rand -hex 16)"
+    done >"$NETWORK_DIR/.env.tmp"
+  )
+  mv "$NETWORK_DIR/.env.tmp" "$NETWORK_DIR/.env"
+}
+
+# Copy the CA's public certificate out of its container, then check it answers.
+# "docker cp" makes the copy belong to you, although the CA runs as root.
+ca_ready() {
+  local org="$1" dir
+  dir="$NETWORK_DIR/organizations/$(org_domain "$org")"
+  docker cp "ca.$(org_domain "$org"):/etc/hyperledger/fabric-ca-server/ca-cert.pem" "$dir/ca-cert.pem" &&
+    fabric-ca-client getcainfo -u "https://localhost:$(org_ca_port "$org")" \
+      --tls.certfiles "$dir/ca-cert.pem" -H "$dir/ca-client"
+}
+
+up() {
+  local org
+  [[ -x "$NETWORK_DIR/bin/peer" ]] || { echo "Run network/install.sh first." >&2; exit 1; }
+  docker info >/dev/null 2>&1 || { echo "Docker is not reachable. Is it running?" >&2; exit 1; }
+  create_passwords
+
+  compose up -d ca.regulator ca.manufacturer ca.distributor ca.pharmacy ca.orderer
+  for org in "${ORGS[@]}" orderer; do
+    # Made now, so that Docker never creates these folders as root.
+    mkdir -p "$NETWORK_DIR/organizations/$(org_domain "$org")"
+    retry ca_ready "$org"
+  done
+  bash "$NETWORK_DIR/scripts/identities.sh"
+
+  local block="$NETWORK_DIR/channel-artifacts/$CHANNEL.block"
+  if [[ ! -f $block ]]; then
+    FABRIC_CFG_PATH="$NETWORK_DIR/configtx" configtxgen \
+      -profile ChannelUsingRaft -channelID "$CHANNEL" -outputBlock "$block"
+  fi
+
+  compose up -d
+  bash "$NETWORK_DIR/scripts/channel.sh"
+  status
+}
+
+down() {
+  # Stop, do not remove: the Fabric images also create unnamed volumes, and new
+  # containers would leave the old ones behind on every restart.
+  compose stop
+}
+
+clean() {
+  local answer
+  echo "This deletes every ledger, key, certificate and password of the network."
+  read -r -p "Type medishield to continue: " answer || true
+  [[ $answer == medishield ]] || { echo "Nothing was deleted."; exit 1; }
+  compose down --volumes --remove-orphans
+  rm -rf "${NETWORK_DIR:?}/organizations" "${NETWORK_DIR:?}/channel-artifacts"
+  rm -f "${NETWORK_DIR:?}/.env"
+}
+
+status() {
+  local org info
+  compose ps --all --format 'table {{.Name}}\t{{.Status}}'
+  for org in "${ORGS[@]}"; do
+    if [[ -d "$NETWORK_DIR/organizations/$(org_domain "$org")/users" ]] &&
+      use_org "$org" && info=$(peer channel getinfo -c "$CHANNEL" 2>/dev/null); then
+      echo "$org: $CHANNEL height $(sed -n 's/.*"height":\([0-9]*\).*/\1/p' <<<"$info")"
+    else
+      echo "$org: not reachable"
+    fi
+  done
+}
+
+case "${1-}" in
+  up | down | clean | status) "$1" ;;
+  *) echo "usage: network.sh up|down|clean|status" >&2; exit 2 ;;
+esac
