@@ -1,0 +1,44 @@
+[project]
+name = "medishield-api"
+version = "0.1.0"
+description = "MediShield backend: the readable record in PostgreSQL, its hash on Fabric"
+requires-python = ">=3.12,<3.13"
+# Exact versions are in uv.lock.
+dependencies = [
+    "alembic~=1.20.0",
+    "argon2-cffi~=25.1.0",
+    "fastapi~=0.168.0",
+    "psycopg[binary]~=3.3.0",
+    "pydantic~=2.14.0",
+    "pydantic-settings>=2.10",
+    "pyjwt[crypto]~=2.15.0",
+    "sqlalchemy~=2.1.0",
+    "uvicorn>=0.30",
+]
+
+[dependency-groups]
+dev = [
+    # Starlette's TestClient needs it.
+    "httpx2>=2",
+    "pytest~=9.2.0",
+    "ruff>=0.14",
+]
+
+[tool.uv]
+# An application, not a library: nothing to build or install.
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "I", "UP", "W"]
+
+[tool.ruff.lint.isort]
+# Without this, the folder alembic/ makes the library of that name look like our own code.
+known-third-party = ["alembic"]

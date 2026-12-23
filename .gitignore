@@ -12,3 +12,10 @@ network/chaincode.env
 node_modules/
 dist/
 build/
+# The key pair for user tokens, made by app.sh
+secrets/
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/

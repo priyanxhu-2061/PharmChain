@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The list of organisations, MSP IDs, domains and ports that the scripts and tests use.
-# compose.yaml, configtx/configtx.yaml and the table in README.md repeat ports and domains,
-# so change those too. (The contract has its own list of MSP IDs, in chaincode/src/model.ts.)
+# network/compose.yaml, the compose.yaml in the project root, configtx/configtx.yaml and the table
+# in README.md repeat ports and domains, so change those too. (The contract has its own list of MSP IDs, in chaincode/src/model.ts.)
 # Source this file; do not run it.
 #
 # Identities are written by scripts/identities.sh:

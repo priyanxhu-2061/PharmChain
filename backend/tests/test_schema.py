@@ -1,0 +1,201 @@
+"""The constraints of design section 9, checked in PostgreSQL itself."""
+
+import uuid
+from datetime import date
+
+import pytest
+from alembic import command
+from sqlalchemy import insert, inspect, select, text
+from sqlalchemy.exc import IntegrityError
+
+from app.models import (
+    AuditLog,
+    BlockchainTransaction,
+    Medicine,
+    MedicineBatch,
+    Organisation,
+    Role,
+    User,
+)
+
+TABLES = {
+    "roles",
+    "organisations",
+    "users",
+    "medicines",
+    "medicine_batches",
+    "blockchain_transactions",
+    "audit_logs",
+}
+
+
+def add(db, row):
+    db.add(row)
+    db.flush()
+    return row
+
+
+def refused(db, row, constraint: str):
+    """The database refuses the row, and for this reason only."""
+    with pytest.raises(IntegrityError) as error, db.begin_nested():
+        add(db, row)
+    assert error.value.orig.diag.constraint_name == constraint
+
+
+def organisation(db, msp_id="ManufacturerMSP") -> Organisation:
+    role_id = db.scalar(select(Role.id).where(Role.name == "MANUFACTURER"))
+    return add(
+        db,
+        Organisation(
+            name="Example Pharma",
+            role_id=role_id,
+            msp_id=msp_id,
+            licence_no=f"LIC-{msp_id}",
+            address="1 Example Road",
+            contact_email="contact@example.example",
+        ),
+    )
+
+
+def medicine(db, manufacturer, code="PCM500") -> Medicine:
+    return Medicine(
+        manufacturer_id=manufacturer.id,
+        code=code,
+        brand_name="Calmol",
+        generic_name="Paracetamol",
+        strength="500 mg",
+        dosage_form="Tablet",
+    )
+
+
+def batch(of: Medicine, **changes) -> MedicineBatch:
+    values = {
+        "medicine_id": of.id,
+        "batch_no": "B1",
+        "manufacture_date": date(2026, 1, 1),
+        "expiry_date": date(2028, 1, 1),
+        "data_hash": "0" * 64,
+    }
+    return MedicineBatch(**values | changes)
+
+
+def transaction(**changes) -> BlockchainTransaction:
+    values = {
+        "function_name": "RegisterMedicineBatch",
+        "entity_type": "batch",
+        "entity_id": str(uuid.uuid4()),
+        "idempotency_key": uuid.uuid4(),
+        "request_hash": "0" * 64,
+        "status": "PENDING",
+    }
+    return BlockchainTransaction(**values | changes)
+
+
+def user(org, email) -> User:
+    return User(organisation_id=org.id, email=email, password_hash="not-a-real-hash")
+
+
+def test_migration_inserts_the_four_roles(db):
+    names = db.scalars(select(Role.name).order_by(Role.id)).all()
+    assert names == ["REGULATOR", "MANUFACTURER", "DISTRIBUTOR", "PHARMACY"]
+
+
+@pytest.mark.parametrize("expiry", [date(2026, 1, 1), date(2025, 12, 31)])
+def test_expiry_must_follow_manufacture(db, expiry):
+    of = add(db, medicine(db, organisation(db)))
+    refused(db, batch(of, expiry_date=expiry), "ck_medicine_batches_expiry_after_manufacture")
+
+
+def test_batch_number_is_unique_per_medicine(db):
+    org = organisation(db)
+    first, second = add(db, medicine(db, org)), add(db, medicine(db, org, code="IBU200"))
+    add(db, batch(first))
+    add(db, batch(second))  # the same number for another medicine is fine
+    refused(db, batch(first), "uq_medicine_batches_medicine_id_batch_no")
+
+
+def test_medicine_code_is_unique_per_manufacturer(db):
+    first, second = organisation(db), organisation(db, "OtherMSP")
+    add(db, medicine(db, first))
+    add(db, medicine(db, second))
+    refused(db, medicine(db, first), "uq_medicines_manufacturer_id_code")
+
+
+def test_email_is_unique_whatever_its_letter_case(db):
+    org = organisation(db)
+    stored = add(db, user(org, "Admin@Example.example"))
+    assert stored.email == "admin@example.example"
+    refused(db, user(org, "ADMIN@example.EXAMPLE"), "uq_users_email")
+
+
+def test_the_database_refuses_an_email_with_capitals(db):
+    # Written past the models, so that only the database can stop it.
+    org = organisation(db)
+    with pytest.raises(IntegrityError) as error, db.begin_nested():
+        db.execute(
+            insert(User.__table__).values(
+                organisation_id=org.id, email="Admin@example.example", password_hash="x"
+            )
+        )
+    assert error.value.orig.diag.constraint_name == "ck_users_email_lower_case"
+
+
+def test_a_new_user_is_active_and_not_an_admin(db):
+    stored = add(db, user(organisation(db), "a@example.example"))
+    db.refresh(stored)
+    assert (stored.is_active, stored.is_admin) == (True, False)
+
+
+def test_idempotency_key_is_unique(db):
+    key = uuid.uuid4()
+    add(db, transaction(idempotency_key=key))
+    refused(db, transaction(idempotency_key=key), "uq_blockchain_transactions_idempotency_key")
+
+
+def test_tx_id_is_unique_but_may_be_empty(db):
+    add(db, transaction())
+    add(db, transaction())  # two rows without a transaction ID
+    add(db, transaction(tx_id="abc", status="COMMITTED"))
+    refused(db, transaction(tx_id="abc"), "uq_blockchain_transactions_tx_id")
+
+
+def test_transaction_status_is_one_of_three(db):
+    for status in ["PENDING", "COMMITTED", "FAILED"]:
+        add(db, transaction(status=status))
+    refused(db, transaction(status="DONE"), "ck_blockchain_transactions_status")
+
+
+def test_audit_entry_needs_no_user(db):
+    entry = add(db, AuditLog(action="seed", entity_type="organisation", entity_id="1"))
+    assert entry.id > 0 and entry.created_at.tzinfo is not None
+
+
+def test_every_foreign_key_has_an_index(engine):
+    # A foreign key is covered when its columns are the first columns of some index.
+    query = text("""
+        SELECT c.conrelid::regclass::text || '.' || c.conname,
+               EXISTS (
+                   SELECT 1 FROM pg_index i
+                   WHERE i.indrelid = c.conrelid AND i.indpred IS NULL
+                     AND (i.indkey::int2[])[0:cardinality(c.conkey) - 1] @> c.conkey
+               )
+        FROM pg_constraint c
+        WHERE c.contype = 'f' AND c.connamespace = 'public'::regnamespace
+    """)
+    with engine.connect() as connection:
+        keys = dict(connection.execute(query).all())
+    assert len(keys) == 5  # so that the check cannot pass by finding nothing
+    assert [name for name, indexed in keys.items() if not indexed] == []
+
+
+def test_models_and_migration_agree(engine, alembic_config):
+    command.check(alembic_config)  # raises if "alembic revision" would find a difference
+
+
+def test_downgrade_removes_everything_and_upgrade_restores_it(engine, alembic_config):
+    command.downgrade(alembic_config, "base")
+    try:
+        assert set(inspect(engine).get_table_names()) == {"alembic_version"}
+    finally:
+        command.upgrade(alembic_config, "head")
+    assert set(inspect(engine).get_table_names()) == TABLES | {"alembic_version"}

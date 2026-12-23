@@ -1,0 +1,18 @@
+"""The tables. Import them from here, so that Base.metadata always knows all of them."""
+
+from app.models.audit import AuditLog
+from app.models.base import Base
+from app.models.catalogue import Medicine, MedicineBatch
+from app.models.ledger import BlockchainTransaction
+from app.models.organisation import Organisation, Role, User
+
+__all__ = [
+    "AuditLog",
+    "Base",
+    "BlockchainTransaction",
+    "Medicine",
+    "MedicineBatch",
+    "Organisation",
+    "Role",
+    "User",
+]
