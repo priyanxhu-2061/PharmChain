@@ -93,7 +93,7 @@ test('logs that a channel failure was one of connecting, without its text', asyn
     strictEqual(response.line, 'POST GetBatch 503 phase=evaluate GatewayError UNAVAILABLE peerErrors=0 reason=no-connection');
 });
 
-test('answers 503 when what was thrown is null or undefined', async () => {
+test('answers 500 when what was thrown is null or undefined', async () => {
     for (const nothing of [null, undefined]) {
         const response = await outcome({ evaluate: throws(nothing as unknown as Error) }, 'GetBatch', { batchId: 'batch-0001' });
         strictEqual(response.status, 500);
