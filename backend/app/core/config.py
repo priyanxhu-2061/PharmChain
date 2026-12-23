@@ -5,13 +5,18 @@ from pathlib import Path
 
 from pydantic import SecretStr, ValidationError, field_validator
 from pydantic_settings import BaseSettings
-from sqlalchemy.engine import make_url
+from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
 
 
 class Settings(BaseSettings):
-    # The URL holds the database password. SecretStr keeps it out of printed objects.
+    # A URL may hold the password, so SecretStr keeps it out of printed objects.
     database_url: SecretStr
+    # A file with the password. compose.yaml gives it this way, so that "docker inspect", which
+    # shows the environment, does not show it.
+    database_password_file: Path | None = None
+    # For app/migrate.py only: the password it gives the role that the API connects as.
+    app_database_password_file: Path | None = None
     # Signs user tokens. Only the running API needs it: migrations and the seed do not.
     token_private_key_path: Path | None = None
 
@@ -25,6 +30,25 @@ class Settings(BaseSettings):
         if driver != "postgresql+psycopg":
             raise ValueError("not a postgresql+psycopg URL")
         return value
+
+    def url(self) -> URL:
+        """The database URL with the password of the file, if there is one."""
+        url = make_url(self.database_url.get_secret_value())
+        if self.database_password_file is None:
+            return url
+        return url.set(
+            password=read_password(self.database_password_file, "DATABASE_PASSWORD_FILE")
+        )
+
+
+def read_password(path: Path | None, setting: str) -> str:
+    try:
+        password = path.read_text().strip() if path else ""
+    except (OSError, UnicodeDecodeError):
+        password = ""
+    if not password:
+        raise SystemExit(f"missing or invalid settings: {setting}")
+    return password
 
 
 @lru_cache
