@@ -1,0 +1,114 @@
+# Containers of the MediShield application. Start them with app.sh, not directly.
+# They have their own file and project, so Fabric stays up while these are rebuilt.
+# The peer addresses repeat the ports and domains of network/orgs.sh.
+name: medishield-app
+
+networks:
+  # The Fabric network, made by network.sh. Only the gateways join it.
+  fabric:
+    name: medishield
+    external: true
+  # Where the API will call the gateways. "internal": no way in or out of this computer.
+  app:
+    name: medishield-app
+    internal: true
+
+# Settings shared by the four gateways. Each adds only its organisation.
+x-gateway: &gateway
+  # One image for all four, built by gateway-regulator below. Never downloaded.
+  image: medishield-gateway:1.0.0
+  pull_policy: never
+  # The key files can be read by their owner only, so run as that user (set by app.sh).
+  user: "${APP_UID:?start this with app.sh}:${APP_GID:?start this with app.sh}"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  networks: [fabric, app]
+  # A gateway reads its files once, at start. app.sh puts their hash here, so that "up"
+  # replaces the containers when a key or certificate has changed.
+  labels:
+    medishield.keys: ${KEYS_HASH-}
+  healthcheck:
+    # The image has no curl, so node asks.
+    test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+    interval: 10s
+    timeout: 5s
+    retries: 3
+    # Asks every second while starting, so that "up" returns soon.
+    start_period: 30s
+    start_interval: 1s
+  # A stop lets running requests finish. In gateway/src/main.ts one transaction may wait
+  # 30 s to be endorsed, 10 s to be sent and 60 s to be committed.
+  stop_grace_period: 110s
+
+x-gateway-env: &gateway-env
+  TLS_ROOT_PATH: /run/medishield/tls-ca.crt
+  CERT_PATH: /run/medishield/cert.pem
+  KEY_PATH: /run/medishield/key.pem
+  TOKEN_PUBLIC_KEY_PATH: /run/medishield/token-public.pem
+
+# One file, read-only. A missing file is an error; Docker would otherwise make a folder there.
+x-file: &file
+  type: bind
+  read_only: true
+  bind: {create_host_path: false}
+
+# Only needed where HTTPS is inspected: set BUILD_CA_CERT to that network's certificate
+# file before "app.sh up". Unset, the secret is empty.
+secrets:
+  build_ca:
+    file: ${BUILD_CA_CERT:-/dev/null}
+
+# Each gateway gets its own organisation's three files and the token's public key, one by
+# one, never a whole organisation folder.
+services:
+  gateway-regulator:
+    <<: *gateway
+    build:
+      context: ./gateway
+      secrets: [build_ca]
+    environment:
+      <<: *gateway-env
+      MSP_ID: RegulatorMSP
+      PEER_ENDPOINT: peer0.regulator.medishield.example:7051
+    volumes:
+      - {<<: *file, source: ./network/organizations/regulator.medishield.example/msp/tlscacerts/ca.crt, target: /run/medishield/tls-ca.crt}
+      - {<<: *file, source: ./network/organizations/regulator.medishield.example/users/gateway/msp/signcerts/cert.pem, target: /run/medishield/cert.pem}
+      - {<<: *file, source: ./network/organizations/regulator.medishield.example/users/gateway/msp/keystore/key.pem, target: /run/medishield/key.pem}
+      - {<<: *file, source: ./secrets/token-public.pem, target: /run/medishield/token-public.pem}
+
+  gateway-manufacturer:
+    <<: *gateway
+    environment:
+      <<: *gateway-env
+      MSP_ID: ManufacturerMSP
+      PEER_ENDPOINT: peer0.manufacturer.medishield.example:8051
+    volumes:
+      - {<<: *file, source: ./network/organizations/manufacturer.medishield.example/msp/tlscacerts/ca.crt, target: /run/medishield/tls-ca.crt}
+      - {<<: *file, source: ./network/organizations/manufacturer.medishield.example/users/gateway/msp/signcerts/cert.pem, target: /run/medishield/cert.pem}
+      - {<<: *file, source: ./network/organizations/manufacturer.medishield.example/users/gateway/msp/keystore/key.pem, target: /run/medishield/key.pem}
+      - {<<: *file, source: ./secrets/token-public.pem, target: /run/medishield/token-public.pem}
+
+  gateway-distributor:
+    <<: *gateway
+    environment:
+      <<: *gateway-env
+      MSP_ID: DistributorMSP
+      PEER_ENDPOINT: peer0.distributor.medishield.example:9051
+    volumes:
+      - {<<: *file, source: ./network/organizations/distributor.medishield.example/msp/tlscacerts/ca.crt, target: /run/medishield/tls-ca.crt}
+      - {<<: *file, source: ./network/organizations/distributor.medishield.example/users/gateway/msp/signcerts/cert.pem, target: /run/medishield/cert.pem}
+      - {<<: *file, source: ./network/organizations/distributor.medishield.example/users/gateway/msp/keystore/key.pem, target: /run/medishield/key.pem}
+      - {<<: *file, source: ./secrets/token-public.pem, target: /run/medishield/token-public.pem}
+
+  gateway-pharmacy:
+    <<: *gateway
+    environment:
+      <<: *gateway-env
+      MSP_ID: PharmacyMSP
+      PEER_ENDPOINT: peer0.pharmacy.medishield.example:10051
+    volumes:
+      - {<<: *file, source: ./network/organizations/pharmacy.medishield.example/msp/tlscacerts/ca.crt, target: /run/medishield/tls-ca.crt}
+      - {<<: *file, source: ./network/organizations/pharmacy.medishield.example/users/gateway/msp/signcerts/cert.pem, target: /run/medishield/cert.pem}
+      - {<<: *file, source: ./network/organizations/pharmacy.medishield.example/users/gateway/msp/keystore/key.pem, target: /run/medishield/key.pem}
+      - {<<: *file, source: ./secrets/token-public.pem, target: /run/medishield/token-public.pem}
