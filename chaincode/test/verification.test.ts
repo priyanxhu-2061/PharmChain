@@ -1,15 +1,16 @@
-import { deepStrictEqual, rejects, strictEqual } from 'node:assert';
+import { deepStrictEqual, strictEqual } from 'node:assert';
 import { beforeEach, test } from 'node:test';
 import type { Context } from 'fabric-contract-api';
 import Long from 'long';
 import { contracts } from '../src';
 import { MedicineContract } from '../src/medicine';
-import type { Batch, Unit } from '../src/model';
+import type { Unit } from '../src/model';
 import { OrganisationContract } from '../src/organisation';
 import { ShipmentContract } from '../src/shipment';
 import { find, save } from '../src/support';
 import { VerificationContract } from '../src/verification';
 import { FakeLedger } from './fake';
+import { ledgerHelpers } from './helpers';
 
 const org = new OrganisationContract();
 const medicine = new MedicineContract();
@@ -21,6 +22,7 @@ const MAKER = 'ManufacturerMSP';
 const DIST = 'DistributorMSP';
 const PHARM = 'PharmacyMSP';
 let ledger: FakeLedger;
+const { lastEvent, setRecall, refused } = ledgerHelpers(() => ledger);
 
 // Both units start on the pharmacy's shelf.
 beforeEach(async () => {
@@ -50,22 +52,6 @@ const unit = (id = 'unit-0001') => ledger.run(REG, c => find<Unit>(c, 'UNIT', id
 const setUnit = async (changes: Partial<Unit>) => {
     const stored = await unit();
     await ledger.run(REG, c => save(c, 'UNIT', 'unit-0001', { ...stored, ...changes }));
-};
-const setRecall = async (recallStatus: Batch['recallStatus']) => {
-    const stored = await ledger.run(REG, c => find<Batch>(c, 'BATCH', 'batch-001'));
-    await ledger.run(REG, c => save(c, 'BATCH', 'batch-001', { ...stored, recallStatus }));
-};
-const lastEvent = () => {
-    const event = ledger.events.at(-1);
-    return [event?.name, JSON.parse(String(event?.payload))];
-};
-// A refused transaction must leave the ledger and its events untouched.
-const refused = async (action: () => Promise<unknown>, error: RegExp, message?: string) => {
-    const state = new Map(ledger.state);
-    const events = ledger.events.length;
-    await rejects(action(), error, message);
-    deepStrictEqual(ledger.state, state);
-    strictEqual(ledger.events.length, events);
 };
 
 test('the verification contract is deployed', () => {

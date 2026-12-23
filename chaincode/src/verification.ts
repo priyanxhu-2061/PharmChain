@@ -1,6 +1,6 @@
 import { Context, Contract, Returns, Transaction } from 'fabric-contract-api';
 import type { Batch, RecallFlag, Unit, UnitStatus } from './model';
-import { checkId, claimedDate, emit, fail, load, requireCaller, save } from './support';
+import { checkId, claimedDate, emit, fail, load, loadUnrecalledBatch, requireCaller, save } from './support';
 
 interface VerifyResult { unitId: string; batchId: string; status: UnitStatus; dataHash: string; expiryDate: string; recallStatus: RecallFlag; manufacturerMsp: string }
 interface HistoryEntry { txId: string; timestamp: string; unit: Unit }
@@ -30,10 +30,7 @@ export class VerificationContract extends Contract {
         if (unit.status !== 'AT_PHARMACY') {
             fail('INVALID_STATE', `unit ${unitId} is ${unit.status}`);
         }
-        const batch = await load<Batch>(ctx, 'BATCH', unit.batchId);
-        if (batch.recallStatus === 'RECALLED') {
-            fail('RECALLED', `batch ${batch.batchId} is recalled`);
-        }
+        const batch = await loadUnrecalledBatch(ctx, unit.batchId);
         // The expiry date itself is still a valid day to sell.
         if (claimedDate(ctx) > batch.expiryDate) {
             fail('EXPIRED', `unit ${unitId} expired after ${batch.expiryDate}`);
@@ -55,10 +52,7 @@ export class VerificationContract extends Contract {
         if (unit.status !== 'SOLD') {
             fail('NOT_SOLD', `unit ${unitId} has not been sold`);
         }
-        const batch = await load<Batch>(ctx, 'BATCH', unit.batchId);
-        if (batch.recallStatus === 'RECALLED') {
-            fail('RECALLED', `batch ${batch.batchId} is recalled`);
-        }
+        await loadUnrecalledBatch(ctx, unit.batchId);
         await save<Unit>(ctx, 'UNIT', unitId, { ...unit, status: 'REDEEMED' });
         emit(ctx, 'UnitRedeemed', { unitId, batchId: unit.batchId });
     }

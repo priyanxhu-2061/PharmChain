@@ -1,6 +1,6 @@
 import { Context, Contract, Transaction } from 'fabric-contract-api';
-import { type Batch, type Organisation, type Role, ROLE_BY_MSP, type Shipment, type Unit, type UnitStatus } from './model';
-import { checkHash, checkId, checkMspId, checkNoRepeats, emit, fail, find, load, parseList, requireCaller, save } from './support';
+import { type Organisation, type Role, ROLE_BY_MSP, type Shipment, type Unit, type UnitStatus } from './model';
+import { checkHash, checkId, checkMspId, checkNoRepeats, emit, fail, find, load, loadUnrecalledBatch, parseList, requireCaller, save } from './support';
 
 // The only permitted moves, by the sender's role. A unit leaves from `holds` (and returns
 // there if rejected), goes only to a `receiver`, and on acceptance becomes `arrives`.
@@ -21,11 +21,7 @@ function checkUnitId(entry: unknown): string {
 // Many units share a batch, so each batch is read once.
 async function refuseRecalled(ctx: Context, units: Unit[]): Promise<void> {
     for (const batchId of new Set(units.map(u => u.batchId))) {
-        const batch = await load<Batch>(ctx, 'BATCH', batchId);
-        // A recall that is only REQUESTED does not stop distribution.
-        if (batch.recallStatus === 'RECALLED') {
-            fail('RECALLED', `batch ${batchId} is recalled`);
-        }
+        await loadUnrecalledBatch(ctx, batchId);
     }
 }
 

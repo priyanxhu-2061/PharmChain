@@ -2,7 +2,7 @@
 // Everything here must give the same result on every peer.
 import type { Context } from 'fabric-contract-api';
 import stringify from 'json-stringify-deterministic';
-import { MAX_GROUP, type Organisation, type Role } from './model';
+import { type Batch, MAX_GROUP, type Organisation, type Role } from './model';
 
 export type Kind = 'ORG' | 'BATCH' | 'UNIT' | 'SHIP' | 'RECALL';
 
@@ -24,6 +24,15 @@ export async function load<T>(ctx: Context, kind: Kind, id: string): Promise<T> 
 export async function save<T>(ctx: Context, kind: Kind, id: string, value: T): Promise<void> {
     // Sorted keys: every endorsing peer must write identical bytes.
     await ctx.stub.putState(ctx.stub.createCompositeKey(kind, [id]), Buffer.from(stringify(value)));
+}
+
+// A recall that is only REQUESTED does not stop anything.
+export async function loadUnrecalledBatch(ctx: Context, batchId: string): Promise<Batch> {
+    const batch = await load<Batch>(ctx, 'BATCH', batchId);
+    if (batch.recallStatus === 'RECALLED') {
+        fail('RECALLED', `batch ${batchId} is recalled`);
+    }
+    return batch;
 }
 
 // The caller comes from the certificate, never from a parameter.

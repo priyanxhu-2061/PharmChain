@@ -1,12 +1,13 @@
-import { deepStrictEqual, rejects, strictEqual } from 'node:assert';
+import { deepStrictEqual, strictEqual } from 'node:assert';
 import { beforeEach, test } from 'node:test';
 import { contracts } from '../src';
 import { MedicineContract } from '../src/medicine';
-import type { Batch, Shipment, Unit } from '../src/model';
+import type { Shipment, Unit } from '../src/model';
 import { OrganisationContract } from '../src/organisation';
 import { ShipmentContract } from '../src/shipment';
-import { find, save } from '../src/support';
+import { find } from '../src/support';
 import { FakeLedger } from './fake';
+import { ledgerHelpers } from './helpers';
 
 const org = new OrganisationContract();
 const medicine = new MedicineContract();
@@ -17,6 +18,7 @@ const MAKER = 'ManufacturerMSP';
 const DIST = 'DistributorMSP';
 const PHARM = 'PharmacyMSP';
 let ledger: FakeLedger;
+const { lastEvent, setRecall, refused } = ledgerHelpers(() => ledger);
 
 beforeEach(async () => {
     ledger = new FakeLedger();
@@ -41,28 +43,12 @@ const reject = (by: string, shipmentId: string, reason = REASON) =>
 const suspend = (mspId: string) => ledger.run('RegulatorMSP', c => org.SuspendOrganisation(c, mspId));
 const unit = (id: string) => ledger.run('RegulatorMSP', c => find<Unit>(c, 'UNIT', id));
 const shipment = (id: string) => ledger.run('RegulatorMSP', c => find<Shipment>(c, 'SHIP', id));
-const setRecall = async (recallStatus: Batch['recallStatus'], batchId = 'batch-001') => {
-    const stored = await ledger.run('RegulatorMSP', c => find<Batch>(c, 'BATCH', batchId));
-    await ledger.run('RegulatorMSP', c => save(c, 'BATCH', batchId, { ...stored, recallStatus }));
-};
-const lastEvent = () => {
-    const event = ledger.events.at(-1);
-    return [event?.name, JSON.parse(String(event?.payload))];
-};
 // Checks that both starting units have the given owner, status and shipment.
 const unitsAre = async (ownerMsp: string, status: Unit['status'], currentShipmentId: string) => {
     for (const unitId of ['unit-0001', 'unit-0002']) {
         deepStrictEqual(await unit(unitId),
             { unitId, batchId: 'batch-001', ownerMsp, status, dataHash: HASH, currentShipmentId });
     }
-};
-// A refused transaction must leave the ledger and its events untouched.
-const refused = async (action: () => Promise<unknown>, error: RegExp, message?: string) => {
-    const state = new Map(ledger.state);
-    const events = ledger.events.length;
-    await rejects(action(), error, message);
-    deepStrictEqual(ledger.state, state);
-    strictEqual(ledger.events.length, events);
 };
 
 test('the shipment contract is deployed', () => {

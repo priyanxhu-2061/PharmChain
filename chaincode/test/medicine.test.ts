@@ -5,11 +5,13 @@ import type { Batch, Unit } from '../src/model';
 import { OrganisationContract } from '../src/organisation';
 import { find, save } from '../src/support';
 import { FakeLedger } from './fake';
+import { ledgerHelpers } from './helpers';
 
 const org = new OrganisationContract();
 const medicine = new MedicineContract();
 const HASH = 'a'.repeat(64);
 let ledger: FakeLedger;
+const { lastEvent } = ledgerHelpers(() => ledger);
 
 beforeEach(async () => {
     ledger = new FakeLedger();
@@ -32,10 +34,6 @@ const batch = (id: string) => ledger.run('RegulatorMSP', c => find<Batch>(c, 'BA
 const setBatch = async (changes: Partial<Batch>) => {
     const stored = await batch('batch-001');
     await ledger.run('RegulatorMSP', c => save(c, 'BATCH', 'batch-001', { ...stored, ...changes }));
-};
-const lastEvent = () => {
-    const event = ledger.events.at(-1);
-    return [event?.name, JSON.parse(String(event?.payload))];
 };
 
 test('a manufacturer registers a batch and units', async () => {
