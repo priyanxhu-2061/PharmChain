@@ -1,7 +1,10 @@
 """Logging in and out, the session cookie, tokens and CSRF."""
 
 import json
-from datetime import timedelta
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+from time import sleep, time
 from typing import Annotated
 
 import jwt
@@ -9,10 +12,13 @@ import pytest
 from argon2 import PasswordHasher, Type
 from conftest import PASSWORD, PRODUCTION_HASHER, browser, log_in, make_user
 from fastapi import Depends
-from sqlalchemy import select
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
 
 from app.api.deps import CurrentUser, require_role
 from app.core import security
+from app.core.db import get_session
 from app.models import User
 
 EMAIL = "admin@manufacturer.medishield.example"
@@ -182,6 +188,85 @@ def test_old_counts_are_dropped_first(clock):
     assert len(attempts) == 3
 
 
+def unreachable_database(app):
+    """Makes every request's session fail to connect, until the returned function is called."""
+    working = app.dependency_overrides[get_session]
+    broken = create_engine("postgresql+psycopg://u@127.0.0.1:1/none")
+
+    def session_for_request():
+        with Session(broken) as session:
+            yield session
+
+    app.dependency_overrides[get_session] = session_for_request
+    return lambda: app.dependency_overrides.update({get_session: working})
+
+
+def test_logins_that_fail_on_a_server_fault_are_not_counted(app, admin):
+    client = TestClient(app, base_url="https://testserver", raise_server_exceptions=False)
+    repair = unreachable_database(app)
+    assert [log_in(client, EMAIL).status_code for _ in range(7)] == [500] * 7
+    repair()
+    assert log_in(client, EMAIL).status_code == 200
+
+
+def test_a_server_fault_does_not_erase_earlier_failures(app, admin):
+    client = TestClient(app, base_url="https://testserver", raise_server_exceptions=False)
+    assert [wrong(client).status_code for _ in range(4)] == [401] * 4
+    repair = unreachable_database(app)
+    assert wrong(client).status_code == 500
+    repair()
+    assert [wrong(client).status_code for _ in range(2)] == [401, 429]
+
+
+def test_only_a_few_passwords_are_hashed_at_once(monkeypatch):
+    # Each takes 64 MiB, so their number sets how much memory a flood of logins can use.
+    running, most, lock = [0], [0], threading.Lock()
+
+    class Slow:
+        def work(self, *args):
+            with lock:
+                running[0] += 1
+                most[0] = max(most[0], running[0])
+            sleep(0.05)
+            with lock:
+                running[0] -= 1
+            return True
+
+        hash = verify = work
+
+    monkeypatch.setattr(security, "hasher", Slow())
+    calls = [
+        partial(security.hash_password, "x"),
+        partial(security.password_matches, "hash", "x"),
+    ] * 8
+    with ThreadPoolExecutor(len(calls)) as pool:
+        list(pool.map(lambda call: call(), calls))
+    assert most[0] == security.ARGON2_AT_ONCE
+
+
+def test_no_transaction_is_open_while_a_password_is_worked_on(client, db, admin, monkeypatch):
+    # A request that waits its turn for Argon2 must not hold a database connection.
+    open_during = []
+
+    class Watching(PasswordHasher):
+        def hash(self, password, **options):
+            open_during.append(db.in_transaction())
+            return super().hash(password, **options)
+
+        def verify(self, hash, password):
+            open_during.append(db.in_transaction())
+            return super().verify(hash, password)
+
+    monkeypatch.setattr(security, "hasher", Watching(time_cost=1, memory_cost=8, parallelism=1))
+    assert log_in(client, EMAIL).status_code == 200
+    new = {"email": "new@medishield.example", "password": PASSWORD}
+    created = client.post("/api/v1/users", json=new)
+    assert created.status_code == 201
+    url = f"/api/v1/users/{created.json()['id']}"
+    assert client.patch(url, json={"password": PASSWORD}).status_code == 200
+    assert open_during == [False] * 3
+
+
 def test_passwords_are_hashed_with_argon2id_at_a_real_cost():
     assert PRODUCTION_HASHER.type is Type.ID
     # OWASP's minimum: 19 MiB and two passes.
@@ -232,11 +317,8 @@ def test_the_forged_tokens_above_differ_only_in_what_they_say(client, admin):
 
 
 def test_an_expired_token_gives_401(client, admin):
-    token, _ = security.create_token(
-        admin.id, "ManufacturerMSP", "MANUFACTURER", True, admin.password_hash,
-        age=timedelta(minutes=15, seconds=1),
-    )  # fmt: skip
-    client.cookies.set(COOKIE, token)
+    issued = int(time()) - 901
+    client.cookies.set(COOKIE, forged(admin, iat=issued, exp=issued + 900))
     response = client.get(ME)
     assert (response.status_code, response.json()["code"]) == (401, "NOT_AUTHENTICATED")
 

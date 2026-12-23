@@ -1,17 +1,22 @@
 """User management by an organisation's admin, and the seed command."""
 
 import re
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
 from conftest import PASSWORD, browser, log_in, make_user
-from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session
 
 from app import seed
+from app.core.errors import ApiError
 from app.models import AuditLog, Organisation, Role, User
+from app.schemas.users import UserChange
+from app.services import users as service
 
 ADMIN = "admin@manufacturer.medishield.example"
 CLERK = "clerk@manufacturer.medishield.example"
@@ -213,6 +218,92 @@ def test_a_patch_that_is_not_valid_changes_nothing(admin, db, people, change):
     assert snapshot(db) == before
 
 
+def test_a_change_whose_audit_entry_fails_is_not_made(app, db, people, monkeypatch):
+    def broken_audit(session, actor, action, user_id):
+        # No such user wrote it, so the database refuses the row.
+        session.add(
+            AuditLog(user_id=uuid.uuid4(), action=action, entity_type="user", entity_id="1")
+        )
+
+    client = browser(app)
+    log_in(client, ADMIN)
+    monkeypatch.setattr(service, "audit", broken_audit)
+    before = snapshot(db)
+    change = {"password": "another-password-1", "isAdmin": True, "isActive": False}
+    assert client.patch(f"{USERS}/{people['clerk'].id}", json=change).status_code == 500
+    assert client.post(USERS, json=NEW).status_code == 500
+    assert snapshot(db) == before
+
+
+@pytest.fixture
+def two_admins(engine):
+    """Really committed, so that two connections can see them; removed afterwards."""
+    with Session(engine, expire_on_commit=False) as session:
+        first = make_user(session, "first@race.medishield.example", "RaceMSP", is_admin=True)
+        second = make_user(session, "second@race.medishield.example", "RaceMSP", is_admin=True)
+    yield first, second
+    ids = [first.id, second.id]
+    with Session(engine) as session:
+        session.execute(delete(AuditLog).where(AuditLog.user_id.in_(ids)))
+        session.execute(delete(User).where(User.id.in_(ids)))
+        session.execute(delete(Organisation).where(Organisation.id == first.organisation_id))
+        session.commit()
+
+
+def acting(user: User) -> service.CurrentUser:
+    return service.CurrentUser(
+        id=user.id,
+        organisation_id=user.organisation_id,
+        email=user.email,
+        msp_id="RaceMSP",
+        role="MANUFACTURER",
+        is_admin=True,
+        token="",
+        csrf="",
+    )
+
+
+@pytest.mark.parametrize("field", ["is_admin", "is_active"])
+def test_two_admins_cannot_remove_each_other_at_the_same_moment(engine, two_admins, field):
+    first, second = two_admins
+    first_is_about_to_commit, second_has_had_its_chance = threading.Event(), threading.Event()
+
+    def remove(actor, target, session):
+        service.change_user(session, acting(actor), target.id, UserChange.model_validate(
+            {"isAdmin" if field == "is_admin" else "isActive": False}
+        ))  # fmt: skip
+
+    def slow_first():
+        with Session(engine) as session:
+            commit = session.commit
+
+            def held_commit():
+                first_is_about_to_commit.set()
+                second_has_had_its_chance.wait(10)
+                commit()
+
+            session.commit = held_commit
+            remove(first, second, session)
+
+    def quick_second():
+        with Session(engine) as session:
+            remove(second, first, session)
+
+    with ThreadPoolExecutor(2) as pool:
+        one = pool.submit(slow_first)
+        assert first_is_about_to_commit.wait(10)
+        two = pool.submit(quick_second)
+        wait([two], timeout=1)  # it has to be waiting for the first to finish
+        second_has_had_its_chance.set()
+        one.result(10)
+        with pytest.raises(ApiError) as refused:
+            two.result(10)
+    assert refused.value.status == 403
+    with Session(engine) as session:
+        assert getattr(session.get(User, first.id), field) is True
+        assert getattr(session.get(User, second.id), field) is False
+
+
 # --- the seed command ---
 
 SEEDED = [
@@ -284,8 +375,12 @@ def test_a_seed_that_fails_creates_nothing_and_prints_no_password(run_seed, db, 
     # The last admin's email is already taken, so the last insert fails.
     make_user(db, SEEDED[-1], "OtherMSP")
     before = rows(db), actions(db)
-    with pytest.raises(IntegrityError):
+    with pytest.raises(SystemExit) as stop:
         run_seed()
+    assert "uq_users_email" in str(stop.value)
+    assert "@" not in str(stop.value) and "argon2" not in str(stop.value)
+    # Nor in a traceback.
+    assert stop.value.__suppress_context__
     db.rollback()
     assert (rows(db), actions(db)) == before
     assert capsys.readouterr().out == ""

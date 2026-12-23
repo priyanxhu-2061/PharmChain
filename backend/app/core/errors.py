@@ -6,6 +6,7 @@ from http import HTTPStatus
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from psycopg.errors import UniqueViolation
 from sqlalchemy.exc import IntegrityError
 from starlette.exceptions import HTTPException
 
@@ -34,11 +35,16 @@ def add_error_handlers(app: FastAPI) -> None:
     def our_error(request: Request, error: ApiError) -> JSONResponse:
         return reply(error.status, error.code, error.message, error.headers)
 
-    # PostgreSQL's own message quotes the row, so only the constraint's name is logged.
+    # PostgreSQL's own message quotes the row, so only a constraint or column name is logged.
     @app.exception_handler(IntegrityError)
-    def conflict(request: Request, error: IntegrityError) -> JSONResponse:
-        log.warning("refused by constraint %s", error.orig.diag.constraint_name)
-        return reply(409, "CONFLICT", "this conflicts with what is already stored")
+    def broken_rule(request: Request, error: IntegrityError) -> JSONResponse:
+        diag = error.orig.diag
+        # Only a taken value is the caller's doing. Anything else is a bug of ours.
+        if isinstance(error.orig, UniqueViolation):
+            log.warning("refused by constraint %s", diag.constraint_name)
+            return reply(409, "CONFLICT", "this conflicts with what is already stored")
+        log.error("the database refused a row: %s", diag.constraint_name or diag.column_name)
+        return reply(500, "INTERNAL", "something went wrong")
 
     @app.exception_handler(RequestValidationError)
     def bad_request(request: Request, error: RequestValidationError) -> JSONResponse:

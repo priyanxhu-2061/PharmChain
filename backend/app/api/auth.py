@@ -2,11 +2,11 @@
 
 from fastapi import APIRouter, Request, Response
 
-from app.api.deps import COOKIE, CurrentUser, DbSession, SignedIn
+from app.api.deps import COOKIE, DbSession, SignedIn
 from app.core import security
 from app.core.errors import ApiError
 from app.schemas.auth import LoginRequest, SessionOut, UserOut
-from app.services.users import check_login
+from app.services.users import CurrentUser, check_login
 
 router = APIRouter(prefix="/api/v1/auth")
 
@@ -46,7 +46,12 @@ def login(
             429, "TOO_MANY_ATTEMPTS", "too many failed logins, try later",
             {"Retry-After": str(wait)},
         )  # fmt: skip
-    user = check_login(session, email, body.password)
+    try:
+        user = check_login(session, email, body.password)
+    except Exception:
+        # For example the database is down. Nobody must be locked out for that.
+        attempts.withdraw(address, email)
+        raise
     if user is None:
         raise ApiError(401, "BAD_CREDENTIALS", "wrong email or password")
     attempts.clear(address, email)

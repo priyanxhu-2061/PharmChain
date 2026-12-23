@@ -20,19 +20,29 @@ from app.core.config import get_settings
 
 # argon2-cffi's defaults: Argon2id, 64 MiB, three passes.
 hasher = PasswordHasher()
+# Each hash or check takes 64 MiB while it runs. Routes run in up to 40 threads, so a flood of
+# logins could take 2.5 GiB; four at once take 256 MiB, and the others wait their turn.
+ARGON2_AT_ONCE = 4
+argon2_slots = threading.BoundedSemaphore(ARGON2_AT_ONCE)
+
+
+def hash_password(password: str) -> str:
+    with argon2_slots:
+        return hasher.hash(password)
 
 
 def password_matches(password_hash: str, password: str) -> bool:
-    try:
-        return hasher.verify(password_hash, password)
-    except (VerificationError, InvalidHashError):
-        return False
+    with argon2_slots:
+        try:
+            return hasher.verify(password_hash, password)
+        except (VerificationError, InvalidHashError):
+            return False
 
 
 @lru_cache
 def dummy_hash() -> str:
     """Checked when an email is unknown, so that the answer takes as long as for a known one."""
-    return hasher.hash(secrets.token_urlsafe())
+    return hash_password(secrets.token_urlsafe())
 
 
 # The gateway checks the same values (gateway/src/token.ts).
@@ -59,8 +69,9 @@ def token_key() -> ec.EllipticCurvePrivateKey:
 
 
 def password_mark(password_hash: str) -> str:
-    # Part of jti: a new password gives a new hash, and so ends the older tokens. The hash is
-    # salted at random, so this short digest of it tells a reader nothing about the password.
+    # Part of jti: a new password gives a new hash, and so the API refuses the older tokens.
+    # The gateways do not see the database: they accept an old token until it expires.
+    # The hash is salted at random, so this digest tells a reader nothing about the password.
     return hashlib.sha256(password_hash.encode()).hexdigest()[:16]
 
 
@@ -70,10 +81,9 @@ def create_token(
     role: str,
     is_admin: bool,
     password_hash: str,
-    age: timedelta = timedelta(0),
 ) -> tuple[str, str]:
-    """Returns the token and its CSRF value. "age" dates it in the past, for tests."""
-    issued = int(time() - age.total_seconds())
+    """Returns the token and its CSRF value."""
+    issued = int(time())
     csrf = secrets.token_urlsafe(32)
     claims = {
         "iss": ISSUER,
@@ -140,6 +150,16 @@ class LoginAttempts:
                 self._make_room(now)
             self.failures[key] = [*recent, now]
             return 0
+
+    def withdraw(self, address: str, email: str) -> None:
+        """Takes back the newest count: that attempt met a fault of ours, not a wrong password."""
+        key = (address, email)
+        with self.lock:
+            times = self.failures.get(key)
+            if times:
+                times.pop()
+                if not times:
+                    del self.failures[key]
 
     def clear(self, address: str, email: str) -> None:
         with self.lock:

@@ -1,16 +1,20 @@
 """Health, settings and the one error format."""
 
+import uuid
+
 import pytest
 from conftest import make_user, private_pem
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
+from sqlalchemy import insert
 
 from app.core import security
 from app.core.config import get_settings
 from app.core.db import get_engine
 from app.core.errors import ApiError
 from app.main import create_app
+from app.models import User
 
 SECRET = "very-secret-password"
 
@@ -170,3 +174,31 @@ def test_a_broken_constraint_gives_409_without_the_values(app, db, caplog, capfd
     assert "uq_users_email" in caplog.text
     everything = response.text + caplog.text + "".join(capfd.readouterr())
     assert "taken@" not in everything and "$argon2" not in everything
+
+
+@pytest.mark.parametrize(
+    "values, named",
+    [
+        # A check, a missing value and a foreign key: none of these is the caller's doing.
+        ({"email": "Secret@medishield.example"}, "ck_users_email_lower_case"),
+        ({"email": "secret@medishield.example", "password_hash": None}, "password_hash"),
+        (
+            {"email": "secret@medishield.example", "organisation_id": uuid.uuid4()},
+            "fk_users_organisation_id",
+        ),
+    ],
+)
+def test_any_other_broken_constraint_is_our_fault(app, db, caplog, capfd, values, named):
+    existing = make_user(db, "first@medishield.example")
+    row = {"organisation_id": existing.organisation_id, "password_hash": SECRET} | values
+
+    @app.post("/test/broken")
+    def broken():
+        db.execute(insert(User.__table__).values(**row))
+
+    response = TestClient(app, raise_server_exceptions=False).post("/test/broken")
+    assert response.status_code == 500
+    assert response.json() == {"code": "INTERNAL", "message": "something went wrong"}
+    assert named in caplog.text
+    everything = response.text + caplog.text + "".join(capfd.readouterr())
+    assert SECRET not in everything and "@medishield" not in everything

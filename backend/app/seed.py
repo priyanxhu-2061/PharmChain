@@ -6,6 +6,7 @@ The passwords are printed once and kept nowhere. What exists already is left alo
 import secrets
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core import security
@@ -47,7 +48,7 @@ def seed(session: Session) -> list[tuple[str, str]]:
         user = User(
             organisation_id=organisation.id,
             email=f"admin@{domain}",
-            password_hash=security.hasher.hash(password),
+            password_hash=security.hash_password(password),
             is_admin=True,
         )
         session.add(user)
@@ -60,8 +61,13 @@ def seed(session: Session) -> list[tuple[str, str]]:
 
 
 def main() -> None:
-    with Session(get_engine()) as session:
-        created = seed(session)
+    try:
+        with Session(get_engine()) as session:
+            created = seed(session)
+    except IntegrityError as error:
+        # The name only: PostgreSQL's message quotes the row.
+        name = error.orig.diag.constraint_name
+        raise SystemExit(f"nothing was created, refused by constraint {name}") from None
     if not created:
         print("The four organisations exist already. Nothing was changed.")
         return
