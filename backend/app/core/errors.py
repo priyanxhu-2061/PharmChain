@@ -6,8 +6,9 @@ from http import HTTPStatus
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from psycopg import OperationalError
 from psycopg.errors import UniqueViolation
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from starlette.exceptions import HTTPException
 
 log = logging.getLogger(__name__)
@@ -23,6 +24,15 @@ class ApiError(Exception):
 
 def reply(status: int, code: str, message: str, headers=None) -> JSONResponse:
     return JSONResponse({"code": code, "message": message}, status, headers)
+
+
+def connection_failed(error: DBAPIError) -> bool:
+    """Whether the database could not be reached, or the connection to it was lost."""
+    if error.connection_invalidated:
+        return True
+    # A connection that was never made has no SQLSTATE; class 08 is "connection exception".
+    state = getattr(error.orig, "sqlstate", None)
+    return isinstance(error.orig, OperationalError) and (state is None or state.startswith("08"))
 
 
 def invalid_input(headers=None) -> JSONResponse:
@@ -45,6 +55,14 @@ def add_error_handlers(app: FastAPI) -> None:
             return reply(409, "CONFLICT", "this conflicts with what is already stored")
         log.error("the database refused a row: %s", diag.constraint_name or diag.column_name)
         return reply(500, "INTERNAL", "something went wrong")
+
+    @app.exception_handler(DBAPIError)
+    def database_error(request: Request, error: DBAPIError) -> JSONResponse:
+        if not connection_failed(error):
+            raise error  # handled as any other crash, and logged
+        # The class name only: the driver's message can quote addresses and names.
+        log.error("database connection lost or refused: %s", type(error.orig).__name__)
+        return reply(503, "DATABASE_UNAVAILABLE", "the database does not answer")
 
     @app.exception_handler(RequestValidationError)
     def bad_request(request: Request, error: RequestValidationError) -> JSONResponse:

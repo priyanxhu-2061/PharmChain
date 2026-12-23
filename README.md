@@ -44,7 +44,7 @@ There is one orderer, so the network has no fault tolerance for ordering.
    cd medishield
    ```
 
-4. Install Node.js 22 (22.12 or newer) inside Ubuntu, for example with
+4. Install Node.js 22 (22.13 or newer) inside Ubuntu, for example with
    [nvm](https://github.com/nvm-sh/nvm): follow its install instructions, open a
    new window, then run `nvm install 22`. `deploy` and the tests need it.
 5. Inside Ubuntu, install the other tools and
@@ -65,14 +65,16 @@ bash network/network.sh up          # create what is missing and start
 bash network/network.sh deploy      # put the contract on the network
 bash network/network.sh status      # containers and ledger heights
 (cd chaincode && npm ci && npm test)  # contract unit tests, no network needed
+(cd gateway && npm ci && npm test)    # gateway tests, no network needed
 (cd e2e && npm test)                # contract tests on the running network
 bash network/test/network.test.sh   # checks the network (stops and restarts parts of it)
 bash network/network.sh down        # stop; all data is kept
 bash network/network.sh clean       # delete ledgers, keys and passwords
 ```
 
-After restarting the computer, start Docker Desktop and run `up` again. It also
-starts the deployed contract. `up` waits until the orderer has elected its leader
+After restarting the computer, start Docker Desktop and run `network.sh up` again.
+It also starts the deployed contract. For the application, run `app.sh up` again
+too (see below): its containers do not start by themselves. `network.sh up` waits until the orderer has elected its leader
 and the peers have found each other, which took up to about half a minute here,
 and until the deployed contract accepts connections.
 
@@ -97,6 +99,7 @@ own Compose file, `compose.yaml`. Use `app.sh`, not `docker compose`, and no
 ```bash
 bash network/network.sh up && bash network/network.sh deploy   # first
 bash app.sh up          # build, create keys and passwords, update the database, start
+bash app.sh up --no-build  # the same with the images already built, without building
 bash app.sh seed        # once: the four organisations and their admins
 bash app.sh reconcile   # settle writes whose outcome nobody learned
 bash app.sh test        # backend tests, on a throwaway database
@@ -111,9 +114,16 @@ pair for user tokens, the password of the database's owner and the password of t
 role that the API uses. Keep these files with the database: without
 `secrets/db-password` an existing database cannot be updated.
 
-`test/app.test.sh` stops the manufacturer's gateway for a short time, and leaves
-behind two deactivated users, one medicine and two batches, in the database and
-on the ledger.
+`up` builds the images first, and a build may need the internet. Where there is
+none, for example at a demonstration venue, run a normal `bash app.sh up` with
+internet beforehand, then start with `bash app.sh up --no-build`. It builds and
+downloads nothing, and fails with the name of any image that is missing. It starts
+the images as they are, so later changes to the code are not in them. It has not
+been tried on a computer that was disconnected.
+
+`test/app.test.sh` stops the manufacturer's gateway for a short time, and suspends
+the distributor and approves it again. It leaves behind three deactivated users,
+one medicine and two batches, in the database and on the ledger.
 
 On a network that inspects HTTPS, the image build cannot verify the download
 servers. Give it that network's certificate file, without turning verification
@@ -154,7 +164,11 @@ curl --noproxy '*' -sS -H @"$work/session.txt" http://127.0.0.1:8000/api/v1/orga
 
 A token lasts 15 minutes; log in again after that. Every change needs the
 `X-CSRF-Token` header, and a write to the ledger also needs a header
-`Idempotency-Key` with a new UUID (repeat the same one to retry safely). An admin
+`Idempotency-Key` with a new UUID. Send the same key again only when no answer
+arrived, or after a 202: the API then does not send the write a second time. After
+an error answer, use a new key, because a recorded failure is repeated for every
+later request with its key. The one exception is `OPERATOR_CHECK_NEEDED`: do not
+send that write again (see "Likely errors"). An admin
 changes a password, their own included, with `PATCH /api/v1/users/{id}` and
 `{"password": "at least 12 characters"}`; their ID is in the answer to
 `/api/v1/auth/me`. When you are done: `rm -rf "$work"`.
@@ -252,7 +266,7 @@ not included. Not measured on Windows or WSL2.
 | `network.sh up` and `deploy` | 77 s |
 | gateway tests (41; one waits 12 s for a peer that is down) | 15 s |
 | `app.sh test` (404 backend tests) | 28 s |
-| `app.sh up`, empty database | 9 s |
+| `app.sh up` (empty database) and `app.sh seed` | 9 s |
 | `test/app.test.sh` | 58 s |
 | `network.test.sh` | 56 s |
 
@@ -280,6 +294,14 @@ Application:
 
 - **The API holds the key that signs user tokens.** If the API were taken over,
   it could act as any organisation (design section 4.1).
+- **A gateway receives the user's whole session token**, with its `csrf` claim,
+  and can reach the API. A compromised gateway could therefore act as a user of
+  its own organisation whose request it handled, for up to 15 minutes. With an
+  admin's token it could create a lasting admin. A separate token for gateways is
+  a future improvement.
+- No API or command compares a stored record with the ledger yet. After a direct
+  edit in PostgreSQL, `GET /batches` still shows `COMMITTED`, with the edited
+  values. Only `test/app.test.sh` recalculates the hash.
 - A gateway accepts a token until it expires, at most 15 minutes, even after the
   user was logged out, deactivated, demoted or given a new password. The API
   itself refuses a deactivated user or an old password at once.
@@ -305,8 +327,10 @@ Application:
   no row in the database.
 - A transaction has no expiry. After a long orderer outage, one that was given up
   on could still be committed.
-- `reconcile` asks the manufacturer's and the regulator's peers. If both are
-  behind, it can remove a batch that is committed on the ledger.
+- `reconcile` removes a batch when two peers do not hold it: the regulator's, and
+  the manufacturer's or, if the manufacturer may not read, the distributor's or
+  pharmacy's. If both are behind, it can remove a batch that is committed on the
+  ledger.
 - There is no password reset command. An admin can set new passwords for the
   users of their own organisation; if the only admin's password is lost, only
   `app.sh clean` helps.
@@ -368,11 +392,31 @@ and use `bash app.sh test`, which starts the test database.
 **429 `TOO_MANY_ATTEMPTS`** at login. Wait the seconds in the `Retry-After` header.
 
 **503 `LEDGER_UNAVAILABLE`** on a write, with login and reading still working. The
-gateway or peer of your organisation is not running. Check `network.sh status`;
-`network.sh up` starts a peer, `app.sh up` a gateway.
+gateway or peer of your organisation is not running, or two peers of other
+organisations are stopped: three of the four organisations must endorse. Check
+`network.sh status`; `network.sh up` starts a peer, `app.sh up` a gateway. Then
+send the write again with a new `Idempotency-Key`.
 
 **202 with `"status": "PENDING"`.** The outcome is not known yet. Wait five
-minutes and run `bash app.sh reconcile`.
+minutes and run `bash app.sh reconcile`. A stopped orderer also gives this answer,
+not 503; `network.sh up` starts it.
+
+**500 `OPERATOR_CHECK_NEEDED`.** `reconcile` recorded a write as failed, and Fabric
+committed it afterwards. **Do not send it again:** with a new key, a second batch
+or status change would be written.
+
+- The ledger holds the change. For a batch, that is its ID, manufacturer, hash and
+  expiry date.
+- The database has the transaction as `FAILED`, with the error code
+  `OPERATOR_CHECK_NEEDED` and the ledger's transaction ID. A batch has been removed
+  from it, so its batch number looks free. The audit log still shows the attempt.
+
+No command or API repairs this. Keep the request you sent, because the batch
+number and manufacture date are not on the ledger, and take both IDs from the API's
+log to whoever maintains the database:
+`docker logs medishield-app-api-1 2>&1 | grep 'FAILED here'`. If the log also says
+`not marked`, the database still shows `NOT_ON_LEDGER` for this transaction; the
+log is then right.
 
 **`network.sh clean` leaves the network `medishield` behind** (`Resource is still
 in use`), because the gateways are attached. Run `bash app.sh down` first.
@@ -382,7 +426,7 @@ found` inside Ubuntu). Start Docker Desktop, check that WSL integration is on fo
 Ubuntu-22.04, then close and reopen the Ubuntu window.
 
 **Wrong or Windows Node.js** (`node was not found`, `node ... is too old`, or `a
-path under /mnt/ is a Windows installation`). `deploy` needs a Linux Node.js 22.12
+path under /mnt/ is a Windows installation`). Use a Linux Node.js 22.13
 or newer inside Ubuntu; the Windows one does not work. Do step 4 of the setup,
 open a new window and check that `command -v node npm` shows no `/mnt/` path.
 

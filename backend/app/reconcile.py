@@ -65,21 +65,32 @@ def check_batch(session: Session, gateway: GatewayClient, row: Row) -> str | Non
         return None  # the request has recorded a failure and removed it
     maker = session.execute(accounts().where(Organisation.id == batch.manufacturer_id)).one()
     regulator = session.execute(accounts().where(Role.name == "REGULATOR")).one()
+    witnesses = session.execute(
+        accounts().where(Role.name.in_(("DISTRIBUTOR", "PHARMACY"))).order_by(Role.name)
+    ).all()
     session.rollback()  # no transaction while the gateways are asked
 
     # Both are asked: one peer may be behind, and a batch removed wrongly cannot be brought back.
     args = {"batchId": row.entity_id}
     said_maker = answer_of(gateway, maker, "GetBatch", args)
     said_regulator = answer_of(gateway, regulator, "GetBatch", args)
-    found = [said for said in (said_maker, said_regulator) if isinstance(said, dict)]
+    # A suspended manufacturer may not read, so the distributor and the pharmacy are asked too.
+    others = []
+    if said_maker == "ORG_NOT_APPROVED":
+        others = [answer_of(gateway, account, "GetBatch", args) for account in witnesses]
+    answers = [said_maker, said_regulator, *others]
+    found = [said for said in answers if isinstance(said, dict)]
     if any(said["dataHash"] != batch.data_hash for said in found):
         raise Unsettled("MISMATCH, the ledger holds another hash. Nothing was changed.")
     if found:
         return "COMMITTED"
-    # A suspended manufacturer may not read, and then the regulator's word is enough.
-    if said_regulator == "NOT_FOUND" and said_maker in ("NOT_FOUND", "ORG_NOT_APPROVED"):
+    # Two peers must miss it: the regulator's alone may be behind.
+    if said_regulator == "NOT_FOUND" and (said_maker == "NOT_FOUND" or "NOT_FOUND" in others):
         return "FAILED"
-    raise Unsettled(f"the manufacturer's gateway: {said_maker}, the regulator's: {said_regulator}")
+    reason = f"the manufacturer's gateway: {said_maker}, the regulator's: {said_regulator}"
+    if others:
+        reason += f", the distributor's and pharmacy's: {', '.join(others)}"
+    raise Unsettled(reason)
 
 
 def check_organisation(session: Session, gateway: GatewayClient, row: Row) -> str:

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks the running application. Run it after "bash app.sh up" and "bash app.sh seed".
 # Nothing is skipped: every check below either passes or stops the script with FAIL.
-# It leaves behind two deactivated users, one medicine and its batches.
+# It leaves behind three deactivated users, one medicine and its batches, and suspends the
+# distributor for a moment (it is approved again).
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -39,6 +40,10 @@ tmp=$(mktemp -d)
 client="medishield-app-test-$$"
 stopped_gateway=""
 edited_medicine=""
+# The distributor's ID while it may be suspended, and a row made PENDING on purpose.
+suspended=""
+pending_row=""
+run_start=""
 test_users=()
 brand="API test brand"
 
@@ -47,6 +52,16 @@ sql() { docker exec -i "$(service db)" psql -U medishield -d medishield -qtAX -v
 restore_brand() {
   sql "UPDATE medicines SET brand_name = '$brand' WHERE id = '$edited_medicine'" >/dev/null &&
     edited_medicine=""
+}
+
+# Approves the distributor again after a failed check. A change left PENDING within 5 minutes
+# of another can never be settled by reconcile, so this run's own such rows are removed.
+approve_again() {
+  call reg POST "/organisations/$suspended/approve" >/dev/null || true
+  [[ $(status_of DistributorMSP) == APPROVED ]] ||
+    { echo "FAIL: the distributor is not approved again: approve it as the regulator" >&2; return 1; }
+  sql "DELETE FROM blockchain_transactions WHERE status = 'PENDING' AND entity_id = '$suspended'
+    AND created_at >= '$run_start' RETURNING 'removed the unsettled test transaction ' || id" >&2
 }
 
 # Through the application's own code. Test users cannot be deleted: the audit log names them.
@@ -72,6 +87,10 @@ cleanup() {
     docker start "$stopped_gateway" >/dev/null || echo "FAIL: start the gateway by hand" >&2
   fi
   [[ -z $edited_medicine ]] || restore_brand || echo "FAIL: restore medicines.brand_name by hand" >&2
+  [[ -z $suspended ]] || approve_again || status=1
+  [[ -z $pending_row ]] ||
+    sql "UPDATE blockchain_transactions SET status = 'COMMITTED' WHERE id = '$pending_row' AND status = 'PENDING'" ||
+    echo "FAIL: set transaction $pending_row to COMMITTED by hand" >&2
   if ((${#test_users[@]})); then
     docker exec -i "$(service api)" python -c "$deactivate_users" "${test_users[@]}" ||
       { echo "FAIL: the test users are still active: ${test_users[*]}" >&2; status=1; }
@@ -417,6 +436,35 @@ api=$(service api)
 db=$(service db)
 echo "ok: a second up leaves every password and key file unchanged"
 
+# Without internet the images cannot be built. A stand-in for docker refuses every build, and
+# can report one image as missing; the real images are not touched.
+mkdir "$tmp/bin"
+cat >"$tmp/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+[[ " $* " != *" build "* ]] || { echo "the stand-in refuses to build" >&2; exit 1; }
+[[ -z ${MISSING_IMAGE-} || "$*" != "image inspect $MISSING_IMAGE" ]] || exit 1
+exec "$REAL_DOCKER" "$@"
+EOF
+chmod 700 "$tmp/bin/docker"
+real_docker=$(command -v docker)
+# offline_up [MISSING_IMAGE]
+offline_up() {
+  REAL_DOCKER="$real_docker" MISSING_IMAGE="${1-}" PATH="$tmp/bin:$PATH" bash app.sh up --no-build
+}
+offline_up >"$tmp/up.log" 2>&1 || { tail -30 "$tmp/up.log" >&2; fail "up --no-build failed"; }
+[[ $(secret_files) == "$before" ]] || fail "up --no-build changed a password or key file"
+[[ $(service api) == "$api" && $(service db) == "$db" ]] || fail "up --no-build replaced a container"
+for image in medishield-api:1.0.0 medishield-gateway:1.0.0 postgres:17-alpine; do
+  refused=0
+  said=$(offline_up "$image" 2>&1) || refused=$?
+  [[ $refused != 0 && $said == *"The image $image is missing"* ]] ||
+    fail "up --no-build without $image did not say so: $said"
+done
+refused=0
+bash app.sh up --nobuild >/dev/null 2>&1 || refused=$?
+[[ $refused == 2 ]] || fail "up with an unknown option did not show the usage (status $refused)"
+echo "ok: up --no-build starts without building, and names a missing image"
+
 refused=0
 said=$(bash app.sh clean </dev/null 2>&1) || refused=$?
 [[ $refused != 0 && $said == *terminal* ]] || fail "clean without a terminal did not refuse: $said"
@@ -430,12 +478,15 @@ echo "ok: clean refuses without a terminal and without yes"
 # Two users of this run, made by the application's code, with random passwords.
 run=$(openssl rand -hex 4)
 mfr_email="apitest-mfr-$run@medishield.example"
+reg_email="apitest-reg-$run@medishield.example"
+reg_password=$(openssl rand -hex 16)
 pha_email="apitest-pha-$run@medishield.example"
 mfr_password=$(openssl rand -hex 16)
 pha_password=$(openssl rand -hex 16)
 # Noted before they are made, so that an interruption cannot leave an active admin behind.
-test_users=("$mfr_email" "$pha_email")
-printf '%s\n' "$mfr_password" "$pha_password" | docker exec -i "$api" python -c '
+test_users=("$mfr_email" "$pha_email" "$reg_email")
+run_start=$(sql "SELECT now()")
+printf '%s\n' "$mfr_password" "$pha_password" "$reg_password" | docker exec -i "$api" python -c '
 import sys
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -444,7 +495,8 @@ from app.core.db import get_engine
 from app.models import Organisation, User
 from app.seed import audit
 passwords = sys.stdin.read().split()
-users = [("ManufacturerMSP", sys.argv[1], True), ("PharmacyMSP", sys.argv[2], False)]
+users = [("ManufacturerMSP", sys.argv[1], True), ("PharmacyMSP", sys.argv[2], False),
+         ("RegulatorMSP", sys.argv[3], False)]
 with Session(get_engine()) as session:
     for (msp_id, email, is_admin), password in zip(users, passwords, strict=True):
         organisation = session.scalar(select(Organisation.id).where(Organisation.msp_id == msp_id))
@@ -454,7 +506,7 @@ with Session(get_engine()) as session:
         session.flush()
         audit(session, "user", user.id)
     session.commit()
-' "$mfr_email" "$pha_email" || fail "could not make the test users"
+' "$mfr_email" "$pha_email" "$reg_email" || fail "could not make the test users"
 
 # field NAME : that field of the last answer.
 field() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$tmp/body" "$1"; }
@@ -481,7 +533,8 @@ log_in() {
 # call WHO METHOD PATH [BODY] : prints the status; the answer is left in $tmp/body.
 call() {
   local args=(-o "$tmp/body" -w '%{http_code}' -X "$2" -H "@$tmp/$1.headers")
-  [[ -z ${4-} ]] || args+=(-H 'Content-Type: application/json' -H "Idempotency-Key: $(</proc/sys/kernel/random/uuid)" --data "$4")
+  [[ $2 != POST ]] || args+=(-H "Idempotency-Key: $(</proc/sys/kernel/random/uuid)")
+  [[ -z ${4-} ]] || args+=(-H 'Content-Type: application/json' --data "$4")
   request "${args[@]}" "$API$3"
 }
 # expect STATUS WHAT ARGS... : "call ARGS" must give STATUS.
@@ -494,6 +547,7 @@ expect() {
 
 log_in mfr "$mfr_email" "$mfr_password"
 log_in pha "$pha_email" "$pha_password"
+log_in reg "$reg_email" "$reg_password"
 expect 201 "creating a medicine" mfr POST /medicines \
   "{\"code\":\"APITEST-$run\",\"brandName\":\"$brand\",\"genericName\":\"paracetamol\",\"strength\":\"500 mg\",\"dosageForm\":\"tablet\"}"
 medicine=$(field id)
@@ -547,6 +601,29 @@ expect 403 "a pharmacy user registering a batch" pha POST /batches "$(batch_body
 [[ $(field code) == FORBIDDEN ]] || fail "a pharmacy user was refused with $(field code)"
 echo "ok: a pharmacy user registering a batch gets 403"
 
+# organisation MSP NAME : that field of the organisation in the list just read.
+organisation() {
+  python3 -c 'import json, sys
+print(next(o[sys.argv[3]] for o in json.load(open(sys.argv[1])) if o["mspId"] == sys.argv[2]))' \
+    "$tmp/body" "$1" "$2"
+}
+# status_of MSP : the status on the ledger now, as the regulator's gateway reads it.
+status_of() {
+  expect 200 "listing organisations" reg GET "/organisations?limit=100"
+  organisation "$1" ledgerStatus
+}
+[[ $(status_of DistributorMSP) == APPROVED ]] || fail "the distributor is not approved to begin with"
+distributor=$(organisation DistributorMSP id)
+suspended=$distributor
+expect 200 "suspending the distributor" reg POST "/organisations/$distributor/suspend"
+[[ $(field status) == COMMITTED ]] || fail "the suspension is not committed"
+[[ $(status_of DistributorMSP) == SUSPENDED ]] || fail "the ledger does not show the distributor suspended"
+expect 200 "approving the distributor again" reg POST "/organisations/$distributor/approve"
+[[ $(field status) == COMMITTED ]] || fail "the approval is not committed"
+[[ $(status_of DistributorMSP) == APPROVED ]] || fail "the ledger does not show the distributor approved"
+suspended=""
+echo "ok: the regulator suspends and re-approves the distributor, and the ledger shows each"
+
 stopped_gateway=$(gateway manufacturer)
 docker stop "$stopped_gateway" >/dev/null
 expect 503 "a batch with the manufacturer's gateway stopped" mfr POST /batches "$(batch_body B)"
@@ -574,18 +651,27 @@ for i in 1 2 3 4 5 6; do
 done
 echo "ok: X-Forwarded-For does not get around the limit on failed logins"
 
+# The row of the first batch, made to look as if its outcome had never been learned.
+pending_row=$(sql "UPDATE blockchain_transactions SET status = 'PENDING',
+  created_at = now() - interval '6 minutes' WHERE entity_id = '$batch' RETURNING id")
+[[ -n $pending_row ]] || fail "the first batch has no transaction row"
 said=$(bash app.sh reconcile) || fail "reconcile left something unsettled:
 $said"
-echo "ok: app.sh reconcile runs and leaves nothing unsettled"
+grep -qF "transaction $pending_row (medicine_batch $batch): COMMITTED" <<<"$said" ||
+  fail "reconcile did not settle the pending batch: $said"
+[[ $(sql "SELECT status FROM blockchain_transactions WHERE id = '$pending_row'") == COMMITTED ]] ||
+  fail "the reconciled row is not COMMITTED"
+pending_row=""
+echo "ok: app.sh reconcile settles a pending batch found on the ledger, and leaves nothing unsettled"
 
 # Last, so that the logs hold everything done above. Every container of both projects.
 {
   sed 's/^/file /' "$tmp/file-secrets"
-  printf 'password %s\n' "$mfr_password" "$pha_password" "$wrong_password"
+  printf 'password %s\n' "$mfr_password" "$pha_password" "$reg_password" "$wrong_password"
   cat "$tmp/session-secrets"
 } >"$tmp/secrets"
-# Four from the temporary client and three logins.
-[[ $(grep -c '^token ' "$tmp/secrets") == 7 ]] || fail "not every token is in the list to search for"
+# Four from the temporary client and four logins.
+[[ $(grep -c '^token ' "$tmp/secrets") == 8 ]] || fail "not every token is in the list to search for"
 for project in medishield medishield-app; do
   docker ps -aq --filter "label=com.docker.compose.project=$project"
 done >"$tmp/containers"

@@ -45,8 +45,9 @@ x-gateway: &gateway
     # Asks every second while starting, so that "up" returns soon.
     start_period: 30s
     start_interval: 1s
-  # A stop lets running requests finish. In gateway/src/main.ts one transaction may wait
-  # 30 s to be endorsed, 10 s to be sent and 60 s to be committed.
+  # A stop lets running requests finish. One transaction may wait 3 s for a connection
+  # (gateway/src/peer.ts), 30 s to be endorsed, 10 s to be sent and 60 s to be committed
+  # (gateway/src/main.ts).
   stop_grace_period: 110s
 
 x-gateway-env: &gateway-env

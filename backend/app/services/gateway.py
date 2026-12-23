@@ -29,7 +29,8 @@ READS = {
     "VerifyMedicine",
     "GetMedicineHistory",
 }
-# Longer than the gateway's own deadlines together: 30 s to endorse, 10 s to send, 60 s to commit.
+# Longer than the gateway's own waits together: 3 s for a connection, 30 s to endorse, 10 s to
+# send, 60 s to commit.
 TIMEOUT = httpx.Timeout(120, connect=5)
 
 
@@ -40,9 +41,9 @@ class GatewayResult:
 
 
 class LedgerRefused(Exception):
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, tx_id: str | None = None) -> None:
         super().__init__(code)
-        self.code, self.message = code, message
+        self.code, self.message, self.tx_id = code, message, tx_id
 
 
 class LedgerUnavailable(Exception):
@@ -104,11 +105,12 @@ class GatewayClient:
             reason = code if is_id(code) else "no code"
             log.error("gateway of %s refused the API itself: %s %s", msp_id, status, reason)
             raise LedgerRefused("GATEWAY_ERROR", "the ledger could not be used")
+        tx_id = body.get("txId") if is_id(body.get("txId")) else None
         if 400 <= status < 500 and is_id(code) and len(code) <= 48 and isinstance(message, str):
-            raise LedgerRefused(code, message)
+            # Fabric recorded a rejected transaction, so its ID can be looked up there.
+            raise LedgerRefused(code, message, tx_id if code == "COMMIT_FAILED" else None)
         if status == 503 and code == "LEDGER_UNAVAILABLE":
             raise LedgerUnavailable
-        tx_id = body.get("txId") if is_id(body.get("txId")) else None
         # A write that succeeded has a transaction ID.
         if status == 200 and "result" in body and (read or tx_id):
             return GatewayResult(body["result"], tx_id)

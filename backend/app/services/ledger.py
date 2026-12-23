@@ -49,9 +49,14 @@ MESSAGES = {
     "an operator must check",
 }
 UNAVAILABLE_MESSAGE = "the ledger could not process the request; nothing was written"
+# A failure is recorded under its key and repeated for every later request with that key.
+NEW_KEY = "; to try again, use a new Idempotency-Key"
 
 
-def failure(code: str, message: str = "this request failed; nothing was written") -> ApiError:
+FAILED_MESSAGE = "this request failed; nothing was written"
+
+
+def failure(code: str, message: str = FAILED_MESSAGE) -> ApiError:
     # Every other code is a conflict.
     return ApiError(STATUS.get(code, 409), code, message)
 
@@ -80,8 +85,11 @@ def stored_key(actor: CurrentUser, key: uuid.UUID) -> uuid.UUID:
 
 def raise_if_failed(row: BlockchainTransaction) -> None:
     if row.status == "FAILED":
-        message = MESSAGES.get(row.error_code)
-        raise failure(row.error_code, message) if message else failure(row.error_code)
+        message = MESSAGES.get(row.error_code, FAILED_MESSAGE)
+        # Sending it again is for the operator to decide, so no retry is suggested.
+        if row.error_code != OPERATOR_CHECK_NEEDED:
+            message += NEW_KEY
+        raise failure(row.error_code, message)
 
 
 def recorded(row: BlockchainTransaction, request_hash: str) -> Outcome:
@@ -191,9 +199,11 @@ def submit(
     except CommitUnknown as unknown:
         tx_id = unknown.tx_id
     except LedgerRefused as refused:
-        status, error = "FAILED", failure(refused.code, refused.message)
+        # A conflict may pass on a second try; any other refusal needs a change first.
+        message = refused.message + (NEW_KEY if refused.code == "CONFLICT" else "")
+        status, tx_id, error = "FAILED", refused.tx_id, failure(refused.code, message)
     except LedgerUnavailable:
-        status, error = "FAILED", failure("LEDGER_UNAVAILABLE", UNAVAILABLE_MESSAGE)
+        status, error = "FAILED", failure("LEDGER_UNAVAILABLE", UNAVAILABLE_MESSAGE + NEW_KEY)
 
     try:
         changed = settle(

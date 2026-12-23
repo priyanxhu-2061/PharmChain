@@ -1,18 +1,21 @@
 """The one-off migration, and the database role it makes for the API, seed and reconcile."""
 
+from datetime import timedelta
+
 import pytest
 from conftest import TEST_DATABASE_URL, FakeLedger, browser, log_in, refusal
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import Session
 from test_batches import BATCHES, body, key
 
-from app import migrate, seed
+from app import migrate, reconcile, seed
 from app.core.config import get_settings
 from app.core.db import get_engine
 from app.main import create_app
-from app.models import AuditLog, Base, Medicine
+from app.models import AuditLog, Base, BlockchainTransaction, Medicine
+from app.services import ledger as service
 
 
 @pytest.fixture
@@ -83,8 +86,8 @@ def test_the_role_cannot(role_engine, statement):
     assert refused.value.orig.sqlstate == "42501"  # insufficient privilege
 
 
-def test_the_role_can_do_everything_the_application_does(role_engine):
-    """Seed, login, users, medicines and batches: a missing grant would fail one of them."""
+def test_the_role_can_do_everything_the_application_does(role_engine, engine):
+    """Seed, login, users, medicines, batches and reconcile: a missing grant would fail one."""
     app = create_app()
     ledger = FakeLedger()
     app.state.gateway = ledger.client()
@@ -99,6 +102,10 @@ def test_the_role_can_do_everything_the_application_does(role_engine):
     )
     assert made.status_code == 201
     change = client.patch(f"/api/v1/users/{made.json()['id']}", json={"isActive": False})
+    assert change.status_code == 200
+    change = client.patch(
+        f"/api/v1/users/{made.json()['id']}", json={"password": "another-long-password"}
+    )
     assert change.status_code == 200
     medicine = client.post(
         "/api/v1/medicines",
@@ -117,6 +124,26 @@ def test_the_role_can_do_everything_the_application_does(role_engine):
     ledger.answer = refusal(409, "ALREADY_EXISTS")  # the batch is deleted again
     assert client.post(BATCHES, json=body(medicine_id, "B-2"), headers=key()).status_code == 409
     assert client.get(BATCHES).status_code == 200
+
+    # A batch whose outcome nobody learned, settled by reconcile and then found on the ledger.
+    ledger.answer = refusal(504, "COMMIT_UNKNOWN")
+    lost = client.post(BATCHES, json=body(medicine_id, "B-3"), headers=key())
+    assert lost.status_code == 202
+    mine = BlockchainTransaction.entity_id == lost.json()["id"]
+    with engine.begin() as owner:  # only to make the row old enough
+        owner.execute(
+            update(BlockchainTransaction)
+            .where(mine)
+            .values(created_at=func.now() - timedelta(minutes=6))
+        )
+    ledger.answer = refusal(404, "NOT_FOUND")
+    with Session(role_engine) as session:
+        assert reconcile.reconcile(session, ledger.client()) == 0
+        row = session.scalar(select(BlockchainTransaction).where(mine))
+        assert (row.status, row.error_code) == ("FAILED", "NOT_ON_LEDGER")
+        service.mark_for_operator(session, row.id, "tx-found")
+        assert row.error_code == "OPERATOR_CHECK_NEEDED"  # read again after the commit
+
     with Session(role_engine) as session:
         assert session.scalar(select(func.count()).select_from(AuditLog)) > 0
 
