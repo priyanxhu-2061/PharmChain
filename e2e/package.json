@@ -1,0 +1,22 @@
+{
+    "name": "medishield-e2e",
+    "version": "1.0.0",
+    "private": true,
+    "description": "MediShield tests against the running network",
+    "engines": {
+        "node": ">=22.12"
+    },
+    "scripts": {
+        "pretest": "[ -d node_modules ] || npm ci",
+        "test": "tsc && node --test \"build/test/**/*.test.js\""
+    },
+    "dependencies": {
+        "@grpc/grpc-js": "1.14.7",
+        "@hyperledger/fabric-gateway": "1.13.0"
+    },
+    "devDependencies": {
+        "@tsconfig/node22": "22.0.8",
+        "@types/node": "22.20.8",
+        "typescript": "5.8.3"
+    }
+}

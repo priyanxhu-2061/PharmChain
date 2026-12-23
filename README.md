@@ -31,6 +31,10 @@ There is one orderer, so the network has no fault tolerance for ordering.
    cd medishield
    ```
 
+4. Install Node.js 22 (22.12 or newer) inside Ubuntu, for example with
+   [nvm](https://github.com/nvm-sh/nvm): follow its install instructions, open a
+   new window, then run `nvm install 22`. `deploy` and the tests need it.
+
 ## Daily commands
 
 Run these in Ubuntu, from the project folder, without `sudo`.
@@ -38,13 +42,18 @@ Run these in Ubuntu, from the project folder, without `sudo`.
 ```bash
 bash network/install.sh             # once: downloads Fabric tools and images
 bash network/network.sh up          # create what is missing and start
+bash network/network.sh deploy      # put the contract on the network
 bash network/network.sh status      # containers and ledger heights
-bash network/test/network.test.sh   # checks the network (restarts it once)
+(cd chaincode && npm ci && npm test)  # contract unit tests, no network needed
+(cd e2e && npm test)                # contract tests on the running network
+bash network/test/network.test.sh   # checks the network (stops and restarts parts of it)
 bash network/network.sh down        # stop; all data is kept
 bash network/network.sh clean       # delete ledgers, keys and passwords
 ```
 
-After restarting the computer, start Docker Desktop and run `up` again.
+After restarting the computer, start Docker Desktop and run `up` again. It also
+starts the deployed contract. `up` waits until the orderer has elected its leader
+and the peers have found each other, which took up to about half a minute here.
 
 `up` creates `network/organizations/` (keys and certificates) and `network/.env`
 (random CA passwords). Both are ignored by Git; never commit or share them.
@@ -56,6 +65,53 @@ source network/orgs.sh
 use_org regulator
 peer channel getinfo -c medichannel
 ```
+
+## The contract
+
+`deploy` tests and builds `chaincode/`, then runs it as a service: one container
+for each peer, named `<organisation>-medishield`. The version on the ledger is a
+hash of the built code. Running `deploy` again with unchanged code changes
+nothing; changed code is approved by all four organisations as the next sequence.
+
+Three of the four organisations must endorse a change, so the network keeps
+working with one peer stopped and refuses changes with two stopped.
+
+## Measured
+
+One run of the whole sequence from `clean` on 2026-12-23, on a cloud Linux
+container with 4 CPUs (Intel Xeon, 2.10 GHz), 15 GB RAM, Ubuntu 24.04 and Docker
+29.10. Not measured on WSL2. Docker images and the npm cache were already there,
+so downloads are not included.
+
+| Step | Time |
+|---|---|
+| `network.sh up` | 13 s (43 s in an earlier run: finding peers varies) |
+| `network.sh deploy` | 35 s |
+| unit tests | 2 s |
+| end-to-end tests (first run, installs their packages) | 59 s |
+| `network.test.sh` | 75 s |
+
+One `docker stats --no-stream` reading at 13:18 UTC, just after that sequence,
+with all 14 containers running. Memory use changes with activity and uptime.
+
+| Containers | Memory |
+|---|---|
+| 4 peers | 57 to 63 MiB each |
+| 4 contract services | 28 MiB each |
+| orderer | 17 MiB |
+| 5 certificate authorities | 9 to 11 MiB each |
+| total | about 420 MiB |
+
+## Limitations
+
+- The link between a peer and its contract container is plain gRPC, without TLS,
+  as in the official Fabric sample. The port is not published: it exists only on
+  the project's private Docker network.
+- While `deploy` switches to changed code, the old containers are replaced before
+  the new version is committed. Contract calls fail for that time (12 to 14 s when
+  measured here). If `deploy` stops with an error part-way, run it again.
+- All organisations run on one computer, so this shows the rules of the
+  network, not the independence of real organisations.
 
 ## Likely errors
 

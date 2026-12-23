@@ -36,5 +36,7 @@ has_version fabric-ca-client "$CA_VERSION" ||
 for image in "fabric-peer:$FABRIC_VERSION" "fabric-orderer:$FABRIC_VERSION" "fabric-ca:$CA_VERSION"; do
   docker image inspect "hyperledger/$image" >/dev/null 2>&1 || docker pull "hyperledger/$image"
 done
+# The base image of the contract. Only its minor version is pinned.
+docker image inspect hyperledger/fabric-nodeenv:2.5 >/dev/null 2>&1 || docker pull hyperledger/fabric-nodeenv:2.5
 
 echo "Fabric $FABRIC_VERSION and Fabric CA $CA_VERSION are ready."
