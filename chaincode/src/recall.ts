@@ -1,5 +1,5 @@
-import { Context, Contract, Transaction } from 'fabric-contract-api';
-import type { Batch, Recall, RecallFlag } from './model';
+import { Context, Contract, Returns, Transaction } from 'fabric-contract-api';
+import { ALL_ROLES, type Batch, type Recall, type RecallFlag } from './model';
 import { checkHash, checkId, emit, fail, find, load, requireCaller, save } from './support';
 
 // Only an open recall can be decided, so an active recall can never be refused afterwards.
@@ -65,5 +65,14 @@ export class RecallContract extends Contract {
         await save<Recall>(ctx, 'RECALL', recallId, { ...recall, status: 'REJECTED', rejectionReasonHash: reasonHash });
         await flagBatch(ctx, recall.batchId, 'NONE');
         emit(ctx, 'RecallRejected', { recallId, batchId: recall.batchId });
+    }
+
+    // The stored record, for comparing other copies of the data with the ledger.
+    @Transaction(false)
+    @Returns('string')
+    async GetRecall(ctx: Context, recallId: string): Promise<string> {
+        await requireCaller(ctx, ...ALL_ROLES);
+        checkId(recallId, 'recallId');
+        return JSON.stringify(await load<Recall>(ctx, 'RECALL', recallId));
     }
 }

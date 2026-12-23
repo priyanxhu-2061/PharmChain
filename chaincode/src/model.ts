@@ -6,7 +6,7 @@ export type RecallFlag = 'NONE' | 'REQUESTED' | 'RECALLED';
 export interface Organisation { mspId: string; role: Role; status: OrgStatus; labelPublicKey: string }
 export interface Batch { batchId: string; manufacturerMsp: string; dataHash: string; expiryDate: string; recallStatus: RecallFlag }
 export interface Unit { unitId: string; batchId: string; ownerMsp: string; status: UnitStatus; dataHash: string; currentShipmentId: string }
-export interface Shipment { shipmentId: string; fromMsp: string; toMsp: string; unitIds: string[]; status: 'OPEN' | 'ACCEPTED' | 'REJECTED'; reasonHash: string }
+export interface Shipment { shipmentId: string; fromMsp: string; toMsp: string; unitIds: string[]; status: 'OPEN' | 'ACCEPTED' | 'REJECTED' | 'CANCELLED'; reasonHash: string }
 export interface Recall { recallId: string; batchId: string; requestedBy: string; reasonHash: string; rejectionReasonHash: string; status: 'OPEN' | 'APPROVED' | 'REJECTED' }
 
 export const REGULATOR_MSP = 'RegulatorMSP';
@@ -18,6 +18,9 @@ export const ROLE_BY_MSP: Record<string, Role> = {
     DistributorMSP: 'DISTRIBUTOR',
     PharmacyMSP: 'PHARMACY',
 };
+
+// For functions that every approved organisation may call.
+export const ALL_ROLES: Role[] = ['REGULATOR', 'MANUFACTURER', 'DISTRIBUTOR', 'PHARMACY'];
 
 // Most units one registration or shipment may hold.
 export const MAX_GROUP = 100;

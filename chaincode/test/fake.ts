@@ -63,7 +63,8 @@ export class FakeLedger {
         if (event) {
             this.events.push(event);
         }
-        // Keep transaction times distinct, so that history can be ordered by time.
+        // Keep transaction times distinct, so that a test can tell them apart. History is in
+        // commit order, not time order: a client may claim any time.
         this.now = new Date(this.now.getTime() + 1);
         return result;
     }

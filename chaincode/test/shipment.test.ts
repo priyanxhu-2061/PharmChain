@@ -40,6 +40,8 @@ const ship = (by: string, shipmentId: string, to: string, ...ids: string[]) =>
 const accept = (by: string, shipmentId: string) => ledger.run(by, c => shipments.AcceptShipment(c, shipmentId));
 const reject = (by: string, shipmentId: string, reason = REASON) =>
     ledger.run(by, c => shipments.RejectShipment(c, shipmentId, reason));
+const cancel = (by: string, shipmentId: string, reason = REASON) =>
+    ledger.run(by, c => shipments.CancelShipment(c, shipmentId, reason));
 const suspend = (mspId: string) => ledger.run('RegulatorMSP', c => org.SuspendOrganisation(c, mspId));
 const unit = (id: string) => ledger.run('RegulatorMSP', c => find<Unit>(c, 'UNIT', id));
 const shipment = (id: string) => ledger.run('RegulatorMSP', c => find<Shipment>(c, 'SHIP', id));
@@ -219,4 +221,91 @@ test('a recall that is only requested does not stop a shipment', async () => {
     await ship(MAKER, 'ship-0001', DIST);
     await accept(DIST, 'ship-0001');
     await unitsAre(DIST, 'AT_DISTRIBUTOR', '');
+});
+
+// Decided rule: suspension stops new trade, but these goods are already on the way.
+test('a shipment from a suspended sender can still be accepted', async () => {
+    await ship(MAKER, 'ship-0001', DIST);
+    await suspend(MAKER);
+    await accept(DIST, 'ship-0001');
+    await unitsAre(DIST, 'AT_DISTRIBUTOR', '');
+});
+
+test('the sender can cancel an open shipment, even if the receiver is suspended', async () => {
+    const parties = { shipmentId: 'ship-0001', fromMsp: MAKER, toMsp: DIST };
+    await ship(MAKER, 'ship-0001', DIST);
+    await suspend(DIST);
+    await cancel(MAKER, 'ship-0001');
+    deepStrictEqual(lastEvent(), ['ShipmentCancelled', { ...parties, count: 2 }]);
+    deepStrictEqual(await shipment('ship-0001'),
+        { ...parties, unitIds: ['unit-0001', 'unit-0002'], status: 'CANCELLED', reasonHash: REASON });
+    await unitsAre(MAKER, 'REGISTERED', '');
+});
+
+test('a distributor cancel returns units to the distributor, which can ship them again', async () => {
+    await ship(MAKER, 'ship-0001', DIST);
+    await accept(DIST, 'ship-0001');
+    await ship(DIST, 'ship-0002', PHARM);
+    await cancel(DIST, 'ship-0002');
+    await unitsAre(DIST, 'AT_DISTRIBUTOR', '');
+    await ship(DIST, 'ship-0003', PHARM);
+    await accept(PHARM, 'ship-0003');
+    await unitsAre(PHARM, 'AT_PHARMACY', '');
+});
+
+test('only the sender can cancel', async () => {
+    await ship(MAKER, 'ship-0001', DIST);
+    // The receiver, another sender-type organisation and roles that never ship.
+    for (const by of [DIST, PHARM, 'RegulatorMSP']) {
+        await refused(() => cancel(by, 'ship-0001'), /^Error: UNAUTHORISED/, by);
+    }
+    await suspend(MAKER);
+    await refused(() => cancel(MAKER, 'ship-0001'), /^Error: ORG_NOT_APPROVED/);
+});
+
+test('a recalled batch does not block a cancel', async () => {
+    await ship(MAKER, 'ship-0001', DIST);
+    await setRecall('RECALLED');
+    await cancel(MAKER, 'ship-0001');
+    await unitsAre(MAKER, 'REGISTERED', '');
+});
+
+test('an accepted or rejected shipment cannot be cancelled', async () => {
+    await ship(MAKER, 'ship-0001', DIST, 'unit-0001');
+    await accept(DIST, 'ship-0001');
+    await refused(() => cancel(MAKER, 'ship-0001'), /^Error: INVALID_STATE/);
+    await ship(MAKER, 'ship-0002', DIST, 'unit-0002');
+    await reject(DIST, 'ship-0002');
+    await refused(() => cancel(MAKER, 'ship-0002'), /^Error: INVALID_STATE/);
+});
+
+test('a cancelled shipment is closed', async () => {
+    await ship(MAKER, 'ship-0001', DIST);
+    await cancel(MAKER, 'ship-0001');
+    await refused(() => cancel(MAKER, 'ship-0001'), /^Error: INVALID_STATE/);
+    await refused(() => accept(DIST, 'ship-0001'), /^Error: INVALID_STATE/);
+    await refused(() => reject(DIST, 'ship-0001'), /^Error: INVALID_STATE/);
+    await ship(MAKER, 'ship-0002', DIST);
+    await unitsAre(MAKER, 'IN_TRANSIT', 'ship-0002');
+});
+
+test('a cancel needs a known shipment and a reason hash', async () => {
+    await refused(() => cancel(MAKER, 'ship-9999'), /^Error: NOT_FOUND/);
+    await refused(() => cancel(MAKER, 'short'), /^Error: INVALID_INPUT/);
+    await ship(MAKER, 'ship-0001', DIST);
+    await refused(() => cancel(MAKER, 'ship-0001', 'abc'), /^Error: INVALID_INPUT/);
+});
+
+test('an approved organisation of any role can read a shipment', async () => {
+    await ship(MAKER, 'ship-0001', DIST);
+    const stored = await shipment('ship-0001');
+    const read = (by: string, id = 'ship-0001') => ledger.run(by, c => shipments.GetShipment(c, id));
+    for (const by of [MAKER, DIST, PHARM, 'RegulatorMSP']) {
+        deepStrictEqual(JSON.parse(await read(by)), stored, by);
+    }
+    await refused(() => read('OtherMSP'), /^Error: UNAUTHORISED/);
+    await refused(() => read(MAKER, 'ship-9999'), /^Error: NOT_FOUND/);
+    await refused(() => read(MAKER, 'short'), /^Error: INVALID_INPUT/);
+    await suspend(PHARM);
+    await refused(() => read(PHARM), /^Error: ORG_NOT_APPROVED/);
 });

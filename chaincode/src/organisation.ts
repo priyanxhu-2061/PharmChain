@@ -1,5 +1,5 @@
 import { Context, Contract, Returns, Transaction } from 'fabric-contract-api';
-import { Organisation, OrgStatus, REGULATOR_MSP, ROLE_BY_MSP, Role } from './model';
+import { ALL_ROLES, Organisation, OrgStatus, REGULATOR_MSP, ROLE_BY_MSP, Role } from './model';
 import { checkMspId, emit, fail, find, load, requireCaller, save } from './support';
 
 // The label key is public. This only stops junk or oversized values being stored.
@@ -51,6 +51,21 @@ export class OrganisationContract extends Contract {
         // Suspending the regulator would leave nobody able to approve anyone.
         await this.changeStatus(ctx, mspId, mspId === REGULATOR_MSP ? [] : ['APPROVED'], 'SUSPENDED');
         emit(ctx, 'OrganisationSuspended', { mspId });
+    }
+
+    // Once only: replacing a key would invalidate the labels already printed with it.
+    @Transaction()
+    async SetLabelKey(ctx: Context, labelPublicKey: string): Promise<void> {
+        const org = await requireCaller(ctx, ...ALL_ROLES);
+        if (labelPublicKey === '') {
+            fail('INVALID_INPUT', 'labelPublicKey must not be empty');
+        }
+        checkLabelKey(labelPublicKey);
+        if (org.labelPublicKey !== '') {
+            fail('INVALID_STATE', `${org.mspId} already has a label key`);
+        }
+        await save<Organisation>(ctx, 'ORG', org.mspId, { ...org, labelPublicKey });
+        emit(ctx, 'LabelKeySet', { mspId: org.mspId });
     }
 
     // Open to every channel member, so no requireCaller.
