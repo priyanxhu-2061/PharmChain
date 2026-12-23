@@ -1,9 +1,12 @@
 """Health, settings and the one error format."""
 
 import pytest
+from conftest import make_user, private_pem
+from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
+from app.core import security
 from app.core.config import get_settings
 from app.core.db import get_engine
 from app.core.errors import ApiError
@@ -97,6 +100,73 @@ def test_a_bad_setting_stops_the_program_with_its_name_only(fresh_settings, monk
         monkeypatch.setenv("DATABASE_URL", value)
     with pytest.raises(SystemExit) as stop:
         create_app()
-    assert str(stop.value) == "missing or invalid settings: DATABASE_URL"
+    assert str(stop.value).startswith("missing or invalid settings: DATABASE_URL")
+    assert SECRET not in str(stop.value)
     # Nor in the chain of causes, which a traceback would print.
     assert stop.value.__suppress_context__
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"postgresql://u:{SECRET}@127.0.0.1/db",
+        f"postgresql+psycopg2://u:{SECRET}@127.0.0.1/db",
+        f"sqlite:///{SECRET}",
+    ],
+)
+def test_only_a_psycopg_database_url_is_accepted(fresh_settings, monkeypatch, url):
+    monkeypatch.setenv("DATABASE_URL", url)
+    with pytest.raises(SystemExit) as stop:
+        create_app()
+    message = str(stop.value)
+    assert "DATABASE_URL" in message and "postgresql+psycopg://" in message
+    assert SECRET not in message and "127.0.0.1" not in message
+
+
+@pytest.fixture
+def fresh_key():
+    security.token_key.cache_clear()
+    yield
+    security.token_key.cache_clear()
+
+
+def bad_key(tmp_path, kind: str) -> str:
+    path = tmp_path / "key.pem"
+    if kind == "another curve":
+        path.write_bytes(private_pem(ec.SECP384R1()))
+    elif kind == "not a key":
+        path.write_text(SECRET)
+    return str(path)  # "no file" leaves it missing
+
+
+@pytest.mark.parametrize("kind", ["another curve", "not a key", "no file", "not set"])
+def test_a_token_key_that_is_not_p256_stops_the_program(
+    fresh_settings, fresh_key, monkeypatch, tmp_path, kind
+):
+    if kind == "not set":
+        monkeypatch.delenv("TOKEN_PRIVATE_KEY_PATH")
+    else:
+        monkeypatch.setenv("TOKEN_PRIVATE_KEY_PATH", bad_key(tmp_path, kind))
+    with pytest.raises(SystemExit) as stop:
+        create_app()
+    assert "TOKEN_PRIVATE_KEY_PATH" in str(stop.value)
+    assert SECRET not in str(stop.value)
+    assert stop.value.__suppress_context__ or stop.value.__context__ is None
+
+
+def test_a_broken_constraint_gives_409_without_the_values(app, db, caplog, capfd):
+    make_user(db, "taken@medishield.example")
+
+    @app.post("/test/duplicate")
+    def duplicate():
+        make_user(db, "taken@medishield.example")
+
+    response = TestClient(app, raise_server_exceptions=False).post("/test/duplicate")
+    assert response.status_code == 409
+    assert response.json() == {
+        "code": "CONFLICT",
+        "message": "this conflicts with what is already stored",
+    }
+    assert "uq_users_email" in caplog.text
+    everything = response.text + caplog.text + "".join(capfd.readouterr())
+    assert "taken@" not in everything and "$argon2" not in everything

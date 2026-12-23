@@ -6,9 +6,19 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine, text
+from argon2 import PasswordHasher
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
+
+from app.core import security
+from app.core.config import get_settings
+from app.core.db import get_session
+from app.main import create_app
+from app.models import Organisation, Role, User
 
 BACKEND = Path(__file__).parents[1]
 
@@ -53,3 +63,97 @@ def db(engine):
         with Session(connection, join_transaction_mode="create_savepoint") as session:
             yield session
         transaction.rollback()
+
+
+PASSWORD = "correct-horse-battery"
+# Kept before the tests swap in a cheap one, so that the real settings can be checked.
+PRODUCTION_HASHER = security.hasher
+
+
+def private_pem(curve: ec.EllipticCurve) -> bytes:
+    return ec.generate_private_key(curve).private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+
+
+@pytest.fixture(scope="session", autouse=True)
+def token_key(tmp_path_factory):
+    """A fresh signing key for this run. The real one in secrets/ is never read."""
+    path = tmp_path_factory.mktemp("keys") / "token-private.pem"
+    path.write_bytes(private_pem(ec.SECP256R1()))
+    os.environ["TOKEN_PRIVATE_KEY_PATH"] = str(path)
+    get_settings.cache_clear()
+    security.token_key.cache_clear()
+    return path
+
+
+@pytest.fixture(autouse=True)
+def cheap_passwords(monkeypatch):
+    # Argon2 is slow on purpose; test_auth.py checks the settings used in production.
+    monkeypatch.setattr(
+        security, "hasher", PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
+    )
+    security.dummy_hash.cache_clear()
+    yield
+    security.dummy_hash.cache_clear()
+
+
+@pytest.fixture
+def app(db):
+    app = create_app()
+
+    def session_for_request():
+        try:
+            yield db
+        finally:
+            db.rollback()  # as in get_session: what a request did not commit is gone
+
+    app.dependency_overrides[get_session] = session_for_request
+    return app
+
+
+def browser(app) -> TestClient:
+    # https, because a browser sends a Secure cookie over nothing else.
+    return TestClient(app, base_url="https://testserver")
+
+
+@pytest.fixture
+def client(app):
+    return browser(app)
+
+
+def make_user(
+    db, email: str, msp_id: str = "ManufacturerMSP", role: str = "MANUFACTURER", **fields
+) -> User:
+    """A committed user, and their organisation if it is not there yet."""
+    organisation = db.scalar(select(Organisation).where(Organisation.msp_id == msp_id))
+    if organisation is None:
+        organisation = Organisation(
+            name=msp_id,
+            role_id=db.scalar(select(Role.id).where(Role.name == role)),
+            msp_id=msp_id,
+            licence_no=f"LIC-{msp_id}",
+            address="1 Example Road",
+            contact_email="contact@medishield.example",
+        )
+        db.add(organisation)
+        db.flush()  # the models have no relationship(), so the parent goes first
+    user = User(
+        organisation_id=organisation.id,
+        email=email,
+        password_hash=security.hasher.hash(PASSWORD),
+        **fields,
+    )
+    db.add(user)
+    db.commit()
+    return user
+
+
+def log_in(client: TestClient, email: str, password: str = PASSWORD):
+    """Logs in and puts the CSRF token on every later request of this client."""
+    response = client.post("/api/v1/auth/login", json={"email": email, "password": password})
+    if response.status_code == 200:
+        client.headers["X-CSRF-Token"] = response.json()["csrfToken"]
+    return response

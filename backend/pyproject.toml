@@ -6,10 +6,12 @@ requires-python = ">=3.12,<3.13"
 # Exact versions are in uv.lock.
 dependencies = [
     "alembic~=1.20.0",
+    "argon2-cffi~=25.1.0",
     "fastapi~=0.168.0",
     "psycopg[binary]~=3.3.0",
     "pydantic~=2.14.0",
     "pydantic-settings>=2.10",
+    "pyjwt[crypto]~=2.15.0",
     "sqlalchemy~=2.1.0",
     "uvicorn>=0.30",
 ]

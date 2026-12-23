@@ -1,19 +1,23 @@
 """Every error leaves the API as {"code": "...", "message": "..."}."""
 
+import logging
 from http import HTTPStatus
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError
 from starlette.exceptions import HTTPException
+
+log = logging.getLogger(__name__)
 
 
 class ApiError(Exception):
     """Raised by our own code. The message must never contain what the caller sent."""
 
-    def __init__(self, status: int, code: str, message: str) -> None:
+    def __init__(self, status: int, code: str, message: str, headers=None) -> None:
         super().__init__(message)
-        self.status, self.code, self.message = status, code, message
+        self.status, self.code, self.message, self.headers = status, code, message, headers
 
 
 def reply(status: int, code: str, message: str, headers=None) -> JSONResponse:
@@ -28,7 +32,13 @@ def invalid_input(headers=None) -> JSONResponse:
 def add_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(ApiError)
     def our_error(request: Request, error: ApiError) -> JSONResponse:
-        return reply(error.status, error.code, error.message)
+        return reply(error.status, error.code, error.message, error.headers)
+
+    # PostgreSQL's own message quotes the row, so only the constraint's name is logged.
+    @app.exception_handler(IntegrityError)
+    def conflict(request: Request, error: IntegrityError) -> JSONResponse:
+        log.warning("refused by constraint %s", error.orig.diag.constraint_name)
+        return reply(409, "CONFLICT", "this conflicts with what is already stored")
 
     @app.exception_handler(RequestValidationError)
     def bad_request(request: Request, error: RequestValidationError) -> JSONResponse:
