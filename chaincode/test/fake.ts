@@ -36,8 +36,15 @@ export class FakeLedger {
             getTxID: () => txId,
             getTxTimestamp: () => ({ seconds: Long.fromNumber(seconds), nanos }),
             getHistoryForKey: (key: string) => {
-                const versions = this.history.get(key) ?? [];
-                const iterator = (async function* () { yield* versions; })();
+                const versions = [...(this.history.get(key) ?? [])];
+                // The same shape as HistoryQueryIterator in fabric-shim's lib/iterators.js.
+                const iterator = {
+                    next: async () => versions.length
+                        ? { done: false, value: versions.shift()! }
+                        : { done: true, value: undefined },
+                    close: async () => {},
+                    [Symbol.asyncIterator]() { return this; },
+                };
                 // The real method returns a promise that also works with `for await`.
                 return Object.assign(Promise.resolve(iterator), { [Symbol.asyncIterator]: () => iterator });
             },
