@@ -1,7 +1,10 @@
+import uuid
+
 import pytest
 from conftest import browser, log_in, make_user
 from sqlalchemy import select
 
+from app.core.hashing import integrity_hash
 from app.models import AuditLog, Medicine
 
 MAKER = "clerk@manufacturer.medishield.example"
@@ -21,7 +24,7 @@ OTHERS = [
 
 
 @pytest.fixture
-def maker(client, db):
+def maker(client, db, ledger):
     make_user(db, MAKER)
     log_in(client, MAKER)
     return client
@@ -75,6 +78,7 @@ def test_the_same_code_twice_gives_409(maker, db):
         {"strength": 500},
         # PostgreSQL cannot store a zero byte.
         {"dosageForm": "tab\u0000let"},
+        {"dosageForm": "tab\nlet"},
     ],
 )
 def test_a_medicine_that_is_not_valid_is_refused(maker, db, change):
@@ -95,3 +99,37 @@ def test_the_list_comes_in_pages(maker):
     assert codes("?limit=2&offset=2") == ["C"]
     for query in ["?limit=0", "?limit=101", "?offset=-1", "?offset=99999999999999999999"]:
         assert maker.get(MEDICINES + query).status_code == 400
+
+
+def test_a_name_with_joiners_is_kept_and_hashed_as_it_is(maker, db, ledger):
+    # Devanagari uses the zero-width joiner and non-joiner to choose the form of a letter.
+    name = "\u0915\u094d\u200d\u0937 \u0915\u094d\u200c\u0937"
+    created = maker.post(MEDICINES, json=NEW | {"brandName": name})
+    assert created.status_code == 201 and created.json()["brandName"] == name
+    batch = maker.post(
+        "/api/v1/batches",
+        json={
+            "medicineId": created.json()["id"],
+            "batchNo": "B-1",
+            "manufactureDate": "2026-01-31",
+            "expiryDate": "2028-01-31",
+        },
+        headers={"Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert batch.status_code == 201
+    expected = integrity_hash(
+        {
+            "batchId": batch.json()["id"],
+            "manufacturerMsp": "ManufacturerMSP",
+            "medicineCode": "PCM-500",
+            "brandName": name,
+            "genericName": "Paracetamol",
+            "strength": "500 mg",
+            "dosageForm": "tablet",
+            "batchNo": "B-1",
+            "manufactureDate": "2026-01-31",
+            "expiryDate": "2028-01-31",
+        }
+    )
+    (call,) = ledger.calls
+    assert call.args["dataHash"] == expected == batch.json()["dataHash"]

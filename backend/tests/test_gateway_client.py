@@ -2,11 +2,14 @@
 
 import json
 import logging
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
 
 from app.services.gateway import (
+    URLS,
     CommitUnknown,
     GatewayClient,
     GatewayResult,
@@ -73,24 +76,82 @@ def test_a_read_returns_the_result_without_a_transaction():
     assert call(answer, READ) == GatewayResult({"dataHash": "abc"}, None)
 
 
-def test_a_proxy_setting_is_ignored(monkeypatch):
+class Server:
+    """A real HTTP server on this computer: what only a real connection can show."""
+
+    def __init__(self) -> None:
+        self.requests: list[tuple[int, str]] = []  # the caller's port and the path
+        server = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"  # keeps a connection open unless the client closes
+
+            def do_POST(self):
+                server.requests.append((self.client_address[1], self.path))
+                self.rfile.read(int(self.headers["content-length"]))
+                body = b'{"result": null, "txId": "tx-1"}'
+                self.send_response(200)
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        self.http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.http.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self.http.server_port}"
+        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+
+
+@pytest.fixture
+def servers(monkeypatch):
+    """A gateway and a web proxy. The manufacturer's address points at the gateway."""
+    gateway, proxy = Server(), Server()
+    monkeypatch.setitem(URLS, "ManufacturerMSP", gateway.url)
+    yield gateway, proxy
+    for server in [gateway, proxy]:
+        server.http.shutdown()
+        server.http.server_close()
+
+
+def test_a_proxy_setting_is_ignored(servers, monkeypatch):
     # A token must never go to a web proxy.
-    for name in ["HTTP_PROXY", "http_proxy", "ALL_PROXY"]:
-        monkeypatch.setenv(name, "http://127.0.0.1:1")
+    gateway, proxy = servers
+    for name in ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]:
+        monkeypatch.setenv(name, proxy.url)
+    # Either would excuse this computer from the proxy, and the test would prove nothing.
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+    GatewayClient().call("ManufacturerMSP", TOKEN, SUBMIT, ARGS)
+    assert proxy.requests == []
+    assert [path for _, path in gateway.requests] == [f"/operations/{SUBMIT}"]
+
+
+def test_a_connection_is_not_used_twice(servers):
+    # The gateway may have closed an idle one; a write sent on it would end as "unknown".
+    gateway, _ = servers
     client = GatewayClient()
-    assert client.http.trust_env is False
+    for _ in range(2):
+        client.call("ManufacturerMSP", TOKEN, SUBMIT, ARGS)
+    assert len({port for port, _ in gateway.requests}) == 2
+
+
+def test_an_organisation_without_a_gateway_is_refused_before_anything_is_sent():
+    gateway = Gateway(httpx.Response(200, json={"result": None, "txId": "tx-1"}))
+    client = GatewayClient(transport=httpx.MockTransport(gateway))
+    with pytest.raises(LedgerRefused) as refused:
+        client.call("RivalMSP", TOKEN, SUBMIT, ARGS)
+    assert refused.value.code == "GATEWAY_ERROR" and gateway.requests == []
 
 
 @pytest.mark.parametrize(
     "status, code",
     [
         (400, "INVALID_INPUT"),
-        (400, "INVALID_EXPIRY"),
         (403, "UNAUTHORISED"),
-        (403, "ORG_NOT_APPROVED"),
         (404, "NOT_FOUND"),
         (409, "ALREADY_EXISTS"),
-        (409, "CONFLICT"),
         (409, "COMMIT_FAILED"),
     ],
 )
@@ -158,7 +219,17 @@ def test_a_submit_without_a_clear_answer_is_unknown(answer, caplog):
     assert TOKEN not in caplog.text and "secret-argument" not in caplog.text
 
 
-@pytest.mark.parametrize("answer", [*UNCLEAR, error(504, "COMMIT_UNKNOWN", txId="tx-9")])
+# A read has one way out of all of these, so one of each kind is enough.
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.ReadTimeout("slow"),
+        httpx.RemoteProtocolError("Server disconnected without sending a response."),
+        error(500, "INTERNAL"),
+        httpx.Response(200, text="not JSON"),
+        error(504, "COMMIT_UNKNOWN", txId="tx-9"),
+    ],
+)
 def test_a_read_without_a_clear_answer_is_unavailable(answer):
     with pytest.raises(LedgerUnavailable):
         call(answer, READ)

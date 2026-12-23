@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 import pytest
 from conftest import browser, log_in, make_user, refusal
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -335,6 +335,8 @@ def test_a_missing_key_gives_400(maker, db, ledger, headers):
         {"expiryDate": "2026-01-31"},
         {"expiryDate": "2025-01-01"},
         {"expiryDate": 1900000000},
+        {"expiryDate": "1900022400"},
+        {"expiryDate": "20280131  "},
         {"manufactureDate": "31/01/2026"},
         {"batchNo": " "},
         {"batchNo": "x" * 65},
@@ -412,3 +414,95 @@ def test_only_a_manufacturer_uses_batches(maker, app, db, ledger, msp_id, role):
     ]
     assert [a.status_code for a in attempts] == [403, 403, 403]
     assert ledger.calls == [] and db.scalar(select(func.count(MedicineBatch.id))) == 0
+
+
+def test_a_batch_without_a_gateway_leaves_nothing_pending(rival, db, ledger):
+    response = register(rival)
+    assert (response.status_code, response.json()["code"]) == (502, "GATEWAY_ERROR")
+    batches, (row,) = rows(db)
+    assert batches == [] and row.status == "FAILED"
+    assert ledger.calls == []
+
+
+def test_a_commit_that_finds_its_row_failed_is_not_reported_as_nothing_written(
+    live_maker, engine, caplog
+):
+    app, fake, db, client, new = live_maker
+
+    def failed_by_someone_else(call):
+        with Session(engine) as other:
+            other.execute(
+                update(BlockchainTransaction).values(status="FAILED", error_code="NOT_ON_LEDGER")
+            )
+            other.commit()
+        return fake.succeed(call)
+
+    fake.answer = failed_by_someone_else
+    response = client.post(BATCHES, json=new, headers=key())
+    assert response.status_code == 500
+    assert response.json() == {
+        "code": "OPERATOR_CHECK_NEEDED",
+        "message": "the ledger holds this transaction but our record says it failed; "
+        "an operator must check",
+    }
+    (record,) = [each for each in caplog.records if each.levelname == "ERROR"]
+    assert "tx-1" in record.getMessage()
+
+
+def test_a_repeat_whose_batch_has_just_been_removed_gets_the_failure(
+    maker, db, ledger, monkeypatch
+):
+    ledger.answer = refusal(504, "COMMIT_UNKNOWN")
+    headers = key()
+    register(maker, headers)
+    submit = service.submit
+
+    def reconciled_just_after(*args, **kwargs):
+        outcome = submit(*args, **kwargs)
+        row = db.scalars(select(BlockchainTransaction)).one()
+        service.settle(
+            db, row.id, row.function_name, row.entity_id, "FAILED", error_code="NOT_ON_LEDGER"
+        )
+        return outcome
+
+    monkeypatch.setattr(service, "submit", reconciled_just_after)
+    response = register(maker, headers)
+    assert (response.status_code, response.json()["code"]) == (409, "NOT_ON_LEDGER")
+
+
+def test_a_batch_that_cannot_be_removed_leaves_its_row_pending(maker, db, ledger):
+    # A real failure of the deletion inside settle. The test's rollback removes the trigger.
+    db.execute(
+        text(
+            "CREATE FUNCTION refuse_delete() RETURNS trigger LANGUAGE plpgsql AS"
+            " $$ BEGIN RAISE EXCEPTION 'no deletion'; END $$"
+        )
+    )
+    db.execute(
+        text(
+            "CREATE TRIGGER refuse_delete BEFORE DELETE ON medicine_batches"
+            " FOR EACH ROW EXECUTE FUNCTION refuse_delete()"
+        )
+    )
+    db.commit()
+    ledger.answer = refusal(409, "ALREADY_EXISTS")
+    assert register(maker).status_code == 409
+    (batch,), (row,) = rows(db)
+    assert (row.status, row.error_code, row.entity_id) == ("PENDING", None, str(batch.id))
+
+
+def test_only_a_batch_registration_removes_its_batch(maker, db):
+    batch_id = register(maker).json()["id"]
+    # As a later phase might: another operation on the same batch.
+    row = BlockchainTransaction(
+        function_name="RegisterMedicineUnits",
+        entity_type="medicine_batch",
+        entity_id=batch_id,
+        idempotency_key=uuid.uuid4(),
+        request_hash="0" * 64,
+        status="PENDING",
+    )
+    db.add(row)
+    db.commit()
+    assert service.settle(db, row.id, row.function_name, batch_id, "FAILED", error_code="X")
+    assert db.scalar(select(func.count(MedicineBatch.id))) == 1

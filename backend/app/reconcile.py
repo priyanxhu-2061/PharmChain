@@ -1,12 +1,12 @@
 """Settles old PENDING transactions by asking the ledger: python -m app.reconcile
 
 A row stays PENDING when nobody learned the outcome of a write. This command looks on the
-ledger, which wins any disagreement, and prints what it did, with IDs only. It ends with 1 if
-something is left that needs attention.
+ledger, which wins any disagreement, and prints what it did, with IDs only. It settles a row only
+when the ledger proves the outcome, and ends with 1 if something is left that needs attention.
 
-No user is signed in, so it signs a token of its own for the organisation that sent the
-transaction. The API can do this because it holds the signing key. That is the trust limit of
-design section 4.1: whoever controls the API could act as any organisation.
+No user is signed in, so it signs tokens of its own. The API can do this because it holds the
+signing key. That is the trust limit of design section 4.1: whoever controls the API could act as
+any organisation.
 """
 
 import uuid
@@ -23,8 +23,114 @@ from app.services.gateway import GatewayClient, LedgerRefused, LedgerUnavailable
 
 # Younger rows may belong to requests that are still waiting for the gateway (at most 2 minutes).
 MIN_AGE = timedelta(minutes=5)
-# The status an organisation has if the change was made.
+# The status an organisation has after the change was made.
 EXPECTED = {"ApproveOrganisation": "APPROVED", "SuspendOrganisation": "SUSPENDED"}
+
+
+class Unsettled(Exception):
+    """The row stays PENDING. The text says why, with no data in it."""
+
+
+def accounts():
+    """Organisations as a token names them."""
+    return select(Organisation.msp_id, Role.name.label("role")).join(
+        Role, Role.id == Organisation.role_id
+    )
+
+
+def read(gateway: GatewayClient, account: Row, operation: str, args: dict) -> dict:
+    token = security.create_service_token(account.msp_id, account.role)
+    return gateway.call(account.msp_id, token, operation, args).result
+
+
+def batch_on(gateway: GatewayClient, account: Row, batch_id: str) -> dict | str:
+    """The batch as this gateway's peer has it, or the reason it gave none."""
+    try:
+        return read(gateway, account, "GetBatch", {"batchId": batch_id})
+    except LedgerRefused as refused:
+        return refused.code
+    except LedgerUnavailable:
+        return "UNREACHABLE"
+
+
+def check_batch(session: Session, gateway: GatewayClient, row: Row) -> str | None:
+    """Returns COMMITTED or FAILED, or None if there is nothing left to settle."""
+    batch = session.execute(
+        select(MedicineBatch.data_hash, Medicine.manufacturer_id)
+        .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
+        .where(MedicineBatch.id == uuid.UUID(row.entity_id))
+    ).one_or_none()
+    if batch is None:
+        return None  # the request has recorded a failure and removed it
+    maker = session.execute(accounts().where(Organisation.id == batch.manufacturer_id)).one()
+    regulator = session.execute(accounts().where(Role.name == "REGULATOR")).one()
+    session.rollback()  # no transaction while the gateways are asked
+
+    # Both are asked: one peer may be behind, and a batch removed wrongly cannot be brought back.
+    said_maker = batch_on(gateway, maker, row.entity_id)
+    said_regulator = batch_on(gateway, regulator, row.entity_id)
+    found = [said for said in (said_maker, said_regulator) if isinstance(said, dict)]
+    if any(said["dataHash"] != batch.data_hash for said in found):
+        raise Unsettled("MISMATCH, the ledger holds another hash. Nothing was changed.")
+    if found:
+        return "COMMITTED"
+    # A suspended manufacturer may not read, and then the regulator's word is enough.
+    if said_regulator == "NOT_FOUND" and said_maker in ("NOT_FOUND", "ORG_NOT_APPROVED"):
+        return "FAILED"
+    raise Unsettled(f"the manufacturer's gateway: {said_maker}, the regulator's: {said_regulator}")
+
+
+def check_organisation(session: Session, gateway: GatewayClient, row: Row) -> str:
+    """Returns COMMITTED or FAILED for an approval or a suspension.
+
+    The contract approves only an organisation that is not APPROVED, and suspends only one that
+    is. So the two must alternate, and from one change we know the state just before it.
+    """
+    regulator = session.execute(accounts().where(Role.name == "REGULATOR")).one()
+    target = session.execute(
+        accounts().where(Organisation.id == uuid.UUID(row.entity_id))
+    ).one_or_none()
+    if target is None:
+        raise Unsettled("there is no such organisation")
+    session.rollback()
+
+    # The ledger first, our records second: any change the ledger already shows has its row by
+    # the time the records are read.
+    status = read(gateway, regulator, "GetOrganisation", {"mspId": target.msp_id})["status"]
+    others = session.execute(
+        select(
+            BlockchainTransaction.function_name,
+            BlockchainTransaction.status,
+            BlockchainTransaction.created_at,
+        )
+        .where(
+            BlockchainTransaction.entity_type == ledger.ORGANISATION,
+            BlockchainTransaction.entity_id == row.entity_id,
+            BlockchainTransaction.function_name.in_(EXPECTED),
+            BlockchainTransaction.id != row.id,
+        )
+        .order_by(BlockchainTransaction.created_at)
+    ).all()
+    if any(other.status == "PENDING" for other in others):
+        raise Unsettled("another change for this organisation is pending too")
+    committed = [other for other in others if other.status == "COMMITTED"]
+    later = [other for other in committed if other.created_at > row.created_at]
+    before = [other for other in committed if other.created_at < row.created_at]
+
+    # The state just after this change: what the next change required, or else today's.
+    if later:
+        suspended_next = later[0].function_name == "SuspendOrganisation"
+        state = "APPROVED" if suspended_next else "not APPROVED"
+    else:
+        state = status
+    wanted = EXPECTED[row.function_name]
+    if not (state == wanted or (state == "not APPROVED" and wanted == "SUSPENDED")):
+        return "FAILED"
+    # The state is right, but it may have been so already. A transaction ID means that the peers
+    # endorsed this change, and the opposite change before it means the same.
+    if row.tx_id or (before and before[-1].function_name != row.function_name):
+        return "COMMITTED"
+    raise Unsettled("the records cannot tell whether it happened; an operator must check")
 
 
 def old_pending(session: Session) -> list[Row]:
@@ -34,6 +140,8 @@ def old_pending(session: Session) -> list[Row]:
             BlockchainTransaction.function_name,
             BlockchainTransaction.entity_type,
             BlockchainTransaction.entity_id,
+            BlockchainTransaction.tx_id,
+            BlockchainTransaction.created_at,
         )
         .where(
             BlockchainTransaction.status == "PENDING",
@@ -43,42 +151,20 @@ def old_pending(session: Session) -> list[Row]:
     ).all()
 
 
-def read(gateway: GatewayClient, sender: Row, operation: str, args: dict) -> dict:
-    token = security.create_service_token(sender.msp_id, sender.role)
-    return gateway.call(sender.msp_id, token, operation, args).result
-
-
-def check_batch(session: Session, gateway: GatewayClient, row: Row) -> str:
-    """Returns COMMITTED, FAILED or MISMATCH."""
-    batch_id = uuid.UUID(row.entity_id)
-    # The batch's hash and its manufacturer, who sent it.
-    batch = session.execute(
-        select(MedicineBatch.data_hash, Organisation.msp_id, Role.name.label("role"))
-        .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
-        .join(Organisation, Organisation.id == Medicine.manufacturer_id)
-        .join(Role, Role.id == Organisation.role_id)
-        .where(MedicineBatch.id == batch_id)
-    ).one()
-    session.rollback()  # no transaction while the gateway is asked
-    try:
-        found = read(gateway, batch, "GetBatch", {"batchId": row.entity_id})
-    except LedgerRefused as refused:
-        if refused.code != "NOT_FOUND":
-            raise
-        return "FAILED"
-    return "COMMITTED" if found["dataHash"] == batch.data_hash else "MISMATCH"
-
-
-def check_organisation(session: Session, gateway: GatewayClient, row: Row) -> str:
-    """Returns COMMITTED or FAILED. Only the regulator sends these changes."""
-    accounts = select(Organisation.msp_id, Role.name.label("role")).join(
-        Role, Role.id == Organisation.role_id
-    )
-    regulator = session.execute(accounts.where(Role.name == "REGULATOR")).one()
-    target = session.execute(accounts.where(Organisation.id == uuid.UUID(row.entity_id))).one()
-    session.rollback()
-    found = read(gateway, regulator, "GetOrganisation", {"mspId": target.msp_id})
-    return "COMMITTED" if found["status"] == EXPECTED[row.function_name] else "FAILED"
+def settle_row(session: Session, gateway: GatewayClient, row: Row) -> str:
+    """Returns what was done."""
+    if row.function_name == ledger.REGISTER_BATCH:
+        outcome = check_batch(session, gateway, row)
+    elif row.function_name in EXPECTED:
+        outcome = check_organisation(session, gateway, row)
+    else:
+        raise Unsettled(f"this command does not know {row.function_name}")
+    error_code = ledger.NOT_ON_LEDGER if outcome == "FAILED" else None
+    if outcome and ledger.settle(
+        session, row.id, row.function_name, row.entity_id, outcome, error_code=error_code
+    ):
+        return outcome
+    return "already settled"
 
 
 def reconcile(session: Session, gateway: GatewayClient) -> int:
@@ -89,24 +175,21 @@ def reconcile(session: Session, gateway: GatewayClient) -> int:
     exit_code = 0
     for row in rows:
         what = f"transaction {row.id} ({row.entity_type} {row.entity_id})"
-        check = check_batch if row.entity_type == ledger.BATCH else check_organisation
+        # One row that fails must not stop the others.
         try:
-            outcome = check(session, gateway, row)
-        except (LedgerUnavailable, LedgerRefused) as error:
-            # Go on: the other organisations may well answer.
-            reason = getattr(error, "code", "it could not be reached")
-            print(f"{what}: still PENDING, the ledger did not answer: {reason}")
-            exit_code = 1
+            print(f"{what}: {settle_row(session, gateway, row)}")
             continue
-        if outcome == "MISMATCH":
-            print(f"{what}: MISMATCH, the ledger holds another hash. Nothing was changed.")
-            exit_code = 1
-            continue
-        error_code = "NOT_ON_LEDGER" if outcome == "FAILED" else None
-        changed = ledger.settle(
-            session, row.id, row.entity_type, row.entity_id, outcome, error_code=error_code
-        )
-        print(f"{what}: {outcome if changed else 'already settled'}")
+        except Unsettled as reason:
+            print(f"{what}: still PENDING: {reason}")
+        except LedgerUnavailable:
+            print(f"{what}: still PENDING: the ledger could not be reached")
+        except LedgerRefused as refused:
+            print(f"{what}: still PENDING: the ledger answered {refused.code}")
+        except Exception as error:
+            # The class name only: a message could quote data.
+            print(f"{what}: still PENDING: {type(error).__name__}")
+        session.rollback()
+        exit_code = 1
     return exit_code
 
 

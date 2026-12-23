@@ -6,17 +6,42 @@ import httpx
 import jwt
 import pytest
 from conftest import browser, log_in, make_user, refusal
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import OperationalError
 from test_batches import body, key, make_medicine
 
 from app import reconcile
 from app.core import security
 from app.core.db import get_engine
 from app.models import BlockchainTransaction, MedicineBatch, Organisation
+from app.services import ledger as service
 
 MAKER = "clerk@manufacturer.medishield.example"
 REGULATOR = "clerk@regulator.medishield.example"
 UNKNOWN = refusal(504, "COMMIT_UNKNOWN")
+
+
+def endorsed(call):
+    """A 504 as the gateway sends it, with the ID of the endorsed transaction."""
+    return refusal(504, "COMMIT_UNKNOWN", txId=f"tx-{uuid.uuid4()}")(call)
+
+
+def status_is(status: str):
+    return lambda call: httpx.Response(200, json={"result": {"status": status}, "txId": None})
+
+
+def each_gateway(maker, regulator):
+    """Each is a data hash, a code the gateway refuses with, or "STOPPED"."""
+
+    def answer(call):
+        said = {"ManufacturerMSP": maker, "RegulatorMSP": regulator}[call.msp_id]
+        if said == "STOPPED":
+            raise httpx.ConnectError("refused")
+        if said.isupper():
+            return refusal(404 if said == "NOT_FOUND" else 403, said)(call)
+        return on_ledger(said)(call)
+
+    return answer
 
 
 @pytest.fixture
@@ -41,15 +66,42 @@ def world(app, db, ledger, monkeypatch, capsys):
             self.age(response.json()["id"], minutes)
             return db.get(MedicineBatch, uuid.UUID(response.json()["id"]))
 
-        def pending_change(self, action: str, msp_id: str = "PharmacyMSP") -> str:
+        def pending_change(
+            self, action: str, msp_id: str = "PharmacyMSP", answer=endorsed, minutes: int = 6
+        ) -> str:
             client = browser(app)
             log_in(client, REGULATOR)
             target = str(db.scalar(select(Organisation.id).where(Organisation.msp_id == msp_id)))
-            ledger.answer = UNKNOWN
+            ledger.answer = answer
             response = client.post(f"/api/v1/organisations/{target}/{action}", headers=key())
-            assert response.status_code == 202
-            self.age(target, 6)
+            assert response.status_code in (202, 409)
+            self.age(target, minutes)
             return target
+
+        def change(
+            self, target: str, action: str, minutes: int, status="COMMITTED", tx_id=None
+        ) -> uuid.UUID:
+            """A row written straight into the records."""
+            row = BlockchainTransaction(
+                function_name=f"{action.title()}Organisation",
+                entity_type="organisation",
+                entity_id=target,
+                idempotency_key=uuid.uuid4(),
+                request_hash="0" * 64,
+                status=status,
+                tx_id=tx_id,
+                created_at=func.now() - timedelta(minutes=minutes),
+            )
+            db.add(row)
+            db.commit()
+            return row.id
+
+        def target(self, msp_id: str = "PharmacyMSP") -> str:
+            return str(db.scalar(select(Organisation.id).where(Organisation.msp_id == msp_id)))
+
+        def status(self, row_id: uuid.UUID) -> str:
+            db.expire_all()
+            return db.get(BlockchainTransaction, row_id).status
 
         def age(self, entity_id: str, minutes: int) -> None:
             db.execute(
@@ -74,6 +126,14 @@ def world(app, db, ledger, monkeypatch, capsys):
                 .execution_options(populate_existing=True)
             )
 
+        def rows(self, target: str) -> list[BlockchainTransaction]:
+            db.expire_all()
+            return db.scalars(
+                select(BlockchainTransaction)
+                .where(BlockchainTransaction.entity_id == target)
+                .order_by(BlockchainTransaction.created_at)
+            ).all()
+
         def batches(self) -> list[uuid.UUID]:
             return db.scalars(select(MedicineBatch.id)).all()
 
@@ -89,37 +149,85 @@ def ids_only(output: str) -> None:
         assert text not in output
 
 
-def test_a_batch_on_the_ledger_with_the_same_hash_is_committed(world, ledger):
+def test_a_batch_is_looked_for_on_both_gateways(world, ledger):
     batch = world.pending_batch()
     batch_id, data_hash = batch.id, batch.data_hash
     code, output = world.run(on_ledger(data_hash))
     assert code == 0
     assert world.row(batch_id).status == "COMMITTED" and world.batches() == [batch_id]
-    (call,) = ledger.calls
-    assert (call.msp_id, call.operation, call.args) == (
-        "ManufacturerMSP", "GetBatch", {"batchId": str(batch_id)},
-    )  # fmt: skip
+    assert [(c.msp_id, c.operation, c.args) for c in ledger.calls] == [
+        ("ManufacturerMSP", "GetBatch", {"batchId": str(batch_id)}),
+        ("RegulatorMSP", "GetBatch", {"batchId": str(batch_id)}),
+    ]
     assert str(batch_id) in output and "COMMITTED" in output and data_hash not in output
     ids_only(output)
 
 
-def test_an_old_batch_that_is_not_on_the_ledger_is_removed(world):
-    batch_id = world.pending_batch().id
-    code, output = world.run(refusal(404, "NOT_FOUND"))
-    assert code == 0
+SAME, OTHER = "same", "0" * 64
+
+
+@pytest.mark.parametrize(
+    "maker, regulator, outcome",
+    [
+        (SAME, SAME, "COMMITTED"),
+        (SAME, "NOT_FOUND", "COMMITTED"),
+        ("NOT_FOUND", SAME, "COMMITTED"),
+        ("ORG_NOT_APPROVED", SAME, "COMMITTED"),
+        (SAME, "STOPPED", "COMMITTED"),
+        (OTHER, "NOT_FOUND", "MISMATCH"),
+        ("NOT_FOUND", OTHER, "MISMATCH"),
+        (SAME, OTHER, "MISMATCH"),
+        ("NOT_FOUND", "NOT_FOUND", "FAILED"),
+        ("ORG_NOT_APPROVED", "NOT_FOUND", "FAILED"),
+        ("NOT_FOUND", "ORG_NOT_APPROVED", "PENDING"),
+        ("STOPPED", "NOT_FOUND", "PENDING"),
+        ("NOT_FOUND", "STOPPED", "PENDING"),
+        ("UNAUTHORISED", "NOT_FOUND", "PENDING"),
+    ],
+)
+def test_what_the_two_gateways_say_about_a_batch(world, maker, regulator, outcome):
+    batch = world.pending_batch()
+    batch_id = batch.id
+    maker, regulator = (batch.data_hash if a == SAME else a for a in (maker, regulator))
+    code, output = world.run(each_gateway(maker, regulator))
     row = world.row(batch_id)
-    assert (row.status, row.error_code) == ("FAILED", "NOT_ON_LEDGER")
-    assert world.batches() == []
-    assert str(batch_id) in output and "FAILED" in output
+    status = "PENDING" if outcome == "MISMATCH" else outcome
+    assert row.status == status
+    assert row.error_code == ("NOT_ON_LEDGER" if outcome == "FAILED" else None)
+    assert world.batches() == ([] if outcome == "FAILED" else [batch_id])
+    assert code == (0 if outcome in ("COMMITTED", "FAILED") else 1)
+    assert str(batch_id) in output and outcome in output
     ids_only(output)
 
 
-def test_a_different_hash_is_reported_and_changes_nothing(world):
+def test_a_missing_batch_counts_as_already_settled(world, db, ledger):
     batch_id = world.pending_batch().id
-    code, output = world.run(on_ledger("0" * 64))
+    db.execute(delete(MedicineBatch))
+    db.commit()
+    code, output = world.run()
+    assert code == 0 and ledger.calls == []
+    assert "already settled" in output and str(batch_id) in output
+
+
+@pytest.mark.parametrize("broken", ["an answer without a hash", "an unknown function"])
+def test_one_unexpected_row_does_not_stop_the_run(world, db, ledger, broken):
+    batch_id = world.pending_batch().id
+    world.age(str(batch_id), 10)  # the oldest, so it comes first
+    target = world.pending_change("approve")
+    if broken == "an unknown function":
+        db.execute(
+            update(BlockchainTransaction)
+            .where(BlockchainTransaction.entity_id == str(batch_id))
+            .values(function_name="RegisterMedicineUnits")
+        )
+        db.commit()
+    # The default answer to GetBatch has no "dataHash".
+    code, output = world.run(status_is("APPROVED"))
     assert code == 1
     assert world.row(batch_id).status == "PENDING" and world.batches() == [batch_id]
-    assert str(batch_id) in output and "MISMATCH" in output
+    assert world.row(target).status == "COMMITTED"
+    reason = "KeyError" if broken == "an answer without a hash" else "does not know"
+    assert reason in output
     ids_only(output)
 
 
@@ -142,13 +250,14 @@ def test_with_nothing_pending_it_succeeds(world, ledger):
         ("approve", "PENDING", "FAILED"),
         ("suspend", "SUSPENDED", "COMMITTED"),
         ("suspend", "APPROVED", "FAILED"),
+        ("suspend", "PENDING", "FAILED"),
     ],
 )
-def test_a_status_change_is_settled_from_the_status(world, ledger, action, ledger_status, outcome):
+def test_an_endorsed_change_is_settled_from_the_status(
+    world, ledger, action, ledger_status, outcome
+):
     target = world.pending_change(action)
-    code, output = world.run(
-        lambda call: httpx.Response(200, json={"result": {"status": ledger_status}, "txId": None})
-    )
+    code, output = world.run(status_is(ledger_status))
     assert code == 0
     assert world.row(target).status == outcome
     (call,) = ledger.calls
@@ -156,6 +265,102 @@ def test_a_status_change_is_settled_from_the_status(world, ledger, action, ledge
         "RegulatorMSP", "GetOrganisation", {"mspId": "PharmacyMSP"},
     )  # fmt: skip
     assert target in output and outcome in output
+
+
+@pytest.mark.parametrize(
+    "action, before, outcome",
+    [
+        ("approve", "suspend", "COMMITTED"),
+        ("suspend", "approve", "COMMITTED"),
+        ("approve", "approve", "PENDING"),
+        ("approve", None, "PENDING"),
+        ("suspend", None, "PENDING"),
+    ],
+)
+def test_without_a_transaction_id_the_change_before_is_the_evidence(world, action, before, outcome):
+    target = world.target()
+    if before:
+        # An older opposite change must not count: only the last one does.
+        world.change(target, "approve" if before == "suspend" else "suspend", 40)
+        world.change(target, before, 30)
+    row_id = world.change(target, action, 10, status="PENDING")
+    code, output = world.run(status_is("APPROVED" if action == "approve" else "SUSPENDED"))
+    assert world.status(row_id) == outcome
+    assert code == (1 if outcome == "PENDING" else 0)
+    if outcome == "PENDING":
+        assert str(row_id) in output and "cannot tell" in output
+
+
+def test_a_lost_approval_followed_by_a_suspension_was_committed(world):
+    target = world.target()
+    row_id = world.change(target, "approve", 30, status="PENDING", tx_id="tx-lost")
+    world.change(target, "suspend", 20)
+    assert world.run(status_is("SUSPENDED"))[0] == 0
+    assert world.status(row_id) == "COMMITTED"
+
+
+def test_a_lost_approval_followed_by_a_committed_retry_had_failed(world):
+    target = world.target()
+    row_id = world.change(target, "approve", 30, status="PENDING", tx_id="tx-lost")
+    world.change(target, "approve", 20)
+    assert world.run(status_is("APPROVED"))[0] == 0
+    assert world.status(row_id) == "FAILED"
+
+
+@pytest.mark.parametrize("action, outcome", [("approve", "FAILED"), ("suspend", "COMMITTED")])
+def test_the_first_later_change_counts_not_the_status_of_today(world, action, outcome):
+    target = world.target()
+    row_id = world.change(target, action, 30, status="PENDING", tx_id="tx-lost")
+    world.change(target, "approve", 20)
+    world.change(target, "suspend", 10)
+    assert world.run(status_is("SUSPENDED"))[0] == 0
+    assert world.status(row_id) == outcome
+
+
+@pytest.mark.parametrize("earlier", [False, True])
+def test_a_refused_approval_that_was_not_recorded_is_never_committed(world, monkeypatch, earlier):
+    target = world.target()
+    if earlier:
+        world.change(target, "approve", 30)
+
+    def broken(*args, **kwargs):
+        raise OperationalError("UPDATE", {}, Exception("gone"))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(service, "settle", broken)
+        world.pending_change("approve", answer=refusal(409, "INVALID_STATE"))
+    code, output = world.run(status_is("APPROVED"))
+    assert code == 1 and "cannot tell" in output
+    statuses = [row.status for row in world.rows(target)]
+    assert statuses == (["COMMITTED", "PENDING"] if earlier else ["PENDING"])
+
+
+@pytest.mark.parametrize("minutes", [6, 1])
+def test_two_pending_changes_of_one_organisation_are_both_left(world, minutes):
+    target = world.target()
+    first = world.change(target, "approve", 30, status="PENDING", tx_id="tx-1")
+    second = world.change(target, "suspend", minutes, status="PENDING", tx_id="tx-2")
+    other = world.change(
+        world.target("RegulatorMSP"), "approve", 20, status="PENDING", tx_id="tx-3"
+    )
+    code, output = world.run(status_is("APPROVED"))
+    assert code == 1
+    assert (world.status(first), world.status(second)) == ("PENDING", "PENDING")
+    # Another organisation's change is not in the way.
+    assert world.status(other) == "COMMITTED"
+    assert str(first) in output
+
+
+def test_a_change_that_starts_while_the_ledger_is_read_is_seen(world):
+    target = world.target()
+    row_id = world.change(target, "approve", 30, status="PENDING", tx_id="tx-1")
+
+    def meanwhile(call):
+        world.change(target, "suspend", 0, status="PENDING")
+        return status_is("SUSPENDED")(call)
+
+    assert world.run(meanwhile)[0] == 1
+    assert world.status(row_id) == "PENDING"
 
 
 def stopped(call):
@@ -169,9 +374,9 @@ def test_one_organisation_failing_does_not_stop_the_others(world, ledger, failin
     target = world.pending_change("approve")
 
     def answer(call):
-        if call.msp_id == "ManufacturerMSP":
+        if call.operation == "GetBatch":
             return failing(call)
-        return ledger.succeed(call)
+        return status_is("APPROVED")(call)
 
     code, output = world.run(answer)
     assert code == 1
@@ -196,6 +401,8 @@ def test_no_connection_is_held_while_the_gateway_is_asked(live, capsys, monkeypa
     app, fake, db = live
     make_user(db, REGULATOR, "RegulatorMSP", "REGULATOR")
     make_user(db, "clerk@pharmacy.medishield.example", "PharmacyMSP", "PHARMACY")
+    maker = make_user(db, MAKER)
+    medicine_id = make_medicine(db, maker.organisation_id).id
     target = str(db.scalar(select(Organisation.id).where(Organisation.msp_id == "PharmacyMSP")))
     db.rollback()  # the test's own session must hold no connection
     client = browser(app)
@@ -209,29 +416,47 @@ def test_no_connection_is_held_while_the_gateway_is_asked(live, capsys, monkeypa
 
         return looked
 
-    fake.answer = look(UNKNOWN)
+    fake.answer = look(endorsed)
     assert client.post(f"/api/v1/organisations/{target}/approve", headers=key()).status_code == 202
-    fake.answer = look(fake.succeed)
+    manufacturer = browser(app)
+    log_in(manufacturer, MAKER)
+    fake.answer = look(UNKNOWN)
+    new = body(medicine_id)
+    batch = manufacturer.post("/api/v1/batches", json=new, headers=key()).json()
+    fake.answer = look(status_is("APPROVED"))
     assert client.get("/api/v1/organisations").status_code == 200
     db.execute(update(BlockchainTransaction).values(created_at=func.now() - timedelta(minutes=6)))
     db.commit()
     monkeypatch.setattr(reconcile, "GatewayClient", fake.client)
+    data_hash = batch["dataHash"]
+    fake.answer = look(
+        lambda call: (
+            on_ledger(data_hash)(call)
+            if call.operation == "GetBatch"
+            else status_is("APPROVED")(call)
+        )
+    )
     assert reconcile.main() == 0
-    # The approval, the two organisations of the list, and the reconcile command.
-    assert in_use == [0, 0, 0, 0]
+    # Two writes, three organisations in the list, one status and two batch reads.
+    assert in_use == [0] * 8
 
 
 def test_the_token_carries_every_claim_the_gateway_requires(world, ledger):
     batch = world.pending_batch()
     world.run(on_ledger(batch.data_hash))
-    token = ledger.calls[0].token
-    claims = jwt.decode(
-        token,
-        security.token_key().public_key(),
-        algorithms=["ES256"],
-        audience="medishield",
-        issuer="medishield-api",
+    maker, regulator = (
+        jwt.decode(
+            call.token,
+            security.token_key().public_key(),
+            algorithms=["ES256"],
+            audience="medishield",
+            issuer="medishield-api",
+        )
+        for call in ledger.calls
     )
+    # Each gateway accepts only its own organisation's token.
+    assert (regulator["org"], regulator["role"]) == ("RegulatorMSP", "REGULATOR")
+    claims = maker
     # The list in gateway/src/token.ts.
     assert set(claims) == {
         "iss", "aud", "sub", "org", "role", "admin", "csrf", "iat", "exp", "jti",

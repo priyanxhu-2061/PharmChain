@@ -25,6 +25,8 @@ log = logging.getLogger(__name__)
 
 BATCH = "medicine_batch"
 ORGANISATION = "organisation"
+# The one operation whose business row goes when it fails.
+REGISTER_BATCH = "RegisterMedicineBatch"
 
 # The HTTP status of a failed write, worked out from its code alone, so that a repeated request
 # gets the same one as the first. The first four lines follow gateway/src/fabric.ts.
@@ -35,6 +37,8 @@ STATUS = {
     "LEDGER_UNAVAILABLE": 503,
     "GATEWAY_ERROR": 502,
 }  # fmt: skip
+# Set by the reconcile command on a row that the ledger does not hold.
+NOT_ON_LEDGER = "NOT_ON_LEDGER"
 UNAVAILABLE_MESSAGE = "the ledger could not process the request; nothing was written"
 
 
@@ -59,21 +63,35 @@ def by_key(session: Session, own_key: uuid.UUID) -> BlockchainTransaction | None
     )
 
 
+def stored_key(actor: CurrentUser, key: uuid.UUID) -> uuid.UUID:
+    # A key is stored together with its organisation, so two organisations that send the same
+    # key have nothing to do with each other.
+    return uuid.uuid5(actor.organisation_id, str(key))
+
+
+def raise_if_failed(row: BlockchainTransaction) -> None:
+    if row.status != "FAILED":
+        return
+    if row.error_code == NOT_ON_LEDGER:
+        # The reconcile command's finding, not a refusal the request itself met.
+        raise failure(row.error_code, "the ledger did not hold this transaction when checked")
+    raise failure(row.error_code)
+
+
 def recorded(row: BlockchainTransaction, request_hash: str) -> Outcome:
     """What a repeated request is told."""
     if row.request_hash != request_hash:
         raise ApiError(
             409, "IDEMPOTENCY_MISMATCH", "this Idempotency-Key was used for another request"
         )
-    if row.status == "FAILED":
-        raise failure(row.error_code)
+    raise_if_failed(row)
     return Outcome(row.entity_id, row.status, row.tx_id)
 
 
 def settle(
     session: Session,
     row_id: uuid.UUID,
-    entity_type: str,
+    function_name: str,
     entity_id: str,
     status: str,
     tx_id: str | None = None,
@@ -92,7 +110,7 @@ def settle(
     )
     # A batch that is not on the ledger goes, so that its number can be used again. In the same
     # database transaction: never a FAILED row with its batch still there.
-    if changed and status == "FAILED" and entity_type == BATCH:
+    if changed and status == "FAILED" and function_name == REGISTER_BATCH:
         session.execute(delete(MedicineBatch).where(MedicineBatch.id == uuid.UUID(entity_id)))
     session.commit()
     return changed is not None
@@ -116,9 +134,7 @@ def submit(
     prepare() adds the business row to the session, if there is one, and returns the arguments
     of the contract function. It runs only for a new key.
     """
-    # A key is stored together with its organisation, so two organisations that send the same
-    # key have nothing to do with each other.
-    own_key = uuid.uuid5(actor.organisation_id, str(key))
+    own_key = stored_key(actor, key)
     text = json.dumps([operation, request], sort_keys=True, separators=(",", ":"))
     request_hash = hashlib.sha256(text.encode()).hexdigest()
 
@@ -161,11 +177,21 @@ def submit(
 
     try:
         changed = settle(
-            session, row_id, entity_type, entity_id, status, tx_id, error.code if error else None
+            session, row_id, operation, entity_id, status, tx_id, error.code if error else None
         )
         if not changed:
-            # The reconcile command got there first, and its answer stands.
-            return recorded(by_key(session, own_key), request_hash)
+            # The reconcile command got there first.
+            row = by_key(session, own_key)
+            if status == "COMMITTED" and row.status == "FAILED":
+                # Our record is wrong: the caller must not hear that nothing was written.
+                log.error("transaction %s is on the ledger (%s) but FAILED here", row_id, tx_id)
+                raise ApiError(
+                    500,
+                    "OPERATOR_CHECK_NEEDED",
+                    "the ledger holds this transaction but our record says it failed; "
+                    "an operator must check",
+                )
+            return recorded(row, request_hash)
     except SQLAlchemyError as fault:
         # The row stays PENDING for the reconcile command. After a commit on Fabric the caller
         # must not hear of a failure, so the answer is "pending".

@@ -63,14 +63,24 @@ class GatewayClient:
     def __init__(self, transport: httpx.BaseTransport | None = None) -> None:
         # trust_env=False: proxy settings are ignored. The gateways are inside our own network,
         # and a user's token must never be sent to a web proxy. The client never retries.
-        self.http = httpx.Client(transport=transport, trust_env=False, timeout=TIMEOUT)
+        # No idle connection is used again: the gateway may just have closed it, and a write
+        # sent on it would end as "unknown" for nothing.
+        limits = httpx.Limits(max_connections=100, max_keepalive_connections=0)
+        self.http = httpx.Client(
+            transport=transport, trust_env=False, timeout=TIMEOUT, limits=limits
+        )
 
     def call(self, msp_id: str, token: str, operation: str, args: dict) -> GatewayResult:
         # Every "from None": the causes can quote the request or the gateway's answer.
         read = operation in READS
+        url = URLS.get(msp_id)
+        if url is None:
+            # Refused, not a crash, so that the caller does not leave a PENDING row behind.
+            log.error("there is no gateway for %s", msp_id)
+            raise LedgerRefused("GATEWAY_ERROR", "the ledger could not be used")
         try:
             response = self.http.post(
-                f"{URLS[msp_id]}/operations/{operation}",
+                f"{url}/operations/{operation}",
                 json=args,
                 headers={"Authorization": f"Bearer {token}"},
             )

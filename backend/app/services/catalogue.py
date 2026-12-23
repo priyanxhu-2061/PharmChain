@@ -77,7 +77,7 @@ def own_batches(actor: CurrentUser):
             and_(
                 BlockchainTransaction.entity_type == ledger.BATCH,
                 BlockchainTransaction.entity_id == cast(MedicineBatch.id, String),
-                BlockchainTransaction.function_name == "RegisterMedicineBatch",
+                BlockchainTransaction.function_name == ledger.REGISTER_BATCH,
             ),
         )
         .where(Medicine.manufacturer_id == actor.organisation_id)
@@ -129,7 +129,7 @@ def create_batch(
         gateway,
         actor,
         key=key,
-        operation="RegisterMedicineBatch",
+        operation=ledger.REGISTER_BATCH,
         request=new.model_dump(mode="json"),
         entity_type=ledger.BATCH,
         entity_id=str(batch_id),
@@ -141,4 +141,9 @@ def create_batch(
     if saved and outcome.entity_id == str(batch_id):
         return saved[0].model_copy(update={"status": outcome.status, "tx_id": outcome.tx_id})
     # A repeated request.
-    return get_batch(session, actor, uuid.UUID(outcome.entity_id))
+    try:
+        return get_batch(session, actor, uuid.UUID(outcome.entity_id))
+    except ApiError:
+        # The reconcile command may have removed the batch since the row was read.
+        ledger.raise_if_failed(ledger.by_key(session, ledger.stored_key(actor, key)))
+        raise
