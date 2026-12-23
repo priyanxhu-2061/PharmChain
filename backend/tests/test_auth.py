@@ -204,7 +204,7 @@ def unreachable_database(app):
 def test_logins_that_fail_on_a_server_fault_are_not_counted(app, admin):
     client = TestClient(app, base_url="https://testserver", raise_server_exceptions=False)
     repair = unreachable_database(app)
-    assert [log_in(client, EMAIL).status_code for _ in range(7)] == [500] * 7
+    assert [log_in(client, EMAIL).status_code for _ in range(7)] == [503] * 7
     repair()
     assert log_in(client, EMAIL).status_code == 200
 
@@ -213,7 +213,7 @@ def test_a_server_fault_does_not_erase_earlier_failures(app, admin):
     client = TestClient(app, base_url="https://testserver", raise_server_exceptions=False)
     assert [wrong(client).status_code for _ in range(4)] == [401] * 4
     repair = unreachable_database(app)
-    assert wrong(client).status_code == 500
+    assert wrong(client).status_code == 503
     repair()
     assert [wrong(client).status_code for _ in range(2)] == [401, 429]
 

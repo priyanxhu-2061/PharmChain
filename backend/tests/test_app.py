@@ -7,7 +7,7 @@ from conftest import make_user, private_pem
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
-from sqlalchemy import insert
+from sqlalchemy import insert, text
 
 from app.core import security
 from app.core.config import get_settings
@@ -67,6 +67,46 @@ def test_health_answers_503_without_the_database(fresh_settings, monkeypatch, cl
         "code": "DATABASE_UNAVAILABLE",
         "message": "the database does not answer",
     }
+
+
+DATABASE_UNAVAILABLE = {"code": "DATABASE_UNAVAILABLE", "message": "the database does not answer"}
+
+
+def test_a_refused_database_connection_gives_503(fresh_settings, monkeypatch, caplog, capfd):
+    # Nothing listens on port 1.
+    monkeypatch.setenv("DATABASE_URL", f"postgresql+psycopg://u:{SECRET}@127.0.0.1:1/none")
+    client = TestClient(create_app(), raise_server_exceptions=False)
+    response = client.post(
+        "/api/v1/auth/login", json={"email": "someone@medishield.example", "password": SECRET}
+    )
+    assert (response.status_code, response.json()) == (503, DATABASE_UNAVAILABLE)
+    assert "database connection" in caplog.text
+    everything = response.text + caplog.text + "".join(capfd.readouterr())
+    assert SECRET not in everything and "someone@" not in everything
+
+
+@pytest.mark.parametrize(
+    "statements, status, body",
+    [
+        # The server ends the connection in the middle of a request.
+        (["SELECT pg_terminate_backend(pg_backend_pid())"], 503, DATABASE_UNAVAILABLE),
+        # Errors of a database that does answer: an operational one and a data one.
+        (["SET statement_timeout = 1", "SELECT pg_sleep(5)"], 500, None),
+        (["SELECT 1 / 0"], 500, None),
+    ],
+)
+def test_only_a_lost_connection_gives_503(engine, statements, status, body):
+    app = create_app()
+
+    @app.get("/test/sql")
+    def run():
+        with engine.connect() as connection:
+            for statement in statements:
+                connection.execute(text(statement))
+
+    response = TestClient(app, raise_server_exceptions=False).get("/test/sql")
+    assert response.status_code == status
+    assert response.json() == (body or {"code": "INTERNAL", "message": "something went wrong"})
 
 
 @pytest.mark.parametrize(
