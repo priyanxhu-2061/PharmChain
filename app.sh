@@ -290,7 +290,8 @@ test_ui() {
     export "$email=${!email:-admin@$(org_domain "$org")}"
     if [[ -z ${!password-} ]]; then
       [[ -t 0 ]] || fail "$password is not set, and there is no terminal to ask for it."
-      IFS= read -rsp "Password of ${!email}: " "$password"
+      # Ctrl-D ends "read" with an error. The next line then says what is missing.
+      IFS= read -rsp "Password of ${!email}: " "$password" || true
       echo >&2
       [[ -n ${!password} ]] || fail "No password was given."
     fi
@@ -332,6 +333,9 @@ case "${1-}" in
     ;;
   seed | reconcile | down | clean) "$1" ;;
   test) run_tests ;;
-  test-ui) test_ui ;;
+  test-ui)
+    [[ $# == 1 ]] || usage
+    test_ui
+    ;;
   *) usage ;;
 esac
