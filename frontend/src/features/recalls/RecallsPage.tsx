@@ -44,7 +44,11 @@ function AskAndList() {
     // For the notices in the page, once the window is closed.
     const [askedFor, setAskedFor] = useState('');
     const body = { batchId: form.batchId, reason: form.reason.trim() };
-    const step = useStep<Schemas['RecallChangeOut']>(form.batchId, key => api('POST', '/recalls', { body, key }), () => setForm({ batchId: '', reason: '' }), handed !== null);
+    const step = useStep<Schemas['RecallChangeOut']>(form.batchId, key => api('POST', '/recalls', { body, key }), () => setForm({ batchId: '', reason: '' }), {
+        openAtFirst: handed !== null,
+        // After a rejection the same batch can be asked for again, with the same words.
+        spentWhenPending: true,
+    });
     const { write, dialog } = step;
     return (
         <>

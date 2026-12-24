@@ -49,7 +49,16 @@ interface Attempt<T> {
     unique?: string;
 }
 
-export function useWrite<T>(send: (key: string) => Promise<Answer<T>>): Write<T> {
+export interface WriteOptions {
+    // For a write that can rightly be made again with equal content on the same page, such as a second
+    // shipment of the same packs after the first was rejected. A 202 then ends the use of its key: the
+    // old key would bring the old answer, a success, and nothing would be done. Only where the API
+    // itself refuses a second write while the first waits, and the contract by its state afterwards.
+    // Without it a write that waits can be asked about again, which labels and organisations need.
+    spentWhenPending?: boolean;
+}
+
+export function useWrite<T>(send: (key: string) => Promise<Answer<T>>, { spentWhenPending = false }: WriteOptions = {}): Write<T> {
     const [result, setResult] = useState<Pick<Write<T>, 'state' | 'data' | 'error' | 'perhapsDone'>>({ state: 'idle' });
     // Refs, because a second click can come before React has drawn the first.
     const sending = useRef(false);
@@ -69,7 +78,7 @@ export function useWrite<T>(send: (key: string) => Promise<Answer<T>>): Write<T>
         try {
             const { status, data } = await now.send(now.key);
             const pending = status === WAITING_FOR_LEDGER;
-            if (pending) {
+            if (pending && !spentWhenPending) {
                 keep(true);
             } else {
                 unsettled.current.delete(now.content);

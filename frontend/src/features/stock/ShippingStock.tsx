@@ -25,7 +25,10 @@ export function ShippingStock({ list, holds }: { list: List<Pack>; holds: string
     // Sorted, so that the same packs are the same content whatever the order they were ticked in.
     const unitCodes = [...selected].sort();
     const body: NewShipment = { toMsp: form.toMsp, unitCodes, note: form.note.trim() || null };
-    const write = useWrite<Made>(key => api('POST', '/shipments', { body, key }));
+    const write = useWrite<Made>(key => api('POST', '/shipments', { body, key }), {
+        // After a rejection the same packs can go to the same receiver again.
+        spentWhenPending: true,
+    });
     useRefreshAfter(write);
     const { state, data } = write;
     const dialog = useWriteDialog(write, () => {

@@ -166,3 +166,19 @@ test('searching for the same text again reads again', async () => {
     await user.click(dialog().getByRole('button', { name: 'Search' }));
     expect(await dialog().findByRole('button', { name: 'Choose batch DEMO-001' })).toBeDefined();
 });
+
+test('a recall asked for again with the same words, after one that waited was rejected, is a new request', async () => {
+    const { server, user } = await open('MANUFACTURER', { [ASK]: { status: 202, json: { ...recall({ pending: true }), txId: null } } });
+    const ask = async () => {
+        await user.type(await choose(user), 'wrong strength');
+        await user.click(send());
+    };
+    await ask();
+    await screen.findByText(/has not confirmed this yet/);
+    server.answers[ASK] = answer();
+    await ask();
+    await screen.findByText(/^The recall is requested/);
+    const [first, second] = server.to(ASK);
+    expect(second.body).toEqual(first.body);
+    expect(second.headers.get('Idempotency-Key')).not.toBe(first.headers.get('Idempotency-Key'));
+});

@@ -4,7 +4,7 @@ import { expect, test } from 'vitest';
 import { App } from '../../App';
 import type { Schemas } from '../../api/client';
 import { createQueryClient } from '../../api/queryClient';
-import { type Answer, fakeApi, later, noConnection, person, refusal } from '../../test/fakeApi';
+import { type Answer, fakeApi, later, noConnection, person, refusal, signedOut } from '../../test/fakeApi';
 import { code, organisations, shipment } from '../../test/trade';
 
 const ID = shipment().id;
@@ -288,4 +288,20 @@ test('opening the page does not take the focus', async () => {
     await open();
     expect(offered()).toHaveLength(2);
     expect(document.activeElement).toBe(document.body);
+});
+
+test('after a session that ended, a step that is no longer possible is not offered as "Send again"', async () => {
+    const { server, user } = await open('DISTRIBUTOR', { [ACCEPT]: signedOut });
+    server.answers[GET] = signedOut;
+    await accept(user);
+    const window = within(await screen.findByRole('dialog', { name: 'Your session has ended' }));
+    server.answers['POST /auth/login'] = person('DISTRIBUTOR');
+    server.answers[GET] = answer({ status: 'CANCELLED' });
+    await user.type(window.getByLabelText('Password'), 'a-long-password-1');
+    await user.click(window.getByRole('button', { name: 'Sign in' }));
+    await screen.findByText('Cancelled');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByText('Not done').closest('[role=alert]')!.textContent).toMatch(/not possible now/);
+    expect(screen.queryByRole('button', { name: 'Send again' })).toBeNull();
+    expect(server.to(ACCEPT)).toHaveLength(1);
 });

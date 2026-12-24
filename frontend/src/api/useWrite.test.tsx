@@ -6,10 +6,10 @@ import { useWrite } from './useWrite';
 
 const DONE = { status: 201, json: { id: 1 } };
 
-function start(first: Answer | (() => Answer | Promise<Answer>)) {
+function start(first: Answer | (() => Answer | Promise<Answer>), options?: Parameters<typeof useWrite>[1]) {
     const server = fakeApi({ 'POST /sales': first });
     const { result, rerender } = renderHook(
-        ({ code }) => useWrite<{ id: number }>(key => api('POST', '/sales', { body: { code }, key })),
+        ({ code }) => useWrite<{ id: number }>(key => api('POST', '/sales', { body: { code }, key }), options),
         { initialProps: { code: 'A' } },
     );
     return {
@@ -252,3 +252,26 @@ test('forgetting one write leaves the result of a later one', async () => {
     act(() => form.result.current.forget({ code: 'A' }));
     expect(form.result.current.state).toBe('committed');
 });
+
+test('with "spentWhenPending" a 202 ends the use of the key, and equal content later is a new request', async () => {
+    const form = start({ status: 202, json: { id: 1 } }, { spentWhenPending: true });
+    await form.send();
+    expect(form.result.current).toMatchObject({ state: 'pending', data: { id: 1 } });
+    await form.retry();
+    expect(form.keys()).toHaveLength(1);
+    await form.send();
+    const [first, second] = form.keys();
+    expect(second).not.toBe(first);
+});
+
+test.each<[string, () => Answer]>([['a lost answer', noConnection as () => Answer], ['an outcome for the operator', () => refusal(409, 'NOT_ON_LEDGER')]])(
+    'with "spentWhenPending" %s still keeps its key, until a 202 comes for it', async (_, reply) => {
+        const form = start(reply, { spentWhenPending: true });
+        await form.send();
+        form.next({ status: 202, json: { id: 1 } });
+        await form.send();
+        await form.send();
+        const [first, second, third] = form.keys();
+        expect(second).toBe(first);
+        expect(third).not.toBe(first);
+    });

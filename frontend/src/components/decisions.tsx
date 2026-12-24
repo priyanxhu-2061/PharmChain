@@ -5,7 +5,7 @@ import { type ReactNode, useEffect } from 'react';
 import type { Answer } from '../api/client';
 import { noteAnswer, type Reading } from '../api/reading';
 import { useRefreshAfter } from '../api/useRefreshAfter';
-import { useWrite, type Write } from '../api/useWrite';
+import { useWrite, type Write, type WriteOptions } from '../api/useWrite';
 import { Field } from './Field';
 import { Notice } from './Notice';
 import type { FieldError } from './useFormErrors';
@@ -15,8 +15,8 @@ import { useWriteDialog, WriteDialog } from './WriteDialog';
 export const isBusy = ({ state }: Write<unknown>) => state === 'sending' || state === 'unknown';
 
 // The write and the window of one step. "subject": what it changes, as given to useReading.
-export function useStep<T>(subject: string, send: (key: string) => Promise<Answer<T>>, clearForm: () => void, openAtFirst = false) {
-    const write = useWrite<T>(key => send(key).finally(() => noteAnswer(subject)));
+export function useStep<T>(subject: string, send: (key: string) => Promise<Answer<T>>, clearForm: () => void, { openAtFirst, ...options }: WriteOptions & { openAtFirst?: boolean } = {}) {
+    const write = useWrite<T>(key => send(key).finally(() => noteAnswer(subject)), options);
     useRefreshAfter(write);
     const dialog = useWriteDialog(write, clearForm, openAtFirst);
     return { write, dialog };
@@ -61,7 +61,7 @@ export function StepDialog({ step: { write, dialog }, possible, ...rest }: {
             close();
         }
     });
-    return <WriteDialog write={write} dialog={{ ...dialog, shown: shown && !over }} {...rest}/>;
+    return <WriteDialog write={write} dialog={{ ...dialog, shown: shown && !over }} impossible={over} {...rest}/>;
 }
 
 export const canSend = (reading: Reading, { state }: Write<unknown>) => reading.fresh || state === 'sending';

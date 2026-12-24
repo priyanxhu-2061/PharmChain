@@ -191,3 +191,45 @@ test('a list that was read before the answer does not settle a waiting change', 
     await act(async () => read.settle(listed('SUSPENDED')));
     await waitFor(() => expect(statusOf('pharmacy company').getByText('Suspended')).toBeDefined());
 });
+
+const readAgain = () => act(async () => void window.dispatchEvent(new Event('visibilitychange')));
+
+test('the focus goes to the heading when the last waiting notice takes it away', async () => {
+    const { server, user } = await open('REGULATOR', { [SUSPEND]: waiting });
+    await ask(user, 'pharmacy');
+    const look = await screen.findByRole('button', { name: 'Look again' });
+    server.answers[GET] = listed('SUSPENDED');
+    await user.click(look);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Look again' })).toBeNull());
+    expect(document.activeElement!.textContent).toBe('Organisations');
+});
+
+test.each([[false, 'the old one'], [true, 'a new one']])(
+    'after an outcome for the operator, with the wanted status seen since: %s, an equal change is %s', async (seen, _) => {
+        const { server, user } = await open('REGULATOR', { [SUSPEND]: refusal(409, 'NOT_ON_LEDGER'), [APPROVE]: done });
+        await ask(user, 'pharmacy');
+        await user.click(await screen.findByRole('button', { name: 'I have noted this' }));
+        if (seen) {
+            // The ledger had it after all. Later the pharmacy is approved again.
+            server.answers[GET] = listed('SUSPENDED');
+            await readAgain();
+            await waitFor(() => expect(actions()).toContain('Approve pharmacy company'));
+            server.answers[GET] = listed('APPROVED');
+            await user.click(action(/^Approve pharmacy/));
+            await user.click(dialog().getByRole('button', { name: /^Approve/ }));
+        }
+        await waitFor(() => expect(actions()).toContain('Suspend pharmacy company'));
+        await ask(user, 'pharmacy');
+        await waitFor(() => expect(server.to(SUSPEND)).toHaveLength(2));
+        const keys = server.to(SUSPEND).map(({ headers }) => headers.get('Idempotency-Key'));
+        expect(keys[1] !== keys[0]).toBe(seen);
+    });
+
+test('a notice for the operator stays until it is noted, although the list shows the wanted status', async () => {
+    const { server, user } = await open('REGULATOR', { [SUSPEND]: refusal(409, 'NOT_ON_LEDGER'), [APPROVE]: done });
+    server.answers[GET] = listed('SUSPENDED');
+    await ask(user, 'pharmacy');
+    await waitFor(() => expect(statusOf('pharmacy company').getByText('Suspended')).toBeDefined());
+    await user.click(screen.getByRole('button', { name: 'I have noted this' }));
+    await waitFor(() => expect(actions()).toContain('Approve pharmacy company'));
+});

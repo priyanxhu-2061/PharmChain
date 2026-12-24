@@ -7,6 +7,7 @@ import { LeaveWarning, unsettled } from '../../components/LeaveWarning';
 import { PageTitle } from '../../components/PageTitle';
 import { RowAction } from '../../components/RowAction';
 import { WaitingForLedger } from '../../components/StatusBadge';
+import { useFocusWhenLost } from '../../components/useFocusWhenLost';
 import { ROLE_NAMES, type Role, useSession } from '../../session/useSession';
 import { OrganisationState } from './OrganisationState';
 import { StillWaiting } from './StillWaiting';
@@ -28,6 +29,12 @@ const WORDS: Record<Action, { verb: string; sending: string; done: string; resul
 interface Change {
     organisation: Organisation;
     action: Action;
+}
+// "waiting": for the ledger. If not, an operator must look at it, and the user knows. "seen": a fresh
+// list has shown the wanted status since.
+interface Kept extends Change {
+    waiting: boolean;
+    seen: boolean;
 }
 const contentOf = ({ organisation, action }: Change) => [organisation.id, action];
 
@@ -58,32 +65,43 @@ export function OrganisationsPage() {
         write.submit(contentOf(change));
     };
 
-    // The API does not say in the list that a change is waiting, so they are kept here, by the ID of
-    // the organisation, whatever is asked about others meanwhile.
-    const [waiting, setWaiting] = useState<Record<string, Change>>({});
-    const isWaiting = ({ id }: Organisation) => id in waiting;
+    // The changes whose key is still needed, by the ID of the organisation, whatever is asked about
+    // others meanwhile. The API does not say in the list that a change is waiting.
+    const [kept, setKept] = useState<Record<string, Kept>>({});
+    const waiting = Object.values(kept).filter(change => change.waiting);
+    const isWaiting = ({ id }: Organisation) => !!kept[id]?.waiting;
     useEffect(() => {
-        const next = { ...waiting };
+        const next = { ...kept };
+        const id = target?.organisation.id ?? '';
+        const forOperator = write.state === 'unknown' && operatorDecides(write.error);
         if (target && write.state === 'pending') {
-            next[target.organisation.id] = target;
+            next[id] = { ...target, waiting: true, seen: false };
             dialog.close();
             write.reset();
-        } else if (target && (write.state === 'committed' || write.state === 'refused' || (write.state === 'unknown' && operatorDecides(write.error)))) {
+        } else if (target && forOperator && next[id]?.waiting !== false) {
+            next[id] = { ...target, waiting: false, seen: false };
+        } else if (write.state === 'committed' || write.state === 'refused') {
             // Asked again, and answered.
-            delete next[target.organisation.id];
+            delete next[id];
         }
-        for (const change of Object.values(waiting)) {
-            const { id } = change.organisation;
-            if (reading.fresh && rows?.find(each => each.id === id)?.ledgerStatus === WORDS[change.action].result) {
-                // The ledger has it. The key goes too: the same change later is a new one.
-                delete next[id];
+        for (const [each, change] of Object.entries(next)) {
+            const now = rows?.find(row => row.id === each)?.ledgerStatus;
+            const seen = change.seen || (reading.fresh && now === WORDS[change.action].result);
+            if (seen && forOperator && each === id) {
+                // Its notice stays until the user has noted it.
+                next[each] = { ...change, seen };
+            } else if (seen) {
+                // The ledger has had it. The key goes too: the same change later is a new one.
+                delete next[each];
                 write.forget(contentOf(change));
             }
         }
-        if (Object.keys(next).join() !== Object.keys(waiting).join()) {
-            setWaiting(next);
+        if (JSON.stringify(next) !== JSON.stringify(kept)) {
+            setKept(next);
         }
     });
+    // "Look again" and "Ask again" go with what was waiting.
+    const top = useFocusWhenLost(waiting.map(({ organisation }) => organisation.id).join());
 
     const status = (organisation: Organisation) => isWaiting(organisation) ? <WaitingForLedger/> : <OrganisationState status={organisation.ledgerStatus}/>;
     const button = (organisation: Organisation) => {
@@ -99,7 +117,7 @@ export function OrganisationsPage() {
     return (
         <>
             <LeaveWarning reason={unsettled(write)}/>
-            <PageTitle title="Organisations"/>
+            <div ref={top} tabIndex={-1} className="outline-none"><PageTitle title="Organisations"/></div>
             {target && words && (
                 <StepDialog title={`${words.verb} ${target.organisation.name}?`} step={step} possible={!!now && actionFor(now) === target.action}
                     done={`${target.organisation.name} ${words.done}`} about={write.state === 'committed' ? undefined : target.organisation.name}>
@@ -114,8 +132,8 @@ export function OrganisationsPage() {
                     </form>
                 </StepDialog>
             )}
-            <StillWaiting changes={Object.values(waiting).map(change => ({ ...change.organisation, wanted: WORDS[change.action].result }))} busy={isBusy(write)}
-                onLookAgain={reading.again} onAskAgain={id => send(waiting[id])}/>
+            <StillWaiting changes={waiting.map(change => ({ ...change.organisation, wanted: WORDS[change.action].result }))} busy={isBusy(write)}
+                onLookAgain={reading.again} onAskAgain={id => send(kept[id])}/>
             <DataTable label="Organisations" rowKey={({ id }) => id} empty="No organisations yet."
                 list={{ rows, error, loading: !rows && isFetching, reload: reading.again }}
                 columns={[

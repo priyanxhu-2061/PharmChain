@@ -19,6 +19,8 @@ interface Props {
     // What to show while the outcome is not known, for a write without a key: "Ask again" would do
     // it a second time.
     unclear?: ReactNode;
+    // As last read, it cannot be done any more, so it is not offered again.
+    impossible?: boolean;
 }
 
 // What became of a write, for every form alike. "done" says what is now true.
@@ -32,7 +34,7 @@ export function WriteResult(props: Props) {
     return state === 'idle' || state === 'sending' ? null : <div ref={place}><Outcome {...props}/></div>;
 }
 
-function Outcome({ write: { state, error, perhapsDone, retry, reset }, done, inForm, onNoted = reset, about, unclear }: Props) {
+function Outcome({ write: { state, error, perhapsDone, retry, reset }, done, inForm, onNoted = reset, about, unclear, impossible }: Props) {
     const named = about && <p className="font-medium wrap-anywhere">{about}</p>;
     switch (state) {
         case 'committed':
@@ -53,9 +55,10 @@ function Outcome({ write: { state, error, perhapsDone, retry, reset }, done, inF
                 );
             }
             return (
-                <Notice tone="error" title="Not done" action={canSendAgain(error) && !inForm ? { label: 'Send again', run: retry } : undefined}>
+                <Notice tone="error" title="Not done" action={canSendAgain(error) && !inForm && !impossible ? { label: 'Send again', run: retry } : undefined}>
                     {named}
-                    {canSendAgain(error) ? `${SIGNED_IN_ANEW} Once you are signed in, ${inForm ? 'use the button again' : 'send this again'}.` : sentence(error)}
+                    {!canSendAgain(error) ? sentence(error)
+                        : `${SIGNED_IN_ANEW} ${impossible ? 'This is not possible now.' : `Once you are signed in, ${inForm ? 'use the button again' : 'send this again'}.`}`}
                 </Notice>
             );
         case 'unknown':

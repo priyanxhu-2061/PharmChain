@@ -465,3 +465,26 @@ test('an unread status is not called a refusal', async () => {
     await screen.findByText('There is no distributor to choose at the moment.');
     expect(screen.getByRole('dialog').textContent).not.toMatch(/can receive|not approved/);
 });
+
+test('the same packs can be shipped again after a shipment that waited was rejected, as a new shipment', async () => {
+    const { server, user } = await open([pack(1), pack(2)], 'MANUFACTURER', { [SEND]: { status: 202, json: shipment({ pending: true }) } });
+    await user.click(box(1));
+    await user.click(box(2));
+    server.answers['GET /units'] = stockOf([pack(1, { pending: true }), pack(2, { pending: true })]);
+    await send(user);
+    await screen.findByText(/has not confirmed this yet/);
+    await waitFor(() => expect(box(1).disabled).toBe(true));
+    // The ledger took it, and the receiver rejected it. The packs are back.
+    server.answers['GET /units'] = stockOf([pack(1), pack(2)]);
+    await act(async () => void window.dispatchEvent(new Event('visibilitychange')));
+    await waitFor(() => expect(box(1).disabled).toBe(false));
+    expect(screen.getByText(/has not confirmed this yet/)).toBeDefined();
+    server.answers[SEND] = { status: 201, json: shipment() };
+    await user.click(box(2));
+    await user.click(box(1));
+    await send(user);
+    await screen.findByText('The shipment is made.');
+    const [first, second] = server.to(SEND);
+    expect(second.body).toEqual(first.body);
+    expect(second.headers.get('Idempotency-Key')).not.toBe(first.headers.get('Idempotency-Key'));
+});
