@@ -40,6 +40,8 @@ tmp=$(mktemp -d)
 # The one temporary container, and what to put back even when a check fails.
 client="medishield-app-test-$$"
 stopped_gateway=""
+# Set while this script has removed the API container.
+api_removed=""
 edited_medicine=""
 # The distributor's ID while it may be suspended.
 suspended=""
@@ -113,6 +115,17 @@ cleanup() {
   local status=$?
   trap - EXIT
   docker rm -f "$client" >/dev/null 2>&1 || true
+  # After the line above: the placeholder holds the address and would otherwise stay.
+  if [[ -n $api_removed ]]; then
+    echo "the API container was removed by this script: starting the application again" >&2
+    if bash app.sh up --no-build >"$tmp/restore.log" 2>&1; then
+      echo "the API is running again" >&2
+    else
+      tail -30 "$tmp/restore.log" >&2
+      echo "FAIL: the API is NOT running. Start it with: bash app.sh up --no-build" >&2
+      status=1
+    fi
+  fi
   if [[ -n $stopped_gateway ]]; then
     docker start "$stopped_gateway" >/dev/null || echo "FAIL: start the gateway by hand" >&2
   fi
@@ -560,12 +573,24 @@ grep -qi '^content-type: application/javascript' "$tmp/headers" || fail "the scr
 answer 200 "$year" "$WEB$style_path"
 grep -qi '^content-type: text/css' "$tmp/headers" || fail "the style sheet has the wrong type"
 answer 404 no-store "$WEB/assets/none.js"
+# A range is ignored: nginx's own answer to one it cannot give would carry every header twice,
+# and on a built file the year.
+answer 200 "$year" "$WEB$script_path" -H 'Range: bytes=99999999-'
 answer 200 no-store "$WEB/api/v1/health"
 [[ $(<"$body") == '{"status":"ok"}' ]] || fail "the health of the API does not come through"
 answer 401 no-store "$WEB/api/v1/auth/me"
 answer 404 no-store "$WEB/api/v1/nothing"
 # "%3F" is a question mark in the path, not the start of a query. Decoded on the way, it would be one.
 answer 404 no-store "$WEB/api/v1/health%3F"
+# redirect STATUS PATH LOCATION : a redirect keeps the browser on this address and on HTTPS.
+redirect() {
+  answer "$1" no-store "$WEB$2"
+  [[ $(grep -ic '^location:' "$tmp/headers") == 1 && $(tr -d '\r' <"$tmp/headers" | grep -icxF "location: $3") == 1 ]] ||
+    fail "$2 redirects elsewhere: $(grep -i '^location:' "$tmp/headers")"
+}
+# The web server's own, and the API's, which knows only that it was called over HTTP.
+redirect 301 /api /api/
+redirect 307 /api/v1/auth/me/ "$WEB/api/v1/auth/me"
 head -c $((1024 * 1024)) /dev/zero | tr '\0' x >"$tmp/large"
 # 1 MB goes to the API, which finds it is not a login; one byte more stops at the web server.
 answer 400 no-store "$WEB/api/v1/auth/login" -H 'Content-Type: application/json' --data-binary "@$tmp/large"
@@ -784,6 +809,7 @@ echo "ok: clean refuses without a terminal and without yes"
 # A new API container can have another address. A container takes the old one here, to be sure of it.
 answer 200 no-store "$WEB/api/v1/health"
 old_address=$(address_of "$api" medishield-web)
+api_removed=yes
 docker rm -f "$api" >/dev/null
 # With no API, the error page is the web server's own, and has the headers too. After 6 s the old
 # address is forgotten, so this is 502 (no such name) and not 504 (nothing answers there).
@@ -792,6 +818,7 @@ answer 502 no-store "$WEB/api/v1/health"
 docker run -d --name "$client" --network medishield-web --ip "$old_address" --user "$(id -u):$(id -g)" --read-only --cap-drop ALL \
   "$(inspect manufacturer '{{.Config.Image}}')" node -e 'setTimeout(() => {}, 600000)' >/dev/null
 bash app.sh up --no-build >"$tmp/up.log" 2>&1 || { tail -30 "$tmp/up.log" >&2; fail "up did not replace the API"; }
+api_removed=""
 docker rm -f "$client" >/dev/null
 api=$(service api)
 [[ $(address_of "$api" medishield-web) != "$old_address" ]] ||
