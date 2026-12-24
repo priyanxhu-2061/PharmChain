@@ -129,6 +129,16 @@ test.each([['NOT_ON_LEDGER', 409], ['OPERATOR_CHECK_NEEDED', 500]])(
         expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual(['I have noted this']);
     });
 
+test('a write that can be repeated says so in its own words, and a pending one can be looked at again', async () => {
+    const look = vi.fn();
+    const { container, rerender } = render(<WriteResult write={write({ state: 'unknown' })} done="" unclear="Just repeat it."/>);
+    expect(container.textContent).toContain('Just repeat it.');
+    expect(container.textContent).not.toContain('not done twice');
+    rerender(<WriteResult write={write({ state: 'pending' })} done="" onLookAgain={look}/>);
+    await userEvent.click(screen.getByRole('button', { name: 'Look again' }));
+    expect(look).toHaveBeenCalledOnce();
+});
+
 test('an unknown outcome after a new sign-in does not ask for another sign-in', () => {
     const error = new ApiError(401, 'NOT_AUTHENTICATED', '');
     const { container } = render(<WriteResult write={write({ state: 'unknown', error })} done=""/>);

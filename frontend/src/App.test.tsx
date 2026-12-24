@@ -13,6 +13,7 @@ function open(url: string, role = 'PHARMACY', more?: object) {
     const server = fakeApi({
         'GET /auth/me': person(role, more), 'GET /medicines': NOTHING, 'GET /batches': NOTHING, 'GET /batches/1': refusal(404, 'NOT_FOUND'),
         'GET /units': NOTHING, 'GET /shipments': NOTHING, 'GET /shipments/1': refusal(404, 'NOT_FOUND'), 'GET /organisations': NOTHING,
+        'GET /sales': NOTHING, 'GET /recalls': NOTHING, 'GET /recalls/1': refusal(404, 'NOT_FOUND'), 'GET /users': NOTHING,
     });
     render(<App client={createQueryClient()}/>);
     return { server, user: userEvent.setup() };
@@ -51,12 +52,12 @@ test('every menu entry opens its page', async () => {
 test('a page of another role is not shown, and the way back leads to the own first page', async () => {
     const { user } = open('/sales', 'DISTRIBUTOR');
     await screen.findByText('This page is not for your account');
-    expect(screen.queryByText('This page comes in a later step.')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Sales' })).toBeNull();
     await user.click(screen.getByRole('link', { name: 'Go to your first page' }));
     await screen.findByRole('heading', { name: 'Stock' });
 });
 
-test.each([['/batches/1', 'Batches'], ['/shipments/1', 'Shipments'], ['/packs/ABC', 'Pack history']])(
+test.each([['/batches/1', 'Batches'], ['/shipments/1', 'Shipments'], ['/recalls/1', 'Recalls'], ['/packs/ABC', 'Pack history']])(
     '%s belongs to the menu entry %s', async (url, label) => {
         open(url, 'MANUFACTURER');
         await waitFor(() => expect(screen.getByRole('link', { name: label }).getAttribute('aria-current')).toBe('page'));

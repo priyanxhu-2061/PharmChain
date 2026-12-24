@@ -2,11 +2,8 @@ import { LogOut, Menu, X } from 'lucide-react';
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { NavLink, useNavigate } from 'react-router';
 import { pagesFor } from '../pages';
-import { type Role, useSession } from '../session/useSession';
+import { ROLE_NAMES, useSession } from '../session/useSession';
 
-const ROLE_NAMES: Record<Role, string> = {
-    REGULATOR: 'Regulator', MANUFACTURER: 'Manufacturer', DISTRIBUTOR: 'Distributor', PHARMACY: 'Pharmacy',
-};
 // Tailwind's "lg", where the drawer becomes a fixed column.
 const WIDE = 1024;
 

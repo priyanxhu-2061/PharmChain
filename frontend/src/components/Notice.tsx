@@ -20,7 +20,7 @@ export function Notice({ tone, title, action, children }: {
     return (
         <div role={tone === 'error' ? 'alert' : 'status'} className={`flex gap-3 rounded-md border px-[18px] py-[14px] ${look}`}>
             <Icon size={24} className="shrink-0" aria-hidden/>
-            <div className="min-w-0">
+            <div className="min-w-0 wrap-anywhere">
                 <p className="font-semibold">{title}</p>
                 {children && <div className="text-ink">{children}</div>}
                 {action && <button type="button" className="btn btn-secondary mt-3" onClick={action.run}>{action.label}</button>}

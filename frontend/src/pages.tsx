@@ -3,15 +3,19 @@
 // It hides what a role may not do, for convenience only: the API and the contract decide.
 import { Box, Building2, Clock, type LucideIcon, ShoppingCart, TriangleAlert, Truck, User } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { ComingLater } from './components/ComingLater';
 import { BatchesPage } from './features/batches/BatchesPage';
 import { BatchPage } from './features/batches/BatchPage';
 import { MedicinesPage } from './features/medicines/MedicinesPage';
+import { OrganisationsPage } from './features/organisations/OrganisationsPage';
 import { FindPackPage } from './features/packs/FindPackPage';
 import { PackPage } from './features/packs/PackPage';
+import { RecallPage } from './features/recalls/RecallPage';
+import { RecallsPage } from './features/recalls/RecallsPage';
+import { SalesPage } from './features/sales/SalesPage';
 import { ShipmentPage } from './features/shipments/ShipmentPage';
 import { ShipmentsPage } from './features/shipments/ShipmentsPage';
 import { StockPage } from './features/stock/StockPage';
+import { UsersPage } from './features/users/UsersPage';
 import type { Role, SessionUser } from './session/useSession';
 
 export interface Page {
@@ -38,14 +42,17 @@ export const PAGES: Page[] = [
         path: '/shipments', label: 'Shipments', icon: Truck, roles: ALL, view: <ShipmentsPage/>,
         detail: { path: ':id', view: <ShipmentPage/> },
     },
-    { path: '/sales', label: 'Sales', icon: ShoppingCart, roles: ['PHARMACY'], view: <ComingLater title="Sales"/> },
-    { path: '/recalls', label: 'Recalls', icon: TriangleAlert, roles: ALL, view: <ComingLater title="Recalls"/> },
+    { path: '/sales', label: 'Sales', icon: ShoppingCart, roles: ['PHARMACY'], view: <SalesPage/> },
+    {
+        path: '/recalls', label: 'Recalls', icon: TriangleAlert, roles: ALL, view: <RecallsPage/>,
+        detail: { path: ':id', view: <RecallPage/> },
+    },
     {
         path: '/packs', label: 'Pack history', icon: Clock, roles: ALL, view: <FindPackPage/>,
         detail: { path: ':code', view: <PackPage/> },
     },
-    { path: '/organisations', label: 'Organisations', icon: Building2, roles: ALL, view: <ComingLater title="Organisations"/> },
-    { path: '/users', label: 'Users', icon: User, roles: ALL, adminOnly: true, view: <ComingLater title="Users"/> },
+    { path: '/organisations', label: 'Organisations', icon: Building2, roles: ALL, view: <OrganisationsPage/> },
+    { path: '/users', label: 'Users', icon: User, roles: ALL, adminOnly: true, view: <UsersPage/> },
 ];
 
 export const pagesFor = (user: SessionUser) =>

@@ -40,8 +40,10 @@ export function useWriteDialog(write: Write<unknown>, clearForm: () => void, ope
 
 // The window with the form (children) and what became of the write; while the window is closed, the
 // result alone, in the page.
-export function WriteDialog({ title, write, dialog, done, children }: {
+export function WriteDialog({ title, write, dialog, done, about, unclear, onLookAgain, children }: {
     title: string; write: Write<unknown>; dialog: ReturnType<typeof useWriteDialog>; done: string; children: ReactNode;
+    // As in WriteResult. "about" is left out in the window, whose title names it.
+    about?: string; unclear?: string; onLookAgain?: () => void;
 }) {
     const { state } = write;
     const inside = useRef<HTMLDivElement>(null);
@@ -54,7 +56,10 @@ export function WriteDialog({ title, write, dialog, done, children }: {
             inside.current?.querySelector<HTMLElement>('form button:not([type="button"])')?.focus();
         }
     }, [state]);
-    const result = <WriteResult write={write} done={done} inForm={dialog.shown} onNoted={dialog.startAnew}/>;
+    const result = (
+        <WriteResult write={write} done={done} inForm={dialog.shown} onNoted={dialog.startAnew}
+            about={dialog.shown ? undefined : about} unclear={unclear} onLookAgain={onLookAgain}/>
+    );
     if (!dialog.shown) {
         return <div className="mb-5 empty:hidden">{result}</div>;
     }

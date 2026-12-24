@@ -1,8 +1,9 @@
-import { useQuery } from '@tanstack/react-query';
-import { type ReactNode, useEffect, useRef } from 'react';
+import type { ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
-import { api, ApiError, type Schemas } from '../../api/client';
+import { ApiError, type Schemas } from '../../api/client';
 import { sentence } from '../../api/errors';
+import { useReading } from '../../api/reading';
+import { useSteps } from '../../components/decisions';
 import { Details } from '../../components/Details';
 import { LeaveWarning, unsettled } from '../../components/LeaveWarning';
 import { Loading } from '../../components/Loading';
@@ -12,7 +13,7 @@ import { When } from '../../components/When';
 import { useSession } from '../../session/useSession';
 import { useOrganisationName } from '../organisations/useOrganisations';
 import { PackLink } from '../packs/PackLink';
-import { ACTIONS, type Action, ActionDialog, isNewerThanAnswers, tick, useDecision } from './decisions';
+import { type Action, ActionDialog, useDecision } from './decisions';
 import { ShipmentState } from './ShipmentState';
 
 type Shipment = Schemas['ShipmentDetailOut'];
@@ -56,55 +57,19 @@ function ShipmentDetails({ shipment }: { shipment: Shipment }) {
 
 function OneShipment({ id }: { id: string }) {
     const { user } = useSession();
-    const { data, error, isFetching, refetch } = useQuery({
-        queryKey: ['/shipments', id],
-        queryFn: async ({ signal }) => {
-            const begun = tick();
-            return { begun, shipment: (await api<Shipment>('GET', `/shipments/${encodeURIComponent(id)}`, { signal })).data };
-        },
-    });
-    const shipment = data?.shipment;
+    const { value: shipment, error, isFetching, reading } = useReading<Shipment>(id, ['/shipments', id], `/shipments/${encodeURIComponent(id)}`);
     const decisions: Record<Action, ReturnType<typeof useDecision>> = {
         accept: useDecision(id, 'accept'), reject: useDecision(id, 'reject'), cancel: useDecision(id, 'cancel'),
     };
-    const writes = Object.values(decisions).map(({ write }) => write);
-
-    // Until it has been read again after an answer, what is on screen is older than that answer.
-    const fresh = !!data && isNewerThanAnswers(id, data.begun);
-    // As the shipment was last read. A read that failed says nothing, unless the shipment is gone.
+    const actions = Object.keys(decisions) as Action[];
+    // A read that failed says nothing, unless the shipment is gone.
     const gone = error instanceof ApiError && error.status === 404;
-    const possible = (action: Action) => !!shipment && !gone && shipment.status === 'OPEN' && !shipment.pending
-        && user.mspId === (action === 'cancel' ? shipment.fromMsp : shipment.toMsp)
-        // The outcome of another decision is open. Nobody may accept and reject at once.
-        && ACTIONS.every(other => other === action || !['sending', 'unknown'].includes(decisions[other].write.state));
-    const offered = fresh ? ACTIONS.filter(possible) : [];
-    const waiting = !!shipment?.pending || (!fresh && writes.some(({ state }) => state === 'pending'));
-    const reading = { fresh, failed: !!error && !isFetching, again: () => void refetch() };
-
-    // The button that had the focus goes with the last decision.
-    const top = useRef<HTMLDivElement>(null);
-    const before = useRef(0);
-    useEffect(() => {
-        if (before.current && !offered.length && document.activeElement === document.body) {
-            top.current?.focus();
-        }
-        before.current = offered.length;
-    }, [offered.length]);
-
-    function lookAgain() {
-        // Old answers and their windows go. An unknown outcome stays until it is known.
-        for (const { write, dialog } of Object.values(decisions)) {
-            if (write.state !== 'sending' && write.state !== 'unknown') {
-                write.reset();
-                dialog.hide?.();
-            }
-        }
-        void refetch();
-    }
+    const { possible, offered, waiting, lookAgain, top } = useSteps(decisions, reading, !!shipment?.pending, action =>
+        !!shipment && !gone && shipment.status === 'OPEN' && !shipment.pending && user.mspId === (action === 'cancel' ? shipment.fromMsp : shipment.toMsp));
 
     return (
         <>
-            <LeaveWarning reason={unsettled(...writes)}/>
+            <LeaveWarning reason={unsettled(...actions.map(action => decisions[action].write))}/>
             <div ref={top} tabIndex={-1} className="outline-none">
                 <PageTitle title={`Shipment ${id.slice(0, 8)}`}>
                     {offered.map(action => (
@@ -114,9 +79,9 @@ function OneShipment({ id }: { id: string }) {
                     ))}
                 </PageTitle>
             </div>
-            {error && !isFetching && (
+            {error && reading.failed && (
                 <div className="mb-5">
-                    <Notice tone="error" title={shipment ? 'The newest data could not be read' : 'This shipment could not be read'} action={{ label: 'Try again', run: () => void refetch() }}>
+                    <Notice tone="error" title={shipment ? 'The newest data could not be read' : 'This shipment could not be read'} action={{ label: 'Try again', run: reading.again }}>
                         {sentence(error)} <Link to="/shipments" className="font-medium text-action-dark underline">All shipments</Link>
                     </Notice>
                 </div>
@@ -128,7 +93,7 @@ function OneShipment({ id }: { id: string }) {
                     </Notice>
                 </div>
             )}
-            {ACTIONS.map(action => decisions[action].write.state !== 'pending' && (
+            {actions.map(action => decisions[action].write.state !== 'pending' && (
                 <ActionDialog key={action} decision={decisions[action]} packs={shipment?.unitCodes.length ?? 0} possible={possible(action)} reading={reading}/>
             ))}
             {shipment ? <ShipmentDetails shipment={shipment}/> : isFetching && <Loading/>}

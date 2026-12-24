@@ -36,7 +36,7 @@ export function Dialog({ title, onClose, children }: { title: string; onClose?: 
             }}
         >
             <div className="mb-3 flex items-start justify-between gap-4">
-                <h2 id={titleId} className="text-[21px] font-semibold">{title}</h2>
+                <h2 id={titleId} className="min-w-0 wrap-anywhere text-[21px] font-semibold">{title}</h2>
                 {onClose && (
                     <button type="button" aria-label="Close" onClick={onClose}
                         className="-mt-2 -mr-3 grid size-11 shrink-0 cursor-pointer place-items-center rounded-md hover:bg-chosen">

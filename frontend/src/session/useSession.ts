@@ -2,6 +2,9 @@ import { createContext, useContext } from 'react';
 import type { Schemas } from '../api/client';
 
 export type Role = 'REGULATOR' | 'MANUFACTURER' | 'DISTRIBUTOR' | 'PHARMACY';
+export const ROLE_NAMES: Record<Role, string> = {
+    REGULATOR: 'Regulator', MANUFACTURER: 'Manufacturer', DISTRIBUTOR: 'Distributor', PHARMACY: 'Pharmacy',
+};
 export type SessionUser = Omit<Schemas['UserOut'], 'role'> & { role: Role };
 export type SignIn = (email: string, password: string) => Promise<void>;
 
