@@ -1,9 +1,9 @@
-"""Shipments of medicine units between organisations."""
+"""Shipments of medicine units between organisations, and their sales to the public."""
 
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, CreatedAt, UuidKey
@@ -39,3 +39,20 @@ class ShipmentItem(Base):
     unit_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("medicine_units.id"), primary_key=True, index=True
     )
+
+
+class Sale(Base):
+    """One pack sold. Nothing about who bought it is kept."""
+
+    __tablename__ = "sales"
+    __table_args__ = (Index(None, "pharmacy_id", "sold_at"),)
+
+    # The ID of the ledger write that records it (blockchain_transactions), so that a refused
+    # write removes this row and no other.
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    # One sale for each pack. The constraint is also the index of the foreign key.
+    unit_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("medicine_units.id"), unique=True)
+    pharmacy_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organisations.id"))
+    sold_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    # When it was entered here, which is before the ledger had it.
+    sold_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

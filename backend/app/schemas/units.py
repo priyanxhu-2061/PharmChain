@@ -1,11 +1,17 @@
 """Units as they are asked for, and their labels as they are returned once."""
 
 import uuid
-from typing import Annotated
+from datetime import date, datetime
+from typing import Annotated, Literal
 
 from pydantic import ConfigDict, Field
 
 from app.schemas.auth import Input, Output
+
+# A unit's states on the ledger (chaincode/src/model.ts).
+UnitStatus = Literal[
+    "REGISTERED", "IN_TRANSIT", "AT_DISTRIBUTOR", "AT_PHARMACY", "SOLD", "REDEEMED"
+]
 
 
 class UnitsCreate(Input):
@@ -33,3 +39,40 @@ class UnitGroupOut(Output):
     labels: list[LabelOut] | None
     # Why there are no labels, or why they may not be used yet. None when neither applies.
     message: str | None = None
+
+
+class UnitOut(Output):
+    """A pack in stock, as our copy has it."""
+
+    unit_code: str
+    medicine_code: str
+    brand_name: str
+    batch_no: str
+    expiry_date: date
+    status: str
+    # A ledger write about this pack is not settled yet.
+    pending: bool
+    # When status last followed a committed change. None until the pack is on the ledger.
+    synced_at: datetime | None
+
+
+class HistoryEntryOut(Output):
+    """One version of a pack on the ledger."""
+
+    tx_id: str
+    # Claimed by the client that submitted the transaction. No peer checks it, so it is not
+    # proof of when anything happened.
+    timestamp: datetime
+    owner_msp: str
+    status: str
+    # The shipment that the pack was in, while it was in transit.
+    shipment_id: str | None
+
+
+class HistoryOut(Output):
+    unit_code: str
+    # Whether our record of the pack and of its batch still has the ledger's hashes. None when
+    # the ledger did not give all that is needed to compare.
+    record_matches: bool | None
+    # Oldest first.
+    entries: list[HistoryEntryOut]

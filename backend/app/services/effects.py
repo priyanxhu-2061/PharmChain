@@ -16,6 +16,7 @@ from app.models import (
     MedicineUnit,
     Organisation,
     Role,
+    Sale,
     ScratchVerifier,
     Shipment,
     ShipmentItem,
@@ -28,6 +29,7 @@ TRANSFER = "TransferMedicine"
 ACCEPT = "AcceptShipment"
 REJECT = "RejectShipment"
 CANCEL = "CancelShipment"
+RECORD_SALE = "RecordSale"
 # The status a shipment has after each decision.
 DECIDED = {ACCEPT: "ACCEPTED", REJECT: "REJECTED", CANCEL: "CANCELLED"}
 # As the routes of chaincode/src/shipment.ts: what a unit becomes when this role accepts it, and
@@ -131,6 +133,15 @@ def forget_reason(session: Session, row: BlockchainTransaction) -> None:
     )
 
 
+def unit_sold(session: Session, row: BlockchainTransaction) -> None:
+    follow(session, row, status_cache="SOLD")
+
+
+def remove_sale(session: Session, row: BlockchainTransaction) -> None:
+    # Its own row only, which has its ID. A second sale of a pack made none.
+    session.execute(delete(Sale).where(Sale.id == row.id))
+
+
 # A function that is not here cannot be submitted.
 EFFECTS: dict[str, Effect] = {
     REGISTER_BATCH: Effect(on_committed=nothing, on_failed=remove_batch),
@@ -139,6 +150,7 @@ EFFECTS: dict[str, Effect] = {
     ACCEPT: Effect(on_committed=shipment_accepted, on_failed=nothing),
     REJECT: Effect(on_committed=units_returned, on_failed=forget_reason),
     CANCEL: Effect(on_committed=units_returned, on_failed=forget_reason),
+    RECORD_SALE: Effect(on_committed=unit_sold, on_failed=remove_sale),
     # The status of an organisation lives only on the ledger.
     "ApproveOrganisation": Effect(nothing, nothing),
     "SuspendOrganisation": Effect(nothing, nothing),

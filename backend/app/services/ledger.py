@@ -31,6 +31,8 @@ BATCH = "medicine_batch"
 ORGANISATION = "organisation"
 UNIT_GROUP = "unit_group"
 SHIPMENT = "shipment"
+# One pack. Its entity ID is the unit code, which a request names before anything is read.
+UNIT = "medicine_unit"
 # Every table with a pending_tx_id. settle() releases the rows of a transaction in all of them.
 LOCKED = (MedicineBatch, MedicineUnit)
 

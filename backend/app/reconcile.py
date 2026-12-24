@@ -27,6 +27,7 @@ from app.models import (
     MedicineUnit,
     Organisation,
     Role,
+    Sale,
     Shipment,
 )
 from app.services import ledger
@@ -34,6 +35,7 @@ from app.services.effects import (
     ACCEPT,
     CANCEL,
     DECIDED,
+    RECORD_SALE,
     REGISTER_BATCH,
     REGISTER_UNITS,
     REJECT,
@@ -176,6 +178,32 @@ def shipment_decided(session: Session, row: Row) -> Evidence | None:
     )
 
 
+def sale_recorded(session: Session, row: Row) -> Evidence | None:
+    sale_id = session.scalar(
+        select(Sale.id)
+        .join(MedicineUnit, MedicineUnit.id == Sale.unit_id)
+        .where(MedicineUnit.unit_code == row.entity_id)
+    )
+    if sale_id is None:
+        return None
+    # A pack has one sale row. If it is another write's, the pack was sold before this one was
+    # sent, so what the ledger shows as sold is that sale and never this one.
+    first = sale_id == row.id
+
+    def sold(said: dict | str) -> bool:
+        return isinstance(said, dict) and said["status"] in ("SOLD", "REDEEMED")
+
+    def unsold(said: dict | str) -> bool:
+        return isinstance(said, dict) and said["status"] == "AT_PHARMACY"
+
+    return Evidence(
+        "VerifyMedicine",
+        {"unitId": row.entity_id},
+        happened=sold if first else lambda said: False,
+        absent=unsold if first else sold,
+    )
+
+
 # For each function (session, row) -> Evidence, or None if its business row is gone: then the
 # request has recorded a failure. The evidence must hold plain values, because no database
 # transaction is open while the gateways are asked. Approve and suspend: check_organisation.
@@ -186,6 +214,7 @@ PROOFS: dict[str, Callable[..., Evidence | None]] = {
     ACCEPT: shipment_decided,
     REJECT: shipment_decided,
     CANCEL: shipment_decided,
+    RECORD_SALE: sale_recorded,
 }
 
 

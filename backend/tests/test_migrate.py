@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 
+import httpx
 import pytest
 from conftest import EMPTY_THE_TABLES, SIGN, TEST_DATABASE_URL, FakeLedger, browser, log_in, refusal
 from sqlalchemy import func, select, text, update
@@ -77,12 +78,13 @@ def test_the_role_stores_no_plain_password_and_has_no_special_power(role_engine,
         "UPDATE medicine_units SET data_hash = data_hash",
         "UPDATE medicine_units SET unit_code = unit_code",
         "UPDATE scratch_verifiers SET verifier = verifier",
-        "SELECT verifier FROM scratch_verifiers",
+        "SELECT key_version FROM scratch_verifiers",
         "UPDATE pepper_versions SET check_value = check_value",
         "DELETE FROM pepper_versions",
         "UPDATE shipments SET to_org_id = to_org_id",
         "UPDATE shipments SET note = note",
         "UPDATE shipment_items SET unit_id = unit_id",
+        "UPDATE sales SET unit_id = unit_id",
         "SELECT * FROM alembic_version",
     ],
 )
@@ -93,8 +95,8 @@ def test_the_role_cannot(role_engine, statement):
 
 
 def test_the_role_can_do_everything_the_application_does(role_engine, engine):
-    """Seed, login, users, medicines, batches, units, shipments, reconcile: a missing grant
-    fails one."""
+    """Seed, login, users, medicines, batches, units, shipments, sales, stock, history,
+    reconcile: a missing grant fails one."""
     app = create_app()
     ledger = FakeLedger()
     app.state.gateway = ledger.client()
@@ -151,6 +153,28 @@ def test_the_role_can_do_everything_the_application_does(role_engine, engine):
     assert receiver.post(accept, headers=key()).status_code == 200
     assert receiver.get(f"/api/v1/shipments/{second.json()['id']}").status_code == 200
     assert receiver.get("/api/v1/shipments").status_code == 200
+
+    # On to the pharmacy, which sells one pack; a refused sale is removed again.
+    pharmacy = browser(app)
+    email = "admin@pharmacy.medishield.example"
+    assert log_in(pharmacy, email, passwords[email]).status_code == 200
+    onward = receiver.post("/api/v1/shipments", json=send | {"toMsp": "PharmacyMSP"}, headers=key())
+    accept = f"/api/v1/shipments/{onward.json()['id']}/accept"
+    assert pharmacy.post(accept, headers=key()).status_code == 200
+    first, other = made.json()["unitCodes"]
+    sold = pharmacy.post("/api/v1/sales", json={"unitCode": first}, headers=key())
+    assert sold.status_code == 201
+    ledger.answer = refusal(409, "RECALLED")
+    refused = pharmacy.post("/api/v1/sales", json={"unitCode": other}, headers=key())
+    assert refused.status_code == 409
+    assert pharmacy.get("/api/v1/sales").status_code == 200
+    assert pharmacy.get("/api/v1/units").status_code == 200
+    entry = {"txId": "t", "timestamp": "2026-12-01T10:00:00Z", "unit": {}}
+    entry["unit"] = {"batchId": batch.json()["id"], "dataHash": "0" * 64, "ownerMsp": "PharmacyMSP",
+                     "status": "SOLD", "currentShipmentId": ""}  # fmt: skip
+    ledger.answer = lambda call: httpx.Response(200, json={"result": [entry], "txId": None})
+    assert pharmacy.get(f"/api/v1/units/{first}/history").status_code == 200
+    ledger.answer = ledger.succeed
     ledger.answer = lambda call: (
         ledger.succeed(call) if call.operation == SIGN else refusal(409, "RECALLED")(call)
     )

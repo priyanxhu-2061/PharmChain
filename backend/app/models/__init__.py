@@ -5,7 +5,7 @@ from app.models.base import Base
 from app.models.catalogue import Medicine, MedicineBatch
 from app.models.ledger import BlockchainTransaction
 from app.models.organisation import Organisation, Role, User
-from app.models.trade import Shipment, ShipmentItem
+from app.models.trade import Sale, Shipment, ShipmentItem
 from app.models.units import MedicineUnit, PepperVersion, ScratchVerifier, UnitGroup
 
 __all__ = [
@@ -18,6 +18,7 @@ __all__ = [
     "Organisation",
     "PepperVersion",
     "Role",
+    "Sale",
     "ScratchVerifier",
     "Shipment",
     "ShipmentItem",

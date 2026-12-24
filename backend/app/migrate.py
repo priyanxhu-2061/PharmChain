@@ -36,13 +36,16 @@ GRANTS = {
     # UPDATE: only what follows the ledger, never the code or the hash.
     "medicine_units": "SELECT, INSERT, DELETE,"
     " UPDATE (synced_at, pending_tx_id, owner_id_cache, status_cache)",
-    # No verifier is read or changed. Finding the rows to delete needs the column unit_id.
-    "scratch_verifiers": "SELECT (unit_id), INSERT, DELETE",
+    # No verifier is changed. It is read to recalculate a unit's hash (services/units.py) and
+    # is never sent out. Finding the rows to delete needs the column unit_id.
+    "scratch_verifiers": "SELECT (unit_id, verifier), INSERT, DELETE",
     "pepper_versions": "SELECT, INSERT",
     # DELETE on these two: a shipment that the ledger refused is removed. UPDATE: only the
     # decision, never who sends what to whom.
     "shipments": "SELECT, INSERT, DELETE, UPDATE (status, decided_at, decision_reason)",
     "shipment_items": "SELECT, INSERT, DELETE",
+    # DELETE: a sale that the ledger refused is removed. A sale is never changed.
+    "sales": "SELECT, INSERT, DELETE",
 }
 
 

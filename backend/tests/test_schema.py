@@ -32,6 +32,7 @@ TABLES = {
     "pepper_versions",
     "shipments",
     "shipment_items",
+    "sales",
 }
 
 
@@ -190,7 +191,7 @@ def test_every_foreign_key_has_an_index(engine):
     """)
     with engine.connect() as connection:
         keys = dict(connection.execute(query).all())
-    assert len(keys) == 19  # so that the check cannot pass by finding nothing
+    assert len(keys) == 22  # so that the check cannot pass by finding nothing
     assert [name for name, indexed in keys.items() if not indexed] == []
 
 

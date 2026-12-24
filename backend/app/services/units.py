@@ -1,4 +1,4 @@
-"""Medicine units: registering them, and the labels that are returned once."""
+"""Medicine units: registering them, the labels that are returned once, stock and history."""
 
 import hmac
 import logging
@@ -11,18 +11,19 @@ from sqlalchemy.orm import Session
 from app.core import codes, security
 from app.core.config import get_settings
 from app.core.errors import ApiError
-from app.core.hashing import unit_hash
+from app.core.hashing import batch_hash, unit_hash
 from app.models import (
     BlockchainTransaction,
     Medicine,
     MedicineBatch,
     MedicineUnit,
+    Organisation,
     PepperVersion,
     ScratchVerifier,
     Shipment,
     UnitGroup,
 )
-from app.schemas.units import LabelOut, UnitGroupOut
+from app.schemas.units import HistoryEntryOut, HistoryOut, LabelOut, UnitGroupOut, UnitOut
 from app.services import ledger
 from app.services.catalogue import own_batches
 from app.services.effects import ACCEPT, REGISTER_UNITS
@@ -260,3 +261,100 @@ def take_own(
     # Again, now that they are locked: an acceptance may have settled since they were read.
     own_units(session, actor, unit_codes)
     return units
+
+
+def list_units(
+    session: Session,
+    actor: CurrentUser,
+    batch_id: uuid.UUID | None,
+    status: str | None,
+    limit: int,
+    offset: int,
+) -> list[UnitOut]:
+    query = (
+        select(
+            MedicineUnit.unit_code,
+            Medicine.code.label("medicine_code"),
+            Medicine.brand_name,
+            MedicineBatch.batch_no,
+            MedicineBatch.expiry_date,
+            MedicineUnit.status_cache.label("status"),
+            MedicineUnit.pending_tx_id.is_not(None).label("pending"),
+            MedicineUnit.synced_at,
+        )
+        .join(MedicineBatch, MedicineBatch.id == MedicineUnit.batch_id)
+        .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
+    )
+    if actor.role != "REGULATOR":
+        query = query.where(MedicineUnit.owner_id_cache == actor.organisation_id)
+    if batch_id:
+        query = query.where(MedicineUnit.batch_id == batch_id)
+    if status:
+        query = query.where(MedicineUnit.status_cache == status)
+    rows = session.execute(query.order_by(MedicineUnit.unit_code).limit(limit).offset(offset))
+    return [UnitOut(**row._mapping) for row in rows]
+
+
+def unit_history(
+    session: Session, gateway: GatewayClient, actor: CurrentUser, unit_code: str
+) -> HistoryOut:
+    row = session.execute(
+        select(
+            MedicineUnit,
+            MedicineBatch,
+            Medicine,
+            Organisation.msp_id,
+            ScratchVerifier.verifier,
+        )
+        .join(MedicineBatch, MedicineBatch.id == MedicineUnit.batch_id)
+        .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
+        .join(Organisation, Organisation.id == Medicine.manufacturer_id)
+        .outerjoin(ScratchVerifier, ScratchVerifier.unit_id == MedicineUnit.id)
+        .where(MedicineUnit.unit_code == unit_code)
+    ).one_or_none()
+    # The same answer for no such unit and for one that another holds.
+    if row is None or not (
+        actor.role == "REGULATOR" or row.MedicineUnit.owner_id_cache == actor.organisation_id
+    ):
+        raise ApiError(404, "NOT_FOUND", "no such unit")
+    unit, batch, medicine, manufacturer_msp, verifier = row
+    # What our record says the ledger should hold, made before the rows are let go.
+    batch_id = str(batch.id)
+    of_unit = None if verifier is None else unit_hash(unit, batch, medicine, verifier)
+    of_batch = batch_hash(batch, medicine, manufacturer_msp)
+    session.rollback()  # no transaction while the ledger is read
+
+    token = security.create_gateway_token(str(actor.id), actor.msp_id, actor.role)
+
+    def read(operation: str, args: dict):
+        return gateway.call(actor.msp_id, token, operation, args).result
+
+    try:
+        history = read("GetMedicineHistory", {"unitId": unit_code})
+    except LedgerRefused as refused:
+        raise ledger.failure(refused.code, refused.message) from None
+    except LedgerUnavailable:
+        raise ledger.failure("LEDGER_UNAVAILABLE", "the ledger could not be read") from None
+
+    now = history[-1]["unit"]
+    # The unit's hash does not cover which batch it is in, so that is compared too.
+    matches = now["dataHash"] == of_unit and now["batchId"] == batch_id
+    if matches:
+        try:
+            matches = read("GetBatch", {"batchId": batch_id})["dataHash"] == of_batch
+        except (LedgerRefused, LedgerUnavailable):
+            matches = None
+    return HistoryOut(
+        unit_code=unit_code,
+        record_matches=matches,
+        entries=[
+            HistoryEntryOut(
+                tx_id=entry["txId"],
+                timestamp=entry["timestamp"],
+                owner_msp=entry["unit"]["ownerMsp"],
+                status=entry["unit"]["status"],
+                shipment_id=entry["unit"]["currentShipmentId"] or None,
+            )
+            for entry in history
+        ],
+    )
