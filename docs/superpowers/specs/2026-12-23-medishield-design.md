@@ -457,7 +457,7 @@ The offline result is always "Limited check, not current", with the date of the 
 | Chaincode unit tests | Every function: allowed caller, wrong role, wrong owner, wrong state, suspended organisation |
 | API tests (pytest) | Permissions, validation, hashing, verifier, rules, result precedence |
 | Component tests (Vitest) | Each page with invented answers: loading, empty, refused, waiting, outcome not known, session ended |
-| Browser tests (Playwright, on the running system) | The path from a medicine to a sale by mouse and by keyboard alone; the printed sheet and its QR codes; a recall; the pages of each role; axe and page width at 375, 768, 1024 and 1440 px |
+| Browser tests (Playwright, on the running system) | The path from a medicine to a sale by mouse and by keyboard alone; the printed sheet and its QR codes; a recall; the pages of each role, signed in as an admin; axe (at 375 and 1440 px) and page width (at 375, 768, 1024 and 1440 px) on every page, the windows that its buttons open, and the menu |
 | Integration on real Fabric | Full path from registration to redemption; rejection; recall |
 | Security | Wrong organisation's token at a gateway; bypassing the API with another organisation's certificate; edited PostgreSQL row; duplicate sale; two redemptions at once; code replay; rate limits |
 

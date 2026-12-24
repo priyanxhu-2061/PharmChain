@@ -247,8 +247,8 @@ organisation that each step names, for example each in its own browser profile.
 4. On the batch, "Show the packs of this batch in the stock". Tick "Select all on this
    page", "Ship selected", receiver `distributor`, "Ship".
 5. **Distributor.** Shipments > Incoming, open the shipment, "Accept", and accept the packs
-   in the window. Stock, choose the batch number in the list, tick the packs and ship them
-   to `pharmacy`.
+   in the window. Stock, choose the batch number in the list (press "Next" until it
+   appears), tick the packs and ship them to `pharmacy`.
 6. **Pharmacy.** Accept the shipment. Sales: type the 26 characters beside the QR code of a
    label, or read the QR code with a hand scanner that types like a keyboard, then "Show
    pack" and "Sell this pack". "Sell" beside a pack in the stock leads to the same place.
@@ -289,8 +289,9 @@ wide with its white border, 100 labels fill 10 pages, and every code could be re
 
 `bash app.sh test-ui` opens the running application in Chromium and follows packs on the
 real ledger: the whole path with the mouse and again with the keyboard alone, the printed
-sheet, a recall, the pages of each role, and every page at 375, 768, 1024 and 1440 px with
-the checks for accessibility that the tool axe can make by itself. Install once, in
+sheet, a recall, the pages of each role, and every page at 375, 768, 1024 and 1440 px. The
+tool axe checks the pages, and the windows of their buttons, for the faults of accessibility
+that it can find by itself. Install once, in
 Ubuntu; the second command asks for your Linux password:
 
 ```bash
@@ -312,6 +313,8 @@ showing them. Other settings come from the environment:
   and no user is changed.
 - The tests accept the self-signed certificate. This holds only for the browser that they
   start.
+- They sign in as admins only. That a user who is no admin has no Users page is checked by the
+  tests of the pages (`npm test`) and of the API, not here.
 - They record no pictures, video or trace, because these would hold passwords and scratch
   codes.
 - A wrong password counts as a failed login. Five for one email in 15 minutes block it.
@@ -321,6 +324,16 @@ showing them. Other settings come from the environment:
 The pages use only this API. Every change needs the `X-CSRF-Token` header, and a write to
 the ledger also needs a header `Idempotency-Key`. "The API with curl" at the end of this
 file shows how to use both.
+
+**Which key to send again.** The API does the work once for each key. This is the one rule, also
+for the messages under "Likely errors":
+
+| Answer to a write | Next request |
+|---|---|
+| none, 202, 503 `DATABASE_UNAVAILABLE`, 503 `LABELS_UNAVAILABLE`, 500 `INTERNAL`, 401 `NOT_AUTHENTICATED` (an expired login), 403 `CSRF_FAILED` or `FORBIDDEN` | the **same** key, once the cause is gone. This request, or an earlier one with the key, may have been done |
+| `NOT_ON_LEDGER`, `OPERATOR_CHECK_NEEDED` | none before you have read "Likely errors" |
+| 409 `CHANGE_PENDING` | the same or a new key: nothing was recorded |
+| any other error, also 503 `LEDGER_UNAVAILABLE` and 502 `GATEWAY_ERROR` | a **new** key. The write was not done, and a failure that is recorded under a key is repeated for it |
 
 | Path under `/api/v1` | Who |
 |---|---|
@@ -352,7 +365,7 @@ For the labels that `POST /batches/{id}/units` returns:
 - Labels from a 202 (`PENDING`) are provisional. Keep them, but use them only once the
   same key reports `COMMITTED` (see "Likely errors"). **Destroy them only if it answers
   `NOT_ON_LEDGER` or `OPERATOR_CHECK_NEEDED`.** After any other error, such as a 503
-  or an expired login, keep them and repeat the same key later.
+  `DATABASE_UNAVAILABLE` or an expired login, keep them and send the same key later.
 - Units whose labels were lost stay registered and in the manufacturer's stock, and
   cannot be labelled later. Make new units.
 - `qrText` is an address with the pack's data and the manufacturer's signature behind
@@ -593,7 +606,7 @@ therefore not those of a first start. Not measured on Windows or WSL2.
 | `app.sh up` (images already built) | 9 s |
 | `app.sh seed` (changes nothing the second time) | 2 s |
 | `test/app.test.sh` | 171 s |
-| `app.sh test-ui` (11 browser tests, four at a time) | 70 s |
+| `app.sh test-ui` (11 browser tests, four at a time; a later run the same day, with more windows checked) | 87 s |
 
 One `docker stats --no-stream` reading at 16:19 UTC, just after that run, on a system that
 had been in use for four hours:
@@ -724,7 +737,9 @@ Web application:
 - A pack or batch that waits for the ledger is settled by `app.sh reconcile`, not from a
   page.
 - Lists of batches and medicines are in the order of their numbers or codes, 50 on a page,
-  so a new one need not be on the first page. On a narrow screen a wide list scrolls
+  so a new one need not be on the first page. The stock is in the order of the pack codes,
+  which are random, and has no search by batch number: to choose a batch in the list you may
+  have to turn pages. The link on the page of the batch leads there directly. On a narrow screen a wide list scrolls
   sideways inside its frame.
 - The pages were tried in Chromium only, at the widths of phones but not on a phone. axe finds
   only part of all faults of accessibility, and no person who uses a screen reader has tried
@@ -1002,12 +1017,8 @@ ask maker GET /organisations; echo
 
 A token lasts 15 minutes; log in again after that. Every change needs the
 `X-CSRF-Token` header, and a write to the ledger also needs a header
-`Idempotency-Key` with a new UUID. Send the same key again only when no answer
-arrived, after a 202, or after a 503 `DATABASE_UNAVAILABLE`: the API then does not
-send the write a second time. After any other error answer, use a new key, because a
-recorded failure is repeated for every later request with its key. Two errors are
-exceptions, `OPERATOR_CHECK_NEEDED` and `NOT_ON_LEDGER`: do not send that write again
-before you have read "Likely errors".
+`Idempotency-Key` with a new UUID. When a request must be sent again, the table "Which key
+to send again" under "The API" says whether with the same key or a new one.
 
 An admin changes a password, their own included, with `PATCH /api/v1/users/{id}`. The
 new one has at least 12 characters. This changes your own, without showing it on the
