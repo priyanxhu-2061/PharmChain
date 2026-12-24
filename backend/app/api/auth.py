@@ -47,17 +47,18 @@ def login(
             {"Retry-After": str(wait)},
         )  # fmt: skip
     try:
-        user = check_login(session, email, body.password)
+        login = check_login(session, email, body.password)
     except Exception:
         # For example the database is down. Nobody must be locked out for that.
         attempts.withdraw(address, email)
         raise
-    if user is None:
+    if login is None:
         raise ApiError(401, "BAD_CREDENTIALS", "wrong email or password")
     attempts.clear(address, email)
 
+    user, token = login
     response.set_cookie(
-        COOKIE, user.token, max_age=int(security.LIFETIME.total_seconds()), **COOKIE_FLAGS
+        COOKIE, token, max_age=int(security.LIFETIME.total_seconds()), **COOKIE_FLAGS
     )
     return session_body(user)
 

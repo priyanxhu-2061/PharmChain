@@ -5,6 +5,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core import security
 from app.core.errors import ApiError
 from app.models import Organisation, Role
 from app.schemas.organisations import OrganisationOut, StatusChangeOut
@@ -32,9 +33,8 @@ def list_organisations(
         status = None
         if reachable:
             try:
-                answer = gateway.call(
-                    actor.msp_id, actor.token, "GetOrganisation", {"mspId": row.msp_id}
-                )
+                token = security.create_gateway_token(str(actor.id), actor.msp_id, actor.role)
+                answer = gateway.call(actor.msp_id, token, "GetOrganisation", {"mspId": row.msp_id})
                 status = answer.result["status"]
             except LedgerUnavailable:
                 # The names can still be read. Asking again would only wait again.

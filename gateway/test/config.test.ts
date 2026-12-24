@@ -19,3 +19,9 @@ test('names the setting that is missing or wrong', () => {
     }
     throws(() => loadConfig({ ...env, PORT: 'eighty' }), /PORT/);
 });
+
+test('has a label key only when told where it is', () => {
+    strictEqual(loadConfig(env).labelKeyPath, undefined);
+    strictEqual(loadConfig({ ...env, LABEL_KEY_PATH: '' }).labelKeyPath, undefined);
+    strictEqual(loadConfig({ ...env, LABEL_KEY_PATH: '/e' }).labelKeyPath, '/e');
+});

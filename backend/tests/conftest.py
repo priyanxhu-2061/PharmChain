@@ -170,6 +170,8 @@ class Call:
     operation: str
     args: dict
     token: str
+    # The whole request: header values and body.
+    sent: str
 
 
 class FakeLedger:
@@ -192,6 +194,7 @@ class FakeLedger:
             operation=request.url.path.removeprefix("/operations/"),
             args=json.loads(request.content),
             token=request.headers["authorization"].removeprefix("Bearer "),
+            sent=f"{request.url}\n{list(request.headers.values())}\n{request.content.decode()}",
         )
         self.calls.append(call)
         return self.answer(call)

@@ -224,7 +224,7 @@ done
 echo "ok: each gateway can read only its own organisation's key, and not the token key"
 
 # A temporary container on medishield-app, where the API will be. It alone gets the token
-# private key, and signs the tokens inside, so that no token is ever shown.
+# private key, and signs gateway tokens inside, so that no token is ever shown.
 calls='
 const { readFileSync } = require("fs");
 const { randomUUID } = require("crypto");
@@ -234,13 +234,25 @@ const msp = org => `${org[0].toUpperCase()}${org.slice(1)}MSP`;
 (async () => {
     const key = await importPKCS8(readFileSync("/key.pem", "utf8"), "ES256");
     let failures = 0;
+    const tokenFor = (org, audience) => new SignJWT({ org: msp(org), role: "admin" })
+        .setProtectedHeader({ alg: "ES256" }).setIssuer("medishield-api").setAudience(audience)
+        .setSubject(randomUUID()).setJti(randomUUID()).setIssuedAt().setExpirationTime("2m").sign(key);
+    // A session token, as a browser holds it, is for the API only.
+    const session = await tokenFor(orgs[0], "medishield");
+    const refused = await fetch(`http://gateway-${orgs[0]}:3000/operations/GetOrganisation`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${session}`, "content-type": "application/json" },
+        body: JSON.stringify({ mspId: msp(orgs[0]) }),
+        signal: AbortSignal.timeout(20000),
+    });
+    if (refused.status !== 401) {
+        failures++;
+        console.error(`a session token at gateway-${orgs[0]}: ${refused.status}`);
+    }
     for (const caller of orgs) {
-        const csrf = randomUUID();
-        const token = await new SignJWT({ org: msp(caller), role: "admin", admin: true, csrf })
-            .setProtectedHeader({ alg: "ES256" }).setIssuer("medishield-api").setAudience("medishield")
-            .setSubject(randomUUID()).setJti(randomUUID()).setIssuedAt().setExpirationTime("5m").sign(key);
+        const token = await tokenFor(caller, "medishield-gateway");
         // To the file of secrets that the logs are searched for at the end, not to the screen.
-        console.log(`token ${token}\ncsrf ${csrf}`);
+        console.log(`token ${token}`);
         for (const target of orgs) {
             const response = await fetch(`http://gateway-${target}:3000/operations/GetOrganisation`, {
                 method: "POST",
@@ -266,7 +278,7 @@ docker run --rm -i --name "$client" --network medishield-app --user "$(id -u):$(
   --read-only --cap-drop ALL \
   -v "$PWD/secrets/token-private.pem:/key.pem:ro" \
   "$image" node - "${ORGS[@]}" <<<"$calls" >"$tmp/session-secrets" || fail "the gateway calls went wrong"
-echo "ok: each token works at its own gateway and gives WRONG_ORGANISATION at the other three"
+echo "ok: a session token is refused; each gateway token works at its own gateway only"
 
 # The API container.
 api=$(service api)
@@ -560,22 +572,28 @@ data_hash=$(field dataHash)
 [[ $(field status) == COMMITTED && $(field txId) != None ]] || fail "the batch is not committed"
 echo "ok: a manufacturer admin logs in, creates a medicine and registers a batch"
 
+# The two checks below ask a gateway from inside the API's container, with a gateway token made
+# there for the manufacturer, as the API makes one for each call. It is never shown.
+gateway_token='
+from app.core.security import create_gateway_token
+token = create_gateway_token("app-test", "ManufacturerMSP", "MANUFACTURER")
+'
+
 # hashes : the hash on the ledger, the one stored, and the one of the row as it is now.
 hashes() {
-  docker exec -i "$api" python -c '
+  docker exec -i "$api" python -c "$gateway_token"'
 import sys, uuid
 from sqlalchemy.orm import Session
 from app.core.db import get_engine
 from app.core.hashing import batch_hash
 from app.models import Medicine, MedicineBatch
 from app.services.gateway import GatewayClient
-token = sys.stdin.read().strip()
 result = GatewayClient().call("ManufacturerMSP", token, "GetBatch", {"batchId": sys.argv[1]}).result
 with Session(get_engine()) as session:
     batch = session.get(MedicineBatch, uuid.UUID(sys.argv[1]))
     medicine = session.get(Medicine, batch.medicine_id)
     print(result["dataHash"], batch.data_hash, batch_hash(batch, medicine, "ManufacturerMSP"))
-' "$batch" <"$tmp/mfr.token"
+' "$batch"
 }
 [[ $(hashes) == "$data_hash $data_hash $data_hash" ]] || fail "the ledger and the database disagree"
 echo "ok: GetBatch on the ledger gives the same hash as the database"
@@ -589,11 +607,11 @@ restore_brand || fail "could not restore brand_name"
 [[ $(hashes) == "$data_hash $data_hash $data_hash" ]] || fail "brand_name was not restored"
 echo "ok: an edit made directly in PostgreSQL no longer matches the ledger (and was undone)"
 
-answer=$(docker exec -i "$api" python -c '
-import sys, httpx
+answer=$(docker exec -i "$api" python -c "$gateway_token"'
+import httpx
 response = httpx.post("http://gateway-regulator:3000/operations/GetOrganisation", trust_env=False, timeout=30,
-    json={"mspId": "ManufacturerMSP"}, headers={"Authorization": "Bearer " + sys.stdin.read().strip()})
-print(response.status_code, response.json().get("code"))' <"$tmp/mfr.token")
+    json={"mspId": "ManufacturerMSP"}, headers={"Authorization": "Bearer " + token})
+print(response.status_code, response.json().get("code"))')
 [[ $answer == "403 WRONG_ORGANISATION" ]] || fail "the manufacturer's token at the regulator's gateway gave $answer"
 echo "ok: the manufacturer's token gives WRONG_ORGANISATION at the regulator's gateway"
 

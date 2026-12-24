@@ -3,12 +3,14 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
+import jwt
 import pytest
 from conftest import browser, log_in, make_user, refusal
 from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from app.core import security
 from app.core.db import get_engine
 from app.core.hashing import batch_hash
 from app.models import AuditLog, BlockchainTransaction, Medicine, MedicineBatch
@@ -96,8 +98,21 @@ def test_a_committed_batch_returns_201_and_the_ledger_got_the_hash_of_the_row(ma
     (call,) = ledger.calls
     assert (call.msp_id, call.operation) == ("ManufacturerMSP", "RegisterMedicineBatch")
     assert call.args == {"batchId": str(batch.id), "dataHash": expected, "expiryDate": "2028-01-31"}
-    # The user's own token.
-    assert call.token == maker.cookies["medishield_session"]
+    # A token made for the gateway. Nothing of the user's session goes there.
+    session_token = maker.cookies["medishield_session"]
+    assert session_token not in call.sent and maker.headers["X-CSRF-Token"] not in call.sent
+    claims = jwt.decode(
+        call.token,
+        security.token_key().public_key(),
+        algorithms=["ES256"],
+        audience="medishield-gateway",
+        issuer="medishield-api",
+    )
+    assert set(claims) == {"iss", "aud", "sub", "org", "role", "iat", "exp", "jti"}
+    assert (claims["sub"], claims["org"], claims["role"]) == (
+        str(maker.user_id), "ManufacturerMSP", "MANUFACTURER"
+    )  # fmt: skip
+    assert claims["exp"] - claims["iat"] == 120
     assert (row.status, row.tx_id, row.error_code) == ("COMMITTED", "tx-1", None)
     assert (row.function_name, row.entity_type, row.entity_id) == (
         "RegisterMedicineBatch", "medicine_batch", str(batch.id),

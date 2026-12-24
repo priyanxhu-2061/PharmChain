@@ -5,6 +5,7 @@ import * as grpc from '@grpc/grpc-js';
 import { connect, signers } from '@hyperledger/fabric-gateway';
 import { loadConfig } from './config';
 import { createLedger } from './fabric';
+import { loadLabelKey } from './labels';
 import { openPeer } from './peer';
 import { createApp } from './server';
 import { createVerifier } from './token';
@@ -14,6 +15,8 @@ const deadline = (seconds: number) => () => ({ deadline: Date.now() + seconds * 
 
 async function main(): Promise<void> {
     const config = loadConfig(process.env);
+    // A wrong file stops the start, before anything is connected.
+    const labelKey = config.labelKeyPath ? loadLabelKey(config.labelKeyPath) : undefined;
 
     const { client, connected } = openPeer(config.peerEndpoint,
         grpc.credentials.createSsl(readFileSync(config.tlsRootPath)),
@@ -32,6 +35,7 @@ async function main(): Promise<void> {
         mspId: config.mspId,
         verifyToken: await createVerifier(readFileSync(config.tokenPublicKeyPath, 'utf8'), config.mspId),
         ledger: createLedger(gateway.getNetwork('medichannel'), connected),
+        labelKey,
         log: line => console.log(line),
     });
     const server = app.listen(config.port, error => {

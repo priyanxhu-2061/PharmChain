@@ -4,9 +4,9 @@ A row stays PENDING when nobody learned the outcome of a write. This command loo
 ledger, which wins any disagreement, and prints what it did, with IDs only. It settles a row only
 when the ledger proves the outcome, and ends with 1 if something is left that needs attention.
 
-No user is signed in, so it signs tokens of its own. The API can do this because it holds the
-signing key. That is the trust limit of design section 4.1: whoever controls the API could act as
-any organisation.
+No user is signed in, so it signs gateway tokens of its own. The API can do this because it holds
+the signing key. That is the trust limit of design section 4.1: whoever controls the API could act
+as any organisation.
 """
 
 import uuid
@@ -40,7 +40,7 @@ def accounts():
 
 
 def read(gateway: GatewayClient, account: Row, operation: str, args: dict) -> dict:
-    token = security.create_service_token(account.msp_id, account.role)
+    token = security.create_gateway_token("service:reconcile", account.msp_id, account.role)
     return gateway.call(account.msp_id, token, operation, args).result
 
 

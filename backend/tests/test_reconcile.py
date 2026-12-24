@@ -576,7 +576,7 @@ def test_the_token_carries_every_claim_the_gateway_requires(world, ledger):
             call.token,
             security.token_key().public_key(),
             algorithms=["ES256"],
-            audience="medishield",
+            audience="medishield-gateway",
             issuer="medishield-api",
         )
         for call in ledger.calls
@@ -585,24 +585,8 @@ def test_the_token_carries_every_claim_the_gateway_requires(world, ledger):
     assert (regulator["org"], regulator["role"]) == ("RegulatorMSP", "REGULATOR")
     claims = maker
     # The list in gateway/src/token.ts.
-    assert set(claims) == {
-        "iss", "aud", "sub", "org", "role", "admin", "csrf", "iat", "exp", "jti",
-    }  # fmt: skip
-    assert (claims["sub"], claims["org"], claims["role"], claims["admin"]) == (
-        "service:reconcile", "ManufacturerMSP", "MANUFACTURER", False,
+    assert set(claims) == {"iss", "aud", "sub", "org", "role", "iat", "exp", "jti"}
+    assert (claims["sub"], claims["org"], claims["role"]) == (
+        "service:reconcile", "ManufacturerMSP", "MANUFACTURER",
     )  # fmt: skip
-    assert claims["exp"] - claims["iat"] == 60
-
-
-def test_the_api_refuses_a_reconcile_token(client, world):
-    token = security.create_service_token("RegulatorMSP", "REGULATOR")
-    client.cookies.set("medishield_session", token)
-    claims = jwt.decode(token, options={"verify_signature": False})
-    client.headers["X-CSRF-Token"] = claims["csrf"]
-    for method, url in [
-        ("GET", "/api/v1/auth/me"),
-        ("GET", "/api/v1/organisations"),
-        ("POST", "/api/v1/auth/logout"),
-    ]:
-        response = client.request(method, url)
-        assert (response.status_code, response.json()["code"]) == (401, "NOT_AUTHENTICATED")
+    assert claims["exp"] - claims["iat"] == 120

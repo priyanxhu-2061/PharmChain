@@ -16,6 +16,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.core import security
 from app.core.errors import ApiError
 from app.models import AuditLog, BlockchainTransaction, MedicineBatch
 from app.services.gateway import CommitUnknown, GatewayClient, LedgerRefused, LedgerUnavailable
@@ -194,7 +195,8 @@ def submit(
 
     status, tx_id, error = "PENDING", None, None
     try:
-        tx_id = gateway.call(actor.msp_id, actor.token, operation, args).tx_id
+        token = security.create_gateway_token(str(actor.id), actor.msp_id, actor.role)
+        tx_id = gateway.call(actor.msp_id, token, operation, args).tx_id
         status = "COMMITTED"
     except CommitUnknown as unknown:
         tx_id = unknown.tx_id
