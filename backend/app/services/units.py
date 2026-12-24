@@ -4,7 +4,7 @@ import hmac
 import logging
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import Uuid, cast, exists, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -13,17 +13,19 @@ from app.core.config import get_settings
 from app.core.errors import ApiError
 from app.core.hashing import unit_hash
 from app.models import (
+    BlockchainTransaction,
     Medicine,
     MedicineBatch,
     MedicineUnit,
     PepperVersion,
     ScratchVerifier,
+    Shipment,
     UnitGroup,
 )
 from app.schemas.units import LabelOut, UnitGroupOut
 from app.services import ledger
 from app.services.catalogue import own_batches
-from app.services.effects import REGISTER_UNITS
+from app.services.effects import ACCEPT, REGISTER_UNITS
 from app.services.gateway import GatewayClient, LedgerRefused, LedgerUnavailable
 from app.services.users import CurrentUser
 
@@ -206,3 +208,55 @@ def register_units(
         ],
         message=None if outcome.status == "COMMITTED" else PROVISIONAL,
     )
+
+
+def arriving(organisation_id: uuid.UUID):
+    """Of a unit: an acceptance that will make it this organisation's is not settled yet."""
+    return (
+        exists()
+        .where(
+            BlockchainTransaction.id == MedicineUnit.pending_tx_id,
+            BlockchainTransaction.function_name == ACCEPT,
+            Shipment.id == cast(BlockchainTransaction.entity_id, Uuid),
+            Shipment.to_org_id == organisation_id,
+        )
+        .correlate(MedicineUnit)
+    )
+
+
+def own_units(session: Session, actor: CurrentUser, unit_codes: list[str]) -> list:
+    """(id, unit_code) of these units, in the order of the codes, if our copy says that all are
+    the user's organisation's.
+
+    That copy authorises nothing. It keeps others from holding a unit with a request that the
+    contract would refuse, and from learning that its code exists.
+    """
+    units = session.execute(
+        select(
+            MedicineUnit.id,
+            MedicineUnit.unit_code,
+            MedicineUnit.owner_id_cache,
+            arriving(actor.organisation_id).label("arriving"),
+        )
+        .where(MedicineUnit.unit_code.in_(unit_codes))
+        .order_by(MedicineUnit.unit_code)
+    ).all()
+    others = [unit for unit in units if unit.owner_id_cache != actor.organisation_id]
+    if len(units) == len(unit_codes) and others and all(unit.arriving for unit in others):
+        raise ApiError(
+            409, "CHANGE_PENDING", "an earlier change is not settled yet; try again later"
+        )
+    if len(units) != len(unit_codes) or others:
+        raise ApiError(404, "NOT_FOUND", "no such unit")
+    return units
+
+
+def take_own(
+    session: Session, actor: CurrentUser, unit_codes: list[str], row_id: uuid.UUID
+) -> list:
+    """ledger.take() for units that must be the user's own. Returns them as own_units does."""
+    units = own_units(session, actor, unit_codes)
+    ledger.take(session, MedicineUnit, [unit.id for unit in units], row_id)
+    # Again, now that they are locked: an acceptance may have settled since they were read.
+    own_units(session, actor, unit_codes)
+    return units

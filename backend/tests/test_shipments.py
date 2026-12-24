@@ -607,6 +607,15 @@ def test_a_ledger_that_shows_a_decided_shipment_as_open_is_reported(system, caps
     assert "MISMATCH" in capsys.readouterr().out
 
 
+def test_a_reject_dropped_by_the_safeguard_keeps_the_first_reason(system):
+    shipment_id = system.shipped()
+    system.act("reject", shipment_id, reason="first reason")
+    pending_row(system, "reject", shipment_id)
+    assert system.reconcile(held(system, "reject", shipment_id)) == 0
+    shipment = system.shipment(shipment_id)
+    assert (shipment.status, shipment.decision_reason) == ("REJECTED", "first reason")
+
+
 @pytest.mark.parametrize("action", ["accept", "reject", "cancel"])
 def test_one_peer_that_shows_the_decision_outweighs_those_still_open(system, action):
     shipment_id = system.shipped()
@@ -899,6 +908,25 @@ def test_a_cancel_that_read_the_shipment_before_an_accept_settled(system, monkey
     shipment = system.shipment(shipment_id)
     assert (shipment.status, shipment.decision_reason) == ("ACCEPTED", None)
     assert system.units() == {("distributor", "AT_DISTRIBUTOR", False)}
+
+
+def test_a_pack_that_changes_owner_before_it_is_taken_is_unknown(system, monkeypatch):
+    """The receiver's acceptance settles after the sender has read the pack as its own."""
+    shipment_id = system.shipped()
+    sent = []
+
+    def accept_first():
+        assert system.act("accept", shipment_id).status_code == 200
+        sent.append(len(system.calls()))
+
+    before_the_units_are_taken(monkeypatch, accept_first)
+    headers = key()
+    assert code_of(system.ship(to="rival", headers=headers)) == (404, "NOT_FOUND")
+    assert [len(system.calls())] == sent
+    assert system.units() == {("distributor", "AT_DISTRIBUTOR", False)}
+    assert len(system.stored(Shipment)) == 1
+    # The key stayed free.
+    assert system.ship(codes=system.codes[2:4], headers=headers).status_code == 201
 
 
 def test_a_shipment_removed_before_its_units_are_taken_is_not_sent(system, monkeypatch):

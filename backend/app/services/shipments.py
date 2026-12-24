@@ -1,9 +1,10 @@
 """Shipments: the sender's units travel until the receiver accepts or rejects them, or the sender
-cancels. The contract decides what may be done; our copies only answer searches."""
+cancels. The contract decides what may be done. Our copies answer searches, and refuse a request
+that the contract would refuse, before it can hold anything."""
 
 import uuid
 
-from sqlalchemy import String, Uuid, cast, exists, or_, select
+from sqlalchemy import String, cast, exists, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from app.core.errors import ApiError
@@ -18,6 +19,7 @@ from app.schemas.shipments import (
 from app.services import ledger
 from app.services.effects import ACCEPT, CANCEL, DECIDED, REJECT, TRANSFER
 from app.services.gateway import GatewayClient
+from app.services.units import take_own
 from app.services.users import CurrentUser
 
 ACTIONS = {ACCEPT: "shipment.accept", REJECT: "shipment.reject", CANCEL: "shipment.cancel"}
@@ -105,20 +107,6 @@ def get_shipment(session: Session, actor: CurrentUser, shipment_id: uuid.UUID) -
     return ShipmentDetailOut(**summary.model_dump(), unit_codes=codes)
 
 
-def arriving(organisation_id: uuid.UUID):
-    """Of a unit: an acceptance that will make it this organisation's is not settled yet."""
-    return (
-        exists()
-        .where(
-            BlockchainTransaction.id == MedicineUnit.pending_tx_id,
-            BlockchainTransaction.function_name == ACCEPT,
-            Shipment.id == cast(BlockchainTransaction.entity_id, Uuid),
-            Shipment.to_org_id == organisation_id,
-        )
-        .correlate(MedicineUnit)
-    )
-
-
 def answer(
     session: Session,
     actor: CurrentUser,
@@ -169,26 +157,7 @@ def create_shipment(
             raise ApiError(404, "NOT_FOUND", "no such organisation")
         if receiver == actor.organisation_id:
             raise ApiError(400, "INVALID_INPUT", "an organisation cannot ship to itself")
-        units = session.execute(
-            select(
-                MedicineUnit.id,
-                MedicineUnit.unit_code,
-                MedicineUnit.owner_id_cache,
-                arriving(actor.organisation_id).label("arriving"),
-            )
-            .where(MedicineUnit.unit_code.in_(new.unit_codes))
-            .order_by(MedicineUnit.unit_code)
-        ).all()
-        # Our copy of the owner authorises nothing. It keeps others from holding a unit with a
-        # request that the contract would refuse, and from learning that its code exists.
-        others = [unit for unit in units if unit.owner_id_cache != actor.organisation_id]
-        if len(units) == len(new.unit_codes) and others and all(unit.arriving for unit in others):
-            raise ApiError(
-                409, "CHANGE_PENDING", "an earlier change is not settled yet; try again later"
-            )
-        if len(units) != len(new.unit_codes) or others:
-            raise ApiError(404, "NOT_FOUND", "no such unit")
-        ledger.take(session, MedicineUnit, [unit.id for unit in units], row_id)
+        units = take_own(session, actor, new.unit_codes, row_id)
         session.add(
             Shipment(
                 id=shipment_id,
