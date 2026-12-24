@@ -31,3 +31,5 @@ class UnitGroupOut(Output):
     unit_codes: list[str]
     # In the order of unit_codes. None when a key is repeated: the codes are not kept.
     labels: list[LabelOut] | None
+    # Why there are no labels, or why they may not be used yet. None when neither applies.
+    message: str | None = None

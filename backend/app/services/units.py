@@ -29,6 +29,18 @@ from app.services.users import CurrentUser
 
 log = logging.getLogger(__name__)
 
+PROVISIONAL = (
+    "the ledger has not confirmed these units yet: keep the labels, and use them only once a "
+    "repeat of this Idempotency-Key reports COMMITTED"
+)
+SHOWN_ONCE = (
+    "labels are shown only once; the units stay registered; make new units if the labels were lost"
+)
+SHOWN_ONCE_PENDING = (
+    "labels are shown only once; the units are not settled yet; make new units if the labels were "
+    "lost"
+)
+
 
 def checked_pepper(session: Session) -> bytes:
     """The pepper, compared with what this database remembers of it. With another one, no
@@ -98,6 +110,7 @@ def repeated_group(
         tx_id=outcome.tx_id,
         unit_codes=sorted(unit_codes),
         labels=None,
+        message=SHOWN_ONCE if outcome.status == "COMMITTED" else SHOWN_ONCE_PENDING,
     )
 
 
@@ -122,6 +135,7 @@ def register_units(
         "expiryDate": batch.expiry_date.isoformat(),
     }
     pepper = checked_pepper(session)
+    verify_url = get_settings().verify_url
     session.rollback()  # no transaction while the gateway signs
 
     # Sorted, so that a repeated key gives them in the same order.
@@ -181,7 +195,6 @@ def register_units(
         return repeated_group(session, actor, key, outcome)
     # Made from what is in memory, as in create_batch: after a commit on Fabric, a database that
     # has stopped answering must not cost the labels.
-    verify_url = get_settings().verify_url
     return UnitGroupOut(
         group_id=group_id,
         status=outcome.status,
@@ -191,4 +204,5 @@ def register_units(
             LabelOut(unit_code=unit_code, qr_text=f"{verify_url}#{text}", scratch_code=code)
             for unit_code, text, code in zip(unit_codes, signed, scratch_codes, strict=True)
         ],
+        message=None if outcome.status == "COMMITTED" else PROVISIONAL,
     )

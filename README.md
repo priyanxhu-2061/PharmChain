@@ -5,8 +5,8 @@ Design: `docs/superpowers/specs/2026-12-23-medishield-design.md`.
 
 | | |
 |---|---|
-| **Implemented** | The Fabric network and contract (Phase 2). Four gateways, the HTTP API with login and users, PostgreSQL, organisation approval and suspension, medicines and batches (Phase 3). |
-| **Proposed, not implemented** | Units and labels, shipments, sales, recalls and dashboards (Phase 4), consumer checks (Phase 5), clone detection (Phase 6) and its evaluation (Phase 7). There is no web page yet: the API is used with `curl` or its `/docs` page. |
+| **Implemented** | The Fabric network and contract (Phase 2). Four gateways, the HTTP API with login and users, PostgreSQL, organisation approval and suspension, medicines and batches (Phase 3). Registering units and returning their signed labels (Phase 4, in progress): the code is there and tested against a stand-in gateway, but it answers `NO_LABEL_KEY` until a later step of this phase installs the manufacturer's label key. |
+| **Proposed, not implemented** | Shipments, sales, recalls and dashboards (the rest of Phase 4), consumer checks (Phase 5), clone detection (Phase 6) and its evaluation (Phase 7). There is no web page yet: the API is used with `curl` or its `/docs` page. |
 | **Future** | Outside the current plan, for example one API and database for each organisation, TLS between all services and more than one orderer. |
 
 What the ledger can show is whether a record still matches what was written,
@@ -186,9 +186,18 @@ changes a password, their own included, with `PATCH /api/v1/users/{id}` and
 | `POST /batches/{id}/units` with `{"count": 1 to 100}` | a manufacturer, its own |
 | `GET /health` | anyone |
 
-The answer to `POST /batches/{id}/units` holds the labels with their scratch codes,
-**this one time only**: the codes are stored nowhere. A repeated key gives the same
-units with `"labels": null`, so labels that were lost need new units.
+The manufacturer's label key is installed by a later step of this phase. Until then
+`POST /batches/{id}/units` answers 409 `NO_LABEL_KEY` and records nothing. With the
+key, this applies:
+
+- The answer holds the labels with their scratch codes, **this one time only**: the
+  codes are stored nowhere. A repeated key gives the same units with
+  `"labels": null` and a `message` that says so.
+- Labels from a 202 (`PENDING`) are provisional. Keep them, but use them only once
+  the same key reports `COMMITTED` (see "Likely errors"). If it reports an error
+  instead, destroy them.
+- Units whose labels were lost stay registered and in the manufacturer's stock, and
+  cannot be labelled later. Make new units.
 
 ### What each container may read
 
@@ -337,7 +346,8 @@ Application:
   on could still be committed.
 - `reconcile` asks all four peers. It removes a batch when the regulator's and at
   least one other do not hold it, and none does. If every peer that answers is
-  behind, it can remove a batch that is committed on the ledger.
+  behind, it can remove a batch that is committed on the ledger. A group of units is
+  judged and removed in the same way, by looking for one of its units.
 - There is no password reset command. An admin can set new passwords for the
   users of their own organisation; if the only admin's password is lost, only
   `app.sh clean` helps.
@@ -401,7 +411,7 @@ was used with. Restore the original and run `bash app.sh up`.
 wait five minutes and run `bash app.sh reconcile`.
 
 **409 `NO_LABEL_KEY`** when registering units. The manufacturer's gateway has no key to
-sign labels with. Nothing was recorded.
+sign labels with, which is so until a later step of this phase. Nothing was recorded.
 
 **`uv is missing`** or `The test database is not running`. Install uv (step 5),
 and use `bash app.sh test`, which starts the test database.
@@ -430,14 +440,16 @@ then use a new key. The API's log (command below) can show that it was written, 
 an empty log does not prove that it was not.
 
 **500 `OPERATOR_CHECK_NEEDED`.** `reconcile` recorded a write as failed, and Fabric
-committed it afterwards. **Do not send it again:** with a new key, a second batch
-or status change would be written.
+committed it afterwards. **Do not send it again:** with a new key, a second batch,
+group of units or status change would be written.
 
 - The ledger holds the change. For a batch, that is its ID, manufacturer, hash and
-  expiry date.
+  expiry date; for each unit, its ID, batch, owner, status and hash.
 - The database has the transaction as `FAILED`, with the error code
   `OPERATOR_CHECK_NEEDED` and the ledger's transaction ID. A batch has been removed
-  from it, so its batch number looks free. The audit log still shows the attempt.
+  from it, so its batch number looks free. A group of units has been removed too,
+  with the verifiers of its scratch codes, and its labels are not returned: these
+  units cannot be labelled. The audit log still shows the attempt.
 
 No command or API repairs this. Keep the request you sent, because the batch
 number and manufacture date are not on the ledger, and take both IDs from the API's

@@ -39,6 +39,7 @@ from app.models import (
 )
 from app.schemas.units import LabelOut
 from app.services import ledger as service
+from app.services import units
 
 REGISTER = "RegisterMedicineUnits"
 LOST = refusal(504, "COMMIT_UNKNOWN", txId="tx-lost")
@@ -112,6 +113,11 @@ def nothing_recorded(system) -> bool:
     )
 
 
+def label_count(response) -> int | None:
+    labels = response.json()["labels"]
+    return None if labels is None else len(labels)
+
+
 def code_of(response) -> tuple[int, str]:
     """Not the body: after a mistake of ours it could hold labels."""
     return response.status_code, response.json().get("code")
@@ -125,7 +131,9 @@ def test_committed_units_match_their_labels_and_the_ledger(system, count):
     response = system.register(count)
     answer = response.json()
     assert response.status_code == 201
-    assert set(answer) == {"groupId", "status", "txId", "unitCodes", "labels"}
+    names = set(answer)
+    assert names == {"groupId", "status", "txId", "unitCodes", "labels", "message"}
+    assert answer["message"] is None
     row = system.row()
     assert (answer["status"], answer["txId"]) == ("COMMITTED", row.tx_id)
     assert (row.status, row.entity_type, row.entity_id) == (
@@ -233,7 +241,9 @@ def test_an_unknown_outcome_returns_the_labels_as_pending(system):
     response = system.register()
     answer = response.json()
     assert (response.status_code, answer["status"], answer["txId"]) == (202, "PENDING", "tx-lost")
-    assert len(answer["labels"]) == 3
+    assert label_count(response) == 3
+    # Printed now, they would be worthless if the ledger turns out not to hold the units.
+    assert "only once a repeat of this Idempotency-Key reports COMMITTED" in answer["message"]
     row = system.row()
     assert row.status == "PENDING" and system.counts() == (1, 3, 3)
     stored = system.stored(MedicineUnit)
@@ -248,7 +258,21 @@ def test_a_commit_that_cannot_be_recorded_still_returns_the_labels(system, monke
     monkeypatch.setattr(service, "settle", broken)
     response = system.register()
     assert (response.status_code, response.json()["status"]) == (202, "PENDING")
-    assert len(response.json()["labels"]) == 3
+    assert label_count(response) == 3
+
+
+def test_nothing_is_read_after_the_ledger_was_asked(system, monkeypatch):
+    def gone(*args):
+        raise RuntimeError("a bug")
+
+    def then_no_settings(call):
+        if call.operation == REGISTER:
+            monkeypatch.setattr(units, "get_settings", gone)
+        return system.ledger.succeed(call)
+
+    system.ledger.answer = then_no_settings
+    response = system.register()
+    assert response.status_code == 201 and label_count(response) == 3
 
 
 # --- Repeated keys ---
@@ -262,7 +286,11 @@ def test_a_repeated_key_gives_the_same_units_without_labels(system, answer, stat
     calls = len(system.ledger.calls)
     again = system.register(headers=headers)
     assert first.status_code == again.status_code == status
-    assert again.json()["labels"] is None
+    assert label_count(again) is None
+    message = again.json()["message"]
+    assert "labels are shown only once" in message and "make new units" in message
+    settled = "the units stay registered" in message
+    assert settled == (status == 201) and ("not settled yet" in message) == (status == 202)
     same = ["groupId", "status", "txId", "unitCodes"]
     assert [again.json()[k] for k in same] == [first.json()[k] for k in same]
     assert len(system.ledger.calls) == calls and system.counts() == (1, 3, 3)
@@ -302,7 +330,8 @@ def test_two_requests_with_one_key_give_one_set_of_labels(system, monkeypatch, l
     # The loser finds the winner's row, still PENDING or already COMMITTED.
     assert sorted(a.status_code for a in answers) in ([201, 201], [201, 202])
     with_labels = [a.json() for a in answers if a.json()["labels"] is not None]
-    assert len(with_labels) == 1
+    how_many = len(with_labels)
+    assert how_many == 1
     assert answers[0].json()["groupId"] == answers[1].json()["groupId"]
     assert answers[0].json()["unitCodes"] == answers[1].json()["unitCodes"]
     assert sorted(system.operations()) == [REGISTER, SIGN, SIGN]
@@ -355,7 +384,8 @@ def test_a_refused_registration_leaves_only_its_row(system, answer, status, code
     headers = key()
     response = system.register(headers=headers)
     assert code_of(response) == (status, code)
-    assert set(response.json()) == {"code", "message"}
+    names = set(response.json())
+    assert names == {"code", "message"}
     assert system.counts() == (0, 0, 0)
     row = system.row()
     assert (row.status, row.error_code) == ("FAILED", code)
@@ -387,7 +417,7 @@ def test_without_signatures_nothing_is_recorded_and_the_key_stays_free(
     assert system.operations() == [SIGN] and nothing_recorded(system)
     system.ledger.answer = system.ledger.succeed
     again = system.register(headers=headers)
-    assert again.status_code == 201 and len(again.json()["labels"]) == 3
+    assert again.status_code == 201 and label_count(again) == 3
 
 
 def test_a_batch_that_is_not_on_the_ledger_yet_is_refused(system):
