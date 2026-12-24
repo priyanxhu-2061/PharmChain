@@ -178,7 +178,9 @@ behind it stays, with what was typed and with labels that are not yet printed. I
 person signs in there, the page is closed.
 
 To see two organisations side by side, use two browser profiles, or a normal and a
-private window. All tabs of one window share one sign-in.
+private window. All tabs of one window share one sign-in: if you sign in as another user in a
+second tab, the page in the first is closed as soon as you return to it. What was typed there
+and labels that are not yet printed are then lost.
 
 **To avoid the warning on Windows** you can trust the certificate for your own Windows
 user. These steps were **not tested on Windows**.
@@ -330,10 +332,10 @@ for the messages under "Likely errors":
 
 | Answer to a write | Next request |
 |---|---|
-| none, 202, 503 `DATABASE_UNAVAILABLE`, 503 `LABELS_UNAVAILABLE`, 500 `INTERNAL`, 401 `NOT_AUTHENTICATED` (an expired login), 403 `CSRF_FAILED` or `FORBIDDEN` | the **same** key, once the cause is gone. This request, or an earlier one with the key, may have been done |
+| none, an error answer without a `code` (such as a 502 or 504 page of the web server), 202, 503 `DATABASE_UNAVAILABLE`, 503 `LABELS_UNAVAILABLE`, 500 `INTERNAL`, 401 `NOT_AUTHENTICATED` (an expired login), 403 `CSRF_FAILED` or `FORBIDDEN` | the **same** key, once the cause is gone. This request, or an earlier one with the key, may have been done |
 | `NOT_ON_LEDGER`, `OPERATOR_CHECK_NEEDED` | none before you have read "Likely errors" |
 | 409 `CHANGE_PENDING` | the same or a new key: nothing was recorded |
-| any other error, also 503 `LEDGER_UNAVAILABLE` and 502 `GATEWAY_ERROR` | a **new** key. The write was not done, and a failure that is recorded under a key is repeated for it |
+| any other `code`, also 503 `LEDGER_UNAVAILABLE` and 502 `GATEWAY_ERROR` | a **new** key. The write was not done, and a failure that is recorded under a key is repeated for it |
 
 | Path under `/api/v1` | Who |
 |---|---|
@@ -732,6 +734,8 @@ Web application:
   nothing detects copies yet (Phase 6).
 - Whoever sees the label sheet, or a PDF of it, sees the scratch codes. They are kept only in the
   memory of the open page, but the browser and its extensions can read that.
+- Signing out in one tab does not clear the others. They may still show data, also a label
+  sheet with scratch codes, so close them.
 - Lists show the database's copy of the ledger. Only the pack history asks the ledger
   itself.
 - A pack or batch that waits for the ledger is settled by `app.sh reconcile`, not from a

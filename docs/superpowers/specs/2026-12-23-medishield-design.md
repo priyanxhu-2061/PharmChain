@@ -631,7 +631,7 @@ In addition, `recalls` has `decided_at` in place of `approved_at`, because a rej
 2. A batch is returned with `manufacturer_msp`, `medicine_code`, `brand_name` and `pending`. A page would otherwise need a second request for each row, and could not show an unsettled change.
 3. A value that is already taken gives 409 `ALREADY_USED`, and `CONFLICT` keeps only its ledger meaning. One code with two meanings cannot be explained to a user.
 4. nginx serves the application at `https://localhost:5173` with a self-signed certificate from `app.sh`. The labels already name this address, and the session cookie is `Secure`.
-5. When a session ends after 15 minutes, a window for signing in opens over the page. The short lifetime stays, and no typed text or unprinted label is lost.
+5. When a session ends after 15 minutes, a window for signing in opens over the page. The short lifetime stays, and no typed text or unprinted label is lost when the same person signs in again. If another person signs in, there or in another tab of the same browser, the page is closed.
 6. A Users page was added. Admins could already manage users through the API.
 7. The types of the pages are generated from the API's OpenAPI description, so that a difference between pages and API is found by the type check.
 
