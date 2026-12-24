@@ -26,17 +26,17 @@ expect() {
   fi
 }
 
-fake good linux 22.13.0
+fake good linux 22.22.0
 fake newer linux 24.1.0
-fake old linux 22.12.9
+fake old linux 22.21.9
 fake ancient linux 18.20.0
-fake windows win32 22.13.0
+fake windows win32 22.22.0
 mkdir "$tmp/empty" "$tmp/node-only" "$tmp/linked" "$tmp/linked-npm"
 ln -s "$tmp/good/node" "$tmp/node-only/node"
 
 expect pass "$tmp/good" ""
 expect pass "$tmp/newer" ""
-expect fail "$tmp/old" "22.12.9"
+expect fail "$tmp/old" "node 22.21.9 is too old: 22.22 or newer"
 expect fail "$tmp/ancient" "nvm install 22"
 expect fail "$tmp/windows" "Windows"
 expect fail "$tmp/empty" "node was not found"
