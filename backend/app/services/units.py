@@ -73,7 +73,12 @@ def checked_pepper(session: Session) -> bytes:
 def ready_batch(
     session: Session, actor: CurrentUser, batch_id: uuid.UUID
 ) -> tuple[MedicineBatch, Medicine]:
-    row = session.execute(readable_batches(actor).where(MedicineBatch.id == batch_id)).one_or_none()
+    # The regulator may read every batch, but only its maker adds units to one.
+    row = session.execute(
+        readable_batches(actor).where(
+            MedicineBatch.id == batch_id, Medicine.manufacturer_id == actor.organisation_id
+        )
+    ).one_or_none()
     # The same answer for no such batch and for another manufacturer's.
     if row is None:
         raise ApiError(404, "NOT_FOUND", "no such batch")
