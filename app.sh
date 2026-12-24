@@ -170,6 +170,11 @@ check_images() {
 # up [--no-build]
 up() {
   local org files=()
+  # Two at once could each make a label key, and the ledger would keep the one whose file the other
+  # has replaced. The lock is on this file and ends with this process.
+  command -v flock >/dev/null || fail "flock is missing. Run: sudo apt install util-linux"
+  exec 9<"$ROOT/app.sh"
+  flock -n 9 || fail "Another \"app.sh up\" is running. Wait until it has ended."
   check_docker
   check_fabric
   command -v openssl >/dev/null || fail "openssl is missing. Run: sudo apt install openssl"

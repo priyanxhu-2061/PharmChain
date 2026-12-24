@@ -14,7 +14,7 @@ fail() {
   exit 1
 }
 
-for tool in curl openssl python3 script; do
+for tool in curl flock openssl python3 script; do
   command -v "$tool" >/dev/null || fail "$tool is missing"
 done
 
@@ -41,9 +41,10 @@ tmp=$(mktemp -d)
 client="medishield-app-test-$$"
 stopped_gateway=""
 edited_medicine=""
-# The distributor's ID while it may be suspended, and whether writes were left PENDING on purpose.
+# The distributor's ID while it may be suspended.
 suspended=""
-lost=""
+# Set at the very end. The exit status does not say it: after a signal it can be 0.
+passed=""
 test_users=()
 brand="API test brand"
 
@@ -58,6 +59,15 @@ restore_brand() {
 # of another can never be settled by reconcile, so this run's own such rows are removed: those
 # whose audit entry, saved in the same database transaction, names this run's regulator.
 approve_again() {
+  local i
+  # After an interruption the API may still be sending the suspension. It is done, one way or the
+  # other, within the 120 seconds that it waits for a gateway. Until then an approval could come
+  # first, and the row removed below could be of a change that is still to happen.
+  for ((i = 0; i < 130; i++)); do
+    [[ $(sql "SELECT count(*) FROM blockchain_transactions
+      WHERE status = 'PENDING' AND entity_id = '$suspended' AND created_at > now() - interval '130 seconds'") != 0 ]] || break
+    sleep 1
+  done
   call reg POST "/organisations/$suspended/approve" >/dev/null || true
   [[ $(status_of DistributorMSP) == APPROVED ]] ||
     { echo "FAIL: the distributor is not approved again: approve it as the regulator" >&2; return 1; }
@@ -68,14 +78,20 @@ approve_again() {
     RETURNING 'removed the unsettled test transaction ' || t.id" >&2
 }
 
-# Makes this run's own PENDING rows old enough for reconcile. The audit entry of each, saved in
-# the same database transaction, names a user of this run.
-age_pending() {
-  sql "UPDATE blockchain_transactions t SET created_at = now() - interval '6 minutes'
-    FROM audit_logs a, users u
-    WHERE t.status = 'PENDING' AND a.entity_id = t.entity_id AND a.created_at = t.created_at
-      AND u.id = a.user_id AND u.email LIKE 'apitest-%-$run@medishield.example'
-    RETURNING t.id"
+# Says what is left PENDING, whichever step made it, and settles nothing. The API, or a process in
+# its container, may still be sending after an interruption. Only the five minutes that reconcile
+# waits make it safe to say that a write is not on the ledger.
+report_pending() {
+  local count
+  # A write that is on its way is usually settled in a moment.
+  sleep 3
+  count=$(sql "SELECT count(*) FROM blockchain_transactions t
+    WHERE t.status = 'PENDING' AND EXISTS (
+      SELECT 1 FROM audit_logs a JOIN users u ON u.id = a.user_id
+      WHERE a.entity_id = t.entity_id AND u.email LIKE 'apitest-%-$run@medishield.example')") ||
+    count="an unknown number of"
+  [[ $count == 0 ]] ||
+    echo "$count writes of this run are still PENDING: wait five minutes, then run: bash app.sh reconcile" >&2
 }
 
 # Through the application's own code. Test users cannot be deleted: the audit log names them.
@@ -102,11 +118,14 @@ cleanup() {
   fi
   [[ -z $edited_medicine ]] || restore_brand || echo "FAIL: restore medicines.brand_name by hand" >&2
   [[ -z $suspended ]] || approve_again || status=1
-  [[ -z $lost ]] || { age_pending >/dev/null && bash app.sh reconcile >&2; } ||
-    { echo "FAIL: writes of this run are still PENDING: run app.sh reconcile later" >&2; status=1; }
+  # Needs no settled writes: reconcile asks the ledger as itself, never as a user.
   if ((${#test_users[@]})); then
     docker exec -i "$(service api)" python -c "$deactivate_users" "${test_users[@]}" ||
       { echo "FAIL: the test users are still active: ${test_users[*]}" >&2; status=1; }
+  fi
+  if [[ -z $passed ]]; then
+    [[ $status != 0 ]] || status=1
+    [[ -z ${run-} ]] || report_pending
   fi
   rm -rf "$tmp"
   exit "$status"
@@ -512,6 +531,13 @@ api=$(service api)
 db=$(service db)
 echo "ok: a second up leaves every password and key file unchanged"
 
+# Two at once could each make a label key, and the ledger takes only one.
+flock -n app.sh true || fail "something still holds the lock of up after it has ended"
+refused=0
+said=$(flock app.sh bash app.sh up --no-build 2>&1) || refused=$?
+[[ $refused != 0 && $said == *"Another \"app.sh up\" is running"* ]] || fail "a second up at the same time did not refuse: $said"
+echo "ok: up refuses while another one is running, and lets go of its lock"
+
 # Without internet the images cannot be built. A stand-in for docker refuses every build, and
 # can report one image as missing, or refuse the migration; the real images are not touched.
 mkdir "$tmp/bin"
@@ -897,7 +923,6 @@ echo "ok: the manufacturer's token gives WRONG_ORGANISATION at the regulator's g
 # each answer away. So the rows and locks are those of a real lost answer. Each kind once after
 # it was sent, and once instead of sending it. Prints: kind, transaction row, entity, and what
 # reconcile must find.
-lost=yes
 docker exec -i "$api" python - "$mfr_email" "$pha_email" "$medicine" "$run" "$batch" "$batch_r" "${a[@]:1:4}" \
   >"$tmp/lost" <<'EOF' || fail "could not make the unsettled writes"
 import sys
@@ -980,6 +1005,9 @@ with ThreadPoolExecutor(len(writes)) as pool:
     for line in pool.map(lambda each: write(*each), writes):
         print(line)
 EOF
+# Each line is printed once its write has returned. docker can report success after an interruption
+# while the writes go on inside, and then nothing may be made old enough for reconcile.
+[[ $(wc -l <"$tmp/lost") == 10 ]] || fail "not every unsettled write has returned"
 # lost_entity KIND : the ID of what that write is about.
 lost_entity() { sed -n "s/^$1 [^ ]* \([^ ]*\) .*/\1/p" "$tmp/lost"; }
 unit_g=$(sql "SELECT unit_code FROM medicine_units WHERE group_id = '$(lost_entity units-True)'")
@@ -995,14 +1023,20 @@ check_stock "$batch" \
   "$unit_h ManufacturerMSP REGISTERED True False"
 refuse CHANGE_PENDING "selling a pack whose sale is not settled" pha POST /sales "{\"unitCode\":\"${a[1]}\"}"
 
-[[ $(age_pending | wc -l) == 10 ]] || fail "not ten writes were waiting for reconcile"
+# Made old enough for reconcile. Safe here only: every one of these writes has returned. The audit
+# entry of each, saved in the same database transaction, names a user of this run.
+aged=$(sql "UPDATE blockchain_transactions t SET created_at = now() - interval '6 minutes'
+  FROM audit_logs a, users u
+  WHERE t.status = 'PENDING' AND a.entity_id = t.entity_id AND a.created_at = t.created_at
+    AND u.id = a.user_id AND u.email LIKE 'apitest-%-$run@medishield.example'
+  RETURNING t.id")
+[[ $(wc -l <<<"$aged") == 10 ]] || fail "not ten writes were waiting for reconcile"
 said=$(bash app.sh reconcile) || fail "reconcile left something unsettled:
 $said"
 while read -r kind row entity outcome; do
   grep -qE "^transaction $row \([a-z_]+ $entity\): $outcome\$" <<<"$said" ||
     fail "reconcile did not find $kind to be $outcome: $said"
 done <"$tmp/lost"
-lost=""
 # What was sent has its effect now, and what was not sent is gone.
 check_stock "$batch" \
   "${a[0]} PharmacyMSP SOLD False False" \
@@ -1142,4 +1176,5 @@ absent -qE 'admin@[a-z]+\.medishield\.example +[A-Za-z0-9_-]{24}' "$tmp/logs" ||
   fail "a password printed by seed is in the logs"
 echo "ok: the logs of $(wc -l <"$tmp/containers") containers hold no password, no key, no pepper, no scratch code and no token"
 
+passed=yes
 echo "PASS: ${#ORGS[@]} gateways, one organisation each, and the complete system behind them"
