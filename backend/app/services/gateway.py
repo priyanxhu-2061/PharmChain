@@ -63,7 +63,7 @@ def is_id(value: Any) -> bool:
 class GatewayClient:
     def __init__(self, transport: httpx.BaseTransport | None = None) -> None:
         # trust_env=False: proxy settings are ignored. The gateways are inside our own network,
-        # and a user's token must never be sent to a web proxy. The client never retries.
+        # and a gateway token must never be sent to a web proxy. The client never retries.
         # No idle connection is used again: the gateway may just have closed it, and a write
         # sent on it would end as "unknown" for nothing.
         limits = httpx.Limits(max_connections=100, max_keepalive_connections=0)

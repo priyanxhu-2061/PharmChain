@@ -703,8 +703,9 @@ while read -r kind value; do
   [[ -n $value ]] || fail "an empty $kind would match everything"
   absent -qF -f <(printf '%s\n' "$value") "$tmp/logs" || fail "a secret ($kind) is in the logs"
 done <"$tmp/secrets"
-# And any other token, such as one that reconcile signs: three parts, the first two JSON.
-absent -qE 'eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' "$tmp/logs" || fail "a token is in the logs"
+# And any other token, such as one that reconcile signs: two JSON parts are enough, so that one
+# cut short is found too.
+absent -qE 'eyJ[A-Za-z0-9_-]+\.eyJ' "$tmp/logs" || fail "a token is in the logs"
 # The first passwords are not known here, so their line as app.sh seed prints it is searched.
 absent -qE 'admin@[a-z]+\.medishield\.example +[A-Za-z0-9_-]{24}' "$tmp/logs" ||
   fail "a password printed by seed is in the logs"

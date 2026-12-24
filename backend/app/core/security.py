@@ -74,7 +74,7 @@ def token_key() -> ec.EllipticCurvePrivateKey:
 
 def password_mark(password_hash: str) -> str:
     # Part of jti: a new password gives a new hash, and so the API refuses the older tokens.
-    # The gateways do not see the database: they accept an old token until it expires.
+    # The gateways never get this token (see create_gateway_token).
     # The hash is salted at random, so this digest tells a reader nothing about the password.
     return hashlib.sha256(password_hash.encode()).hexdigest()[:16]
 

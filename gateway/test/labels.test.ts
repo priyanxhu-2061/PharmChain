@@ -4,6 +4,8 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
+import type { ServiceError } from '@grpc/grpc-js';
+import { GatewayError } from '@hyperledger/fabric-gateway';
 import { labelPayload, loadLabelKey } from '../src/labels';
 import { MSP_ID, newKeys, sign, startGateway } from './support';
 
@@ -101,6 +103,17 @@ test('signs nothing when the ledger holds another key, none or no PEM', async ()
         // Asked again each time, so that a key recorded later counts.
         strictEqual(gateway.calls.length, 2);
     }
+});
+
+test('signs nothing when the organisation is not on the ledger', async () => {
+    const message = `chaincode response 500, NOT_FOUND: no ORG with ID ${MSP_ID}`;
+    const missing = new GatewayError({
+        code: 10, message, details: [{ address: 'peer', mspId: MSP_ID, message }],
+        cause: new Error(message) as ServiceError,
+    });
+    const gateway = await startGateway({ evaluate: async () => { throw missing; } }, MSP_ID, undefined, labelKeys.privateKey);
+    const response = await call(gateway, 'sign', body);
+    deepStrictEqual(response, { status: 404, body: { code: 'NOT_FOUND', message: `no ORG with ID ${MSP_ID}` } });
 });
 
 test('signs nothing when the ledger cannot be asked', async () => {
