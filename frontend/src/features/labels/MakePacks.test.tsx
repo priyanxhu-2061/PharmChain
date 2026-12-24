@@ -279,6 +279,98 @@ test('202: every label is marked, and the next set of the same size gets its own
     expect(second).not.toBe(first);
 });
 
+const PENDING = { status: 202, json: group(2, { status: 'PENDING', message: 'not yet' }) };
+const again = (status: 201 | 202, more = {}) =>
+    ({ status, json: group(2, { status: status === 201 ? 'COMMITTED' : 'PENDING', labels: null, message: 'once', ...more }) });
+const marks = () => screen.queryAllByText(/NOT CONFIRMED,/, { selector: 'li p' }).length;
+const askAgain = (user: User) => user.click(screen.getByRole('button', { name: 'Ask again' }));
+
+async function openWaiting(more: Parameters<typeof fakeApi>[0] = {}) {
+    const all = await open({ [UNITS]: PENDING, ...more });
+    await make(all.user, '2');
+    await screen.findByText('The ledger has not confirmed these packs yet.');
+    expect(marks()).toBe(2);
+    return all;
+}
+function expectSheetWithMark() {
+    expect(screen.getByText(SCRATCH)).toBeDefined();
+    expect(marks()).toBe(2);
+    expect(asksBeforeClosing()).toBe(true);
+}
+
+test('unconfirmed labels stay, marked, through every unclear answer, and lose the mark once the ledger has them', async () => {
+    const { server, user } = await openWaiting({ 'POST /auth/login': person('MANUFACTURER') });
+    expect(screen.getByText(/bash app.sh reconcile/)).toBeDefined();
+
+    const answer = later<Answer>();
+    server.answers[UNITS] = () => answer.promise;
+    await askAgain(user);
+    expectSheetWithMark();
+    expect(screen.getByText('Asking.')).toBeDefined();
+    await act(async () => answer.settle(again(202)));
+    expectSheetWithMark();
+    expect(screen.getByText('Asked again: still not confirmed.')).toBeDefined();
+
+    server.answers[UNITS] = noConnection;
+    await askAgain(user);
+    await screen.findByText(/server did not answer/);
+    expectSheetWithMark();
+
+    server.answers[UNITS] = refusal(403, 'CSRF_FAILED');
+    await askAgain(user);
+    await screen.findByText(/sign-in had ended or changed/);
+    expectSheetWithMark();
+
+    server.answers[UNITS] = signedOut;
+    await askAgain(user);
+    await user.type(await screen.findByLabelText('Password'), 'a password');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(screen.getByText(/sign-in had ended or changed/)).toBeDefined();
+    expectSheetWithMark();
+
+    server.answers[UNITS] = again(201);
+    await askAgain(user);
+    await screen.findByText('The ledger has confirmed these packs.');
+    expect(screen.getByText(/[Dd]estroy any sheet .* mark/)).toBeDefined();
+    expect(screen.getByText(SCRATCH)).toBeDefined();
+    expect(marks()).toBe(0);
+    expect(screen.queryByRole('button', { name: 'Ask again' })).toBeNull();
+    // Still not printed.
+    expect(asksBeforeClosing()).toBe(true);
+    expect(new Set(keys(server)).size).toBe(1);
+    expect(server.to(UNITS).every(({ body }) => (body as { count: number }).count === 2)).toBe(true);
+});
+
+test.each([['NOT_ON_LEDGER', 409], ['OPERATOR_CHECK_NEEDED', 500], ['LEDGER_UNAVAILABLE', 503]])(
+    '%s after asking again takes the sheet away and says what to do with printed labels', async (code, status) => {
+        const { server, user } = await openWaiting();
+        server.answers[UNITS] = refusal(status, code);
+        await askAgain(user);
+        await screen.findByText('Do not use these labels');
+        expect(document.body.innerHTML).not.toContain('SCR');
+        expect(screen.queryByRole('button', { name: 'Print sheet' })).toBeNull();
+        const text = document.body.textContent;
+        expect(text).toMatch(/[Dd]estroy every printed one/);
+        expect(text).toMatch(/tell the operator/i);
+        // Nobody can be sure of that.
+        expect(text).not.toMatch(/no packs were made|were not made|nothing was written/);
+        await user.click(screen.getByRole('button', { name: 'Back to the batch' }));
+        expect(screen.getByRole('button', { name: 'Make packs' })).toBeDefined();
+        expect(asksBeforeClosing()).toBe(false);
+    });
+
+test.each([
+    ['other units', { unitCodes: ['OTHER-1', 'OTHER-2'] }],
+    ['one unit less', { unitCodes: [labels(1)[0].unitCode] }],
+    ['other units with labels', { unitCodes: ['OTHER-1'], labels: [{ ...labels(1)[0], unitCode: 'OTHER-1' }] }],
+])('a confirmation for %s never removes the mark', async (_, more) => {
+    const { server, user } = await openWaiting();
+    server.answers[UNITS] = again(201, more);
+    await askAgain(user);
+    await screen.findByText('The answer does not fit these labels');
+    expectSheetWithMark();
+});
+
 test.each(['', '0', '101', '1.5', '-3'])('"%s" packs are not sent', async count => {
     const { server, user } = await open();
     await user.click(screen.getByRole('button', { name: 'Make packs' }));

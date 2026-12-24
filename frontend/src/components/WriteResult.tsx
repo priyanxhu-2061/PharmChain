@@ -4,7 +4,7 @@ import { canSendAgain, operatorDecides, type Write } from '../api/useWrite';
 import { Notice } from './Notice';
 
 // In place of "sign in to go on", which is still on screen after the sign-in.
-const SIGNED_IN_ANEW = 'Your sign-in had ended or changed.';
+export const SIGNED_IN_ANEW = 'Your sign-in had ended or changed.';
 
 interface Props {
     write: Write<unknown>;

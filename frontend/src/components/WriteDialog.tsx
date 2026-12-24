@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import type { Write } from '../api/useWrite';
 import { Dialog } from './Dialog';
 import { WriteResult } from './WriteResult';
@@ -41,6 +41,17 @@ export function useWriteDialog(write: Write<unknown>, clearForm: () => void, ope
 export function WriteDialog({ title, write, dialog, done, children }: {
     title: string; write: Write<unknown>; dialog: ReturnType<typeof useWriteDialog>; done: string; children: ReactNode;
 }) {
+    const { state } = write;
+    const inside = useRef<HTMLDivElement>(null);
+    // A disabled field loses the focus to the page behind. So it goes to the window while sending,
+    // and after a refusal to the button that sends again.
+    useLayoutEffect(() => {
+        if (state === 'sending') {
+            inside.current?.focus({ preventScroll: true });
+        } else if (state === 'refused') {
+            inside.current?.querySelector<HTMLElement>('form button:not([type="button"])')?.focus();
+        }
+    }, [state]);
     const result = <WriteResult write={write} done={done} inForm={dialog.shown} onNoted={dialog.startAnew}/>;
     if (!dialog.shown) {
         return <div className="mb-5 empty:hidden">{result}</div>;
@@ -50,12 +61,12 @@ export function WriteDialog({ title, write, dialog, done, children }: {
             {/* No form while the outcome is not known: "Ask again" repeats what was sent, and that must
                 not differ from what is on screen. For the same reason nothing can be typed while it
                 is being sent. */}
-            {write.state === 'unknown' ? result : (
-                <>
-                    <fieldset disabled={write.state === 'sending'} className="min-w-0">{children}</fieldset>
+            <div ref={inside} tabIndex={-1} className="outline-none">
+                {state === 'unknown' ? result : <>
+                    <fieldset disabled={state === 'sending'} className="min-w-0">{children}</fieldset>
                     <div className="mt-4 empty:hidden">{result}</div>
-                </>
-            )}
+                </>}
+            </div>
         </Dialog>
     );
 }

@@ -4,7 +4,7 @@ import { expect, test } from 'vitest';
 import { App } from '../../App';
 import { createQueryClient } from '../../api/queryClient';
 import { batch, medicine } from '../../test/catalogue';
-import { fakeApi, later, noConnection, person, refusal } from '../../test/fakeApi';
+import { type Answer, fakeApi, later, noConnection, person, refusal } from '../../test/fakeApi';
 
 async function open(answers: Parameters<typeof fakeApi>[0] = {}, role = 'MANUFACTURER', url = '/batches') {
     window.history.replaceState(null, '', url);
@@ -82,6 +82,20 @@ test('while the outcome is unknown there is no form, so that "Ask again" cannot 
     const [first, second] = server.to('POST /batches');
     expect(second.body).toEqual(first.body);
     expect(second.headers.get('Idempotency-Key')).toBe(first.headers.get('Idempotency-Key'));
+});
+
+test('after a refusal the focus is on the button that sends again, and in the window while it is being sent', async () => {
+    const answer = later<Answer>();
+    const { user } = await open({ 'POST /batches': () => answer.promise });
+    await user.click(screen.getByRole('button', { name: 'Register batch' }));
+    await user.selectOptions(await screen.findByLabelText('Medicine'), 'medicine-1');
+    fireEvent.change(screen.getByLabelText('Manufacture date'), { target: { value: '2026-01-01' } });
+    fireEvent.change(screen.getByLabelText('Expiry date'), { target: { value: '2028-01-01' } });
+    await user.type(screen.getByLabelText('Batch number'), 'B-1{Enter}');
+    // A disabled field cannot keep it: a browser would give it to the page behind.
+    expect(document.activeElement!.matches('dialog *:not(:disabled)')).toBe(true);
+    await act(async () => answer.settle(refusal(409, 'ALREADY_USED')));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Register' }));
 });
 
 test('nothing can be typed while a batch is being sent', async () => {

@@ -6,6 +6,7 @@ import { Notice } from '../../components/Notice';
 import { PageTitle } from '../../components/PageTitle';
 import type { Batch } from '../batches/BatchState';
 import type { Medicine } from '../medicines/useAllMedicines';
+import type { Confirmation } from './confirmation';
 import { LabelSheet } from './LabelSheet';
 
 // The last question before the codes are gone.
@@ -26,16 +27,49 @@ function AllPrinted({ onYes, onNo }: { onYes: () => void; onNo: () => void }) {
     );
 }
 
+// What the ledger says of the packs, above the sheet. Nothing if it had them from the start.
+function LedgerNotice({ confirmation, onAskAgain }: { confirmation: Confirmation; onAskAgain: () => void }) {
+    switch (confirmation.state) {
+        case 'waiting':
+            return (
+                <Notice tone="waiting" title="The ledger has not confirmed these packs yet."
+                    action={{ label: confirmation.asking ? 'Asking' : 'Ask again', run: onAskAgain }}>
+                    <p>
+                        Keep this page open. After five minutes an operator can settle it (<code className="font-mono text-[14.5px]">bash app.sh reconcile</code>).
+                        Then press "Ask again". If you must leave, print now: every label says NOT CONFIRMED, DO NOT USE.
+                    </p>
+                    {confirmation.said && <p className="mt-2 font-medium">{confirmation.said}</p>}
+                </Notice>
+            );
+        case 'confirmed-later':
+            return (
+                <Notice tone="success" title="The ledger has confirmed these packs.">
+                    Print this sheet now. Destroy any sheet printed with the mark NOT CONFIRMED.
+                </Notice>
+            );
+        case 'mismatch':
+            return (
+                <Notice tone="error" title="The answer does not fit these labels">
+                    The server confirmed other packs than these. Do not use these labels, and tell the operator of MediShield.
+                </Notice>
+            );
+        default:
+            return null;
+    }
+}
+
 // The one time that the scratch codes are on screen. They are handed down from the state of
 // MakePacks and must be put nowhere else.
-export function LabelsView({ labels, confirmed, batch, medicine, onPrinted }: {
-    labels: Schemas['LabelOut'][]; confirmed: boolean; batch: Batch; medicine: Medicine; onPrinted: () => void;
+export function LabelsView({ labels, confirmation, batch, medicine, onAskAgain, onPrinted }: {
+    labels: Schemas['LabelOut'][]; confirmation: Confirmation; batch: Batch; medicine: Medicine; onAskAgain: () => void; onPrinted: () => void;
 }) {
+    const { state } = confirmation;
+    const confirmed = state === 'confirmed' || state === 'confirmed-later';
     // The button that had the focus is gone. This tells a screen reader what came instead.
     const top = useRef<HTMLDivElement>(null);
     useEffect(() => {
         top.current?.focus();
-    }, []);
+    }, [state]);
     const [asking, setAsking] = useState(false);
     return (
         <>
@@ -45,14 +79,9 @@ export function LabelsView({ labels, confirmed, batch, medicine, onPrinted }: {
                     <button type="button" className="btn" onClick={() => window.print()}><Printer size={20} aria-hidden/>Print sheet</button>
                 </PageTitle>
                 <div className="mb-[22px] grid gap-3">
-                    {!confirmed && (
-                        <Notice tone="waiting" title="The ledger has not confirmed these packs yet.">
-                            Every label says NOT CONFIRMED, DO NOT USE. Print them now all the same, and look at the stock later. Once these packs no
-                            longer wait for the ledger there, they are registered. If they are gone from the stock, they were not made: destroy the labels.
-                        </Notice>
-                    )}
+                    <LedgerNotice confirmation={confirmation} onAskAgain={onAskAgain}/>
                     <Notice tone="warning" title="These codes are shown once.">
-                        Print now. If you leave this page first, the labels are lost and you must make new packs. A PDF of this sheet
+                        {confirmed && 'Print now. '}If you leave this page first, the labels are lost and you must make new packs. A PDF of this sheet
                         holds the secret codes too: delete it once it is printed.
                     </Notice>
                 </div>

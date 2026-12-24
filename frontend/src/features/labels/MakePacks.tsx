@@ -1,6 +1,6 @@
 import { PackagePlus } from 'lucide-react';
 import { useId, useState } from 'react';
-import { api, type Schemas } from '../../api/client';
+import { api } from '../../api/client';
 import { useRefreshAfter } from '../../api/useRefreshAfter';
 import { operatorDecides, useWrite } from '../../api/useWrite';
 import { Field } from '../../components/Field';
@@ -12,11 +12,11 @@ import { useWriteDialog, WriteDialog } from '../../components/WriteDialog';
 import { BatchDetails } from '../batches/BatchDetails';
 import { type Batch, whyNoPacks } from '../batches/BatchState';
 import type { Medicine } from '../medicines/useAllMedicines';
+import { confirmationOf, type Group } from './confirmation';
 import { LabelsView } from './LabelsView';
 
 const UNPRINTED = 'The labels are not marked as printed. If you leave this page, they are lost: their scratch codes are never shown again, and you must make new packs.';
 const CODES_LOST = 'The answer to it holds the scratch codes of the new packs. They would be lost, and you would have to make new packs.';
-type Group = Schemas['UnitGroupOut'];
 
 function CountForm({ count, onChange, sending, onSend }: { count: string; onChange: (count: string) => void; sending: boolean; onSend: () => void }) {
     const { form, errors, check } = useFormErrors<'count'>();
@@ -57,6 +57,19 @@ function LostLabels({ group: { unitCodes, status, message }, onMakeNew, onClose 
     );
 }
 
+// Asking again ended without a confirmation. Without a claim that no packs were made: the ledger may
+// hold them, or take them later.
+function NoLabels({ onClose }: { onClose: () => void }) {
+    return (
+        <>
+            <Notice tone="error" title="Do not use these labels">
+                It is not certain whether the ledger holds these packs. Destroy every printed one, and tell the operator of MediShield before you make new packs.
+            </Notice>
+            <button type="button" className="btn my-5" onClick={onClose}>Back to the batch</button>
+        </>
+    );
+}
+
 // The page of one batch for its manufacturer, with one set of new packs and their labels. The
 // labels are in the state of this component and nowhere else. onFinished must remove it.
 export function MakePacks({ batch, medicine, again, askAtOnce, onReload, onFinished }: {
@@ -70,27 +83,39 @@ export function MakePacks({ batch, medicine, again, askAtOnce, onReload, onFinis
     // Also after an outcome for the operator: the next packs, even as many, need a key of their own.
     const dialog = useWriteDialog(write, () => onFinished(false), askAtOnce && !reason);
     const { state, data: group } = write;
+    // The answer that holds the labels. Asking again clears write.data, and no later answer has them.
+    const [first, setFirst] = useState<Group | null>(null);
+    if (!first && group?.labels) {
+        setFirst(group);
+    }
+    const confirmation = first && confirmationOf(first, write);
+    // Labels that must not be used leave the state too, so that nothing can show or print them again.
+    if (first?.labels && confirmation?.state === 'gone') {
+        setFirst({ ...first, labels: null });
+    }
+    const labels = first?.labels;
     const open = unsettled(write);
-    const leaving = group?.labels ? UNPRINTED : open && !operatorDecides(write.error) ? `${open} ${CODES_LOST}` : open;
+    const leaving = labels ? UNPRINTED : open && !operatorDecides(write.error) ? `${open} ${CODES_LOST}` : open;
 
     return (
         <>
             <LeaveWarning reason={leaving}/>
-            {group?.labels ? (
-                <LabelsView labels={group.labels} confirmed={state === 'committed'} batch={batch} medicine={medicine} onPrinted={() => onFinished(false)}/>
+            {labels && confirmation ? (
+                <LabelsView labels={labels} confirmation={confirmation} onAskAgain={write.retry} batch={batch} medicine={medicine} onPrinted={() => onFinished(false)}/>
             ) : (
                 <>
                     <PageTitle title={`Batch ${batch.batchNo}`}>
-                        {!group && (
+                        {!group && !first && (
                             // After a finished set the focus starts here, because the button that had it is gone.
                             <button type="button" className="btn" autoFocus={again} disabled={!!reason} aria-describedby={reason ? reasonId : undefined} onClick={dialog.show}>
                                 <PackagePlus size={20} aria-hidden/>Make packs
                             </button>
                         )}
                     </PageTitle>
-                    {reason && <p id={reasonId} className="mb-5">{reason}</p>}
-                    {group && <LostLabels group={group} onMakeNew={() => onFinished(true)} onClose={() => onFinished(false)}/>}
-                    {!group && (
+                    {reason && !first && <p id={reasonId} className="mb-5">{reason}</p>}
+                    {first && <NoLabels onClose={() => onFinished(false)}/>}
+                    {group && !first && <LostLabels group={group} onMakeNew={() => onFinished(true)} onClose={() => onFinished(false)}/>}
+                    {!group && !first && (
                         <WriteDialog title="Make packs" write={write} dialog={dialog} done="">
                             <CountForm count={count} onChange={setCount} sending={state === 'sending'} onSend={() => write.submit({ count: Number(count) })}/>
                         </WriteDialog>
