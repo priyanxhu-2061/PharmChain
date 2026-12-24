@@ -401,8 +401,10 @@ def test_a_refused_registration_leaves_only_its_row(system, answer, status, code
         (refusal(409, "NO_LABEL_KEY"), 409, "NO_LABEL_KEY"),
         (refusal(409, "LABEL_KEY_MISMATCH"), 409, "LABEL_KEY_MISMATCH"),
         (refusal(401, "INVALID_TOKEN"), 502, "GATEWAY_ERROR"),
-        (stopped, 503, "LEDGER_UNAVAILABLE"),
-        (lambda call: httpx.Response(200, json={"signed": []}), 503, "LEDGER_UNAVAILABLE"),
+        # Not LEDGER_UNAVAILABLE: with that code the failure is recorded and the key used up.
+        (stopped, 503, "LABELS_UNAVAILABLE"),
+        (refusal(503, "LEDGER_UNAVAILABLE"), 503, "LABELS_UNAVAILABLE"),
+        (lambda call: httpx.Response(200, json={"signed": []}), 503, "LABELS_UNAVAILABLE"),
     ],
 )
 def test_without_signatures_nothing_is_recorded_and_the_key_stays_free(

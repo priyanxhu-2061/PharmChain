@@ -4,7 +4,7 @@
     "private": true,
     "description": "MediShield gateway: one organisation's door to the ledger",
     "engines": {
-        "node": ">=22.13"
+        "node": ">=22.22"
     },
     "scripts": {
         "build": "rm -rf build && tsc",

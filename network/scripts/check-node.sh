@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Stops with advice unless "node" and "npm" are Linux programs and Node is at least 22.13.
+# Stops with advice unless "node" and "npm" are Linux programs and Node is at least 22.22, which
+# the web pages in frontend/ need. The contract, the gateway and e2e/ use the same one.
 # In WSL the Windows ones are on the PATH too, under /mnt/, and building with them
-# fails in confusing ways. Called by deploy.sh and chaincode/package.sh.
+# fails in confusing ways. Called by deploy.sh, chaincode/package.sh and "app.sh test-ui".
 set -euo pipefail
 
 stop() {
@@ -22,4 +23,4 @@ done
 read -r platform version <<<"$(node -p 'process.platform + " " + process.versions.node')"
 [[ $platform == linux ]] || stop "node is a Windows or other non-Linux build ($platform)."
 IFS=. read -r major minor _ <<<"$version"
-((major > 22 || (major == 22 && minor >= 13))) || stop "node $version is too old: 22.13 or newer is needed."
+((major > 22 || (major == 22 && minor >= 22))) || stop "node $version is too old: 22.22 or newer is needed."

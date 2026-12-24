@@ -99,8 +99,40 @@ def test_stock_is_filtered_and_paged(shop):
     assert codes_of(pages[0] + pages[1]) == sorted(shop.codes)
 
 
+def test_one_pack_is_found_by_its_code(shop):
+    mine, makers = shop.codes[0], shop.codes[2]
+    assert codes_of(stock(shop, "pharmacy", unit_code=mine)) == [mine]
+    assert codes_of(stock(shop, "regulator", unit_code=makers)) == [makers]
+    # Exactly this code, not a part of one.
+    assert stock(shop, "pharmacy", unit_code=mine[:-1]) == []
+
+
+@pytest.mark.parametrize("who", ["pharmacy", "distributor", "rival"])
+def test_another_organisations_code_looks_like_an_unknown_one(shop, who):
+    assert stock(shop, who, unit_code=shop.codes[2]) == []
+    assert stock(shop, who, unit_code="NOSUCHUNIT") == []
+
+
+def test_the_code_filter_works_with_the_others(shop):
+    code = shop.codes[0]
+    batch = str(shop.stored(MedicineBatch)[0].id)
+    found = stock(shop, "pharmacy", unit_code=code, status="AT_PHARMACY", batch_id=batch)
+    assert codes_of(found) == [code]
+    assert stock(shop, "pharmacy", unit_code=code, status="SOLD") == []
+    assert stock(shop, "pharmacy", unit_code=code, batch_id=str(uuid.uuid4())) == []
+
+
 @pytest.mark.parametrize(
-    "params", [{"status": "LOST"}, {"batch_id": "B-1"}, {"limit": 101}, {"offset": -1}]
+    "params",
+    [
+        {"status": "LOST"},
+        {"batch_id": "B-1"},
+        {"limit": 101},
+        {"offset": -1},
+        {"unit_code": ""},
+        {"unit_code": "A" * 65},
+        {"unit_code": "A\u200bB"},
+    ],
 )
 def test_a_wrong_stock_filter_is_refused(shop, params):
     response = shop.client["regulator"].get(UNITS, params=params)

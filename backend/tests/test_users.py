@@ -110,7 +110,7 @@ def test_passwords_at_the_limits_are_accepted(admin, length):
 def test_a_taken_email_gives_409_and_changes_nothing(admin, db, email):
     before = snapshot(db)
     response = admin.post(USERS, json=NEW | {"email": email})
-    assert (response.status_code, response.json()["code"]) == (409, "CONFLICT")
+    assert (response.status_code, response.json()["code"]) == (409, "ALREADY_USED")
     assert snapshot(db) == before
 
 

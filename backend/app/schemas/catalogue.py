@@ -91,6 +91,10 @@ class BatchCreate(Input):
 class BatchOut(Output):
     id: uuid.UUID
     medicine_id: uuid.UUID
+    # Of the medicine, so that a list needs no second request for each row.
+    manufacturer_msp: str
+    medicine_code: str
+    brand_name: str
     batch_no: str
     manufacture_date: date
     expiry_date: date
@@ -100,3 +104,5 @@ class BatchOut(Output):
     tx_id: str | None
     # NONE, REQUESTED or RECALLED, from the recalls (services/recalls.py).
     recall_status: str
+    # Whether a ledger write holds the batch: its registration, or one about its recall.
+    pending: bool

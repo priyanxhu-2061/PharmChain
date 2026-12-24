@@ -54,7 +54,7 @@ def add_error_handlers(app: FastAPI) -> None:
         # Only a taken value is the caller's doing. Anything else is a bug of ours.
         if isinstance(error.orig, UniqueViolation):
             log.warning("refused by constraint %s", diag.constraint_name)
-            return reply(409, "CONFLICT", "this conflicts with what is already stored")
+            return reply(409, "ALREADY_USED", "this conflicts with what is already stored")
         log.error("the database refused a row: %s", diag.constraint_name or diag.column_name)
         return reply(500, "INTERNAL", "something went wrong")
 

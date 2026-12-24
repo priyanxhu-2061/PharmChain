@@ -25,7 +25,7 @@ from app.models import (
 )
 from app.schemas.units import HistoryEntryOut, HistoryOut, LabelOut, UnitGroupOut, UnitOut
 from app.services import ledger
-from app.services.catalogue import own_batches
+from app.services.catalogue import readable_batches
 from app.services.effects import ACCEPT, REGISTER_UNITS
 from app.services.gateway import GatewayClient, LedgerRefused, LedgerUnavailable
 from app.services.recalls import in_force
@@ -73,13 +73,16 @@ def checked_pepper(session: Session) -> bytes:
 def ready_batch(
     session: Session, actor: CurrentUser, batch_id: uuid.UUID
 ) -> tuple[MedicineBatch, Medicine]:
+    # The regulator may read every batch, but only its maker adds units to one.
     row = session.execute(
-        own_batches(actor).add_columns(Medicine).where(MedicineBatch.id == batch_id)
+        readable_batches(actor).where(
+            MedicineBatch.id == batch_id, Medicine.manufacturer_id == actor.organisation_id
+        )
     ).one_or_none()
     # The same answer for no such batch and for another manufacturer's.
     if row is None:
         raise ApiError(404, "NOT_FOUND", "no such batch")
-    batch, status, _, _, medicine = row
+    batch, medicine, _, status, _, _ = row
     # Only its registration counts. Whether a recall forbids more units, the contract decides.
     if status != "COMMITTED":
         raise ApiError(409, "BATCH_NOT_READY", "the batch is not on the ledger yet")
@@ -94,7 +97,10 @@ def signed_labels(gateway: GatewayClient, actor: CurrentUser, labels: list[dict]
     except LedgerRefused as refused:
         raise ledger.failure(refused.code, refused.message) from None
     except LedgerUnavailable:
-        raise ledger.failure("LEDGER_UNAVAILABLE", ledger.UNAVAILABLE_MESSAGE) from None
+        # A code of its own: LEDGER_UNAVAILABLE says that the failure is recorded under the key.
+        raise ApiError(
+            503, "LABELS_UNAVAILABLE", "the labels could not be signed; nothing was written"
+        ) from None
 
 
 def repeated_group(
@@ -269,6 +275,7 @@ def list_units(
     actor: CurrentUser,
     batch_id: uuid.UUID | None,
     status: str | None,
+    unit_code: str | None,
     limit: int,
     offset: int,
 ) -> list[UnitOut]:
@@ -296,6 +303,8 @@ def list_units(
         query = query.where(MedicineUnit.batch_id == batch_id)
     if status:
         query = query.where(MedicineUnit.status_cache == status)
+    if unit_code:
+        query = query.where(MedicineUnit.unit_code == unit_code)
     rows = session.execute(query.order_by(MedicineUnit.unit_code).limit(limit).offset(offset))
     return [UnitOut(**row._mapping) for row in rows]
 

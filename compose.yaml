@@ -13,9 +13,9 @@ networks:
   app:
     name: medishield-app
     internal: true
-  # For the API alone, because an internal network cannot publish a port. Without masquerade
-  # its packets to other computers keep a private address, so no answer comes back and no
-  # connection is made. It does not stop every outgoing packet: one can still leave.
+  # For the API and the web server, because an internal network cannot publish a port. Without
+  # masquerade their packets to other computers keep a private address, so no answer comes back
+  # and no connection is made. It does not stop every outgoing packet: one can still leave.
   web:
     name: medishield-web
     driver_opts:
@@ -191,6 +191,44 @@ services:
       start_interval: 1s
     # A stop lets running requests finish; one may wait 120 s for a gateway.
     stop_grace_period: 130s
+
+  # The web server: the pages over HTTPS, and /api passed on to the API (frontend/nginx.conf).
+  # On "web" only, so it reaches no database and no gateway.
+  web:
+    image: medishield-web:1.0.0
+    pull_policy: never
+    build:
+      context: ./frontend
+      secrets: [build_ca]
+    # The private key can be read by its owner only, as for the gateways.
+    user: "${APP_UID:?start this with app.sh}:${APP_GID:?start this with app.sh}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [web]
+    ports: ["127.0.0.1:5173:8443"]
+    # As for the API: no outside name is looked up.
+    dns: [127.0.0.1]
+    volumes:
+      - {<<: *file, source: ./secrets/web-cert.pem, target: /run/medishield/web-cert.pem}
+      - {<<: *file, source: ./secrets/web-private.pem, target: /run/medishield/web-private.pem}
+    # Where nginx keeps its process ID and temporary files.
+    tmpfs: [/tmp]
+    # Read once, at start, like the gateways' files. The private key changes only together
+    # with the certificate.
+    labels:
+      medishield.keys: ${WEB_KEYS_HASH-}
+    healthcheck:
+      # Its own page only: the server is not ill because the API is. The certificate is not
+      # checked: this asks only whether the server answers.
+      test: [CMD, curl, -ksf, -o, /dev/null, https://127.0.0.1:8443/]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+    # A stop lets running requests finish; one may wait 150 s for the API.
+    stop_grace_period: 160s
 
   # Run by app.sh before the API starts, then removed. The only container of ours that gets
   # the password of the database's owner.

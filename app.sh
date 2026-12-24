@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the MediShield application on top of the Fabric network:
-# app.sh up [--no-build]|seed|reconcile|test|down|clean
+# app.sh up [--no-build]|seed|reconcile|test|test-ui|down|clean
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -103,6 +103,35 @@ create_passwords_and_pepper() {
     fail "The files in $SECRETS belong to another user. Run app.sh as that user, without sudo."
 }
 
+# secrets/web-private.pem and web-cert.pem: the web server's key and self-signed certificate. The
+# one pair that is replaced: nothing but the browser's trust depends on it. A new one is made when
+# one of the two is missing, when they do not belong together, or when under 30 days remain.
+create_web_certificate() {
+  local key="$SECRETS/web-private.pem" cert="$SECRETS/web-cert.pem"
+  [[ ( ! -e $key || -O $key ) && ( ! -e $cert || -O $cert ) ]] ||
+    fail "The files in $SECRETS belong to another user. Run app.sh as that user, without sudo."
+  if [[ -f $key && -f $cert ]] &&
+    openssl x509 -in "$cert" -noout -checkend $((30 * 86400)) >/dev/null 2>&1 &&
+    [[ $(openssl x509 -in "$cert" -noout -pubkey) == "$(openssl pkey -in "$key" -pubout 2>/dev/null)" ]]; then
+    return
+  fi
+  # Only this user may read the files.
+  (
+    umask 077
+    mkdir -p "$SECRETS"
+    # A leftover file would keep its old mode.
+    rm -f "$key.tmp" "$cert.tmp"
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$key.tmp" -out "$cert.tmp" \
+      -days 397 -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
+      -addext basicConstraints=critical,CA:FALSE -addext keyUsage=critical,digitalSignature \
+      -addext extendedKeyUsage=serverAuth
+    # Moved into place only when complete. Should this stop between the two, they do not belong
+    # together, and the next "up" makes both again.
+    mv "$key.tmp" "$key"
+    mv "$cert.tmp" "$cert"
+  )
+}
+
 # Stops when a file is lost that a new one cannot stand in for. Runs before any file is made, so
 # that nothing has changed when the original comes back.
 check_lost_files() {
@@ -184,6 +213,7 @@ up() {
   # The manufacturer's gateway signs labels.
   create_key_pair label
   create_passwords_and_pepper
+  create_web_certificate
 
   # A change in any of these replaces the gateways (see compose.yaml). A private key changes
   # only together with its certificate or its public key, so it is not read here.
@@ -196,7 +226,9 @@ up() {
   # gives nothing away.
   API_KEYS_HASH=$(cat "$SECRETS/token-public.pem" "$SECRETS/db-app-password" "$SECRETS/pepper" |
     sha256sum | cut -d' ' -f1)
-  export KEYS_HASH API_KEYS_HASH
+  # And for the web server.
+  WEB_KEYS_HASH=$(sha256sum <"$SECRETS/web-cert.pem" | cut -d' ' -f1)
+  export KEYS_HASH API_KEYS_HASH WEB_KEYS_HASH
 
   if [[ ${1-} == --no-build ]]; then
     check_images
@@ -212,6 +244,7 @@ up() {
   # Through the manufacturer's gateway, so it must run.
   run_in_api app.label_key ||
     fail "The application is running, but no labels can be made (see the line above)."
+  echo "The application is at https://localhost:5173"
 }
 
 # run_in_api MODULE : runs it in the API container. What "exec" prints goes to this terminal
@@ -236,6 +269,39 @@ run_tests() {
   uv run --locked pytest
 }
 
+# Browser tests (frontend/e2e) on the running application, as the admins of the four organisations.
+# UI_EMAIL_<ORGANISATION> names another admin than the first one. A password comes from
+# UI_PASSWORD_<ORGANISATION> or is asked for. The tests get it in their environment, never on a
+# command line.
+test_ui() {
+  local org email password
+  check_docker
+  [[ -n $(app_compose ps --status running --quiet web) ]] ||
+    fail "The application is not running. Run: bash app.sh up"
+  bash "$NETWORK_DIR/scripts/check-node.sh"
+  cd "$ROOT/frontend"
+  [[ -x node_modules/.bin/playwright ]] || fail "The packages of the pages are missing. Run: (cd frontend && npm ci)"
+  # CHROMIUM_PATH: another Chromium than the one that Playwright downloads.
+  node -e 'const { chromium } = require("@playwright/test");
+    process.exit(require("fs").existsSync(process.env.CHROMIUM_PATH || chromium.executablePath()) ? 0 : 1)' ||
+    fail "Chromium is missing. Run: (cd frontend && npx playwright install --with-deps chromium)"
+  for org in "${ORGS[@]}"; do
+    email="UI_EMAIL_${org^^}" password="UI_PASSWORD_${org^^}"
+    export "$email=${!email:-admin@$(org_domain "$org")}"
+    if [[ -z ${!password-} ]]; then
+      [[ -t 0 ]] || fail "$password is not set, and there is no terminal to ask for it."
+      # Ctrl-D ends "read" with an error. The next line then says what is missing.
+      IFS= read -rsp "Password of ${!email}: " "$password" || true
+      echo >&2
+      [[ -n ${!password} ]] || fail "No password was given."
+    fi
+    export "${password?}"
+  done
+  # With these set, Playwright would log what is typed.
+  unset DEBUG PWDEBUG
+  node_modules/.bin/playwright test
+}
+
 down() {
   check_docker
   # Removes the containers and the networks of the application. The keys, the database and
@@ -256,7 +322,7 @@ clean() {
 }
 
 usage() {
-  echo "usage: app.sh up [--no-build]|seed|reconcile|test|down|clean" >&2
+  echo "usage: app.sh up [--no-build]|seed|reconcile|test|test-ui|down|clean" >&2
   exit 2
 }
 
@@ -267,5 +333,9 @@ case "${1-}" in
     ;;
   seed | reconcile | down | clean) "$1" ;;
   test) run_tests ;;
+  test-ui)
+    [[ $# == 1 ]] || usage
+    test_ui
+    ;;
   *) usage ;;
 esac
