@@ -10,7 +10,7 @@ import type { Confirmation } from './confirmation';
 import { LabelSheet } from './LabelSheet';
 
 // The last question before the codes are gone.
-function AllPrinted({ onYes, onNo }: { onYes: () => void; onNo: () => void }) {
+function AllPrinted({ waiting, onYes, onNo }: { waiting: boolean; onYes: () => void; onNo: () => void }) {
     // After the window has opened, which puts the focus on its first button. The safe answer has it.
     const no = useRef<HTMLButtonElement>(null);
     useEffect(() => {
@@ -19,6 +19,12 @@ function AllPrinted({ onYes, onNo }: { onYes: () => void; onNo: () => void }) {
     return (
         <Dialog title="Are all labels printed?" onClose={onNo}>
             <p className="mb-5">Check that every label is on paper and can be read. The scratch codes are never shown again after this.</p>
+            {waiting && (
+                <p className="mb-5">
+                    The ledger has not confirmed these packs yet. After "Yes" you cannot ask the ledger again here, and you cannot get
+                    labels without the mark. The stock shows later whether these packs are still waiting for the ledger.
+                </p>
+            )}
             <div className="flex flex-wrap gap-3">
                 <button type="button" className="btn" onClick={onYes}>Yes, all are printed</button>
                 <button type="button" className="btn btn-secondary" ref={no} onClick={onNo}>Not yet</button>
@@ -70,12 +76,14 @@ export function LabelsView({ labels, confirmation, batch, medicine, onAskAgain, 
     useEffect(() => {
         top.current?.focus();
     }, [state]);
-    const [asking, setAsking] = useState(false);
+    // The state in which the question was asked. It closes when the ledger's answer changes: "Yes" was
+    // meant for what was on screen then.
+    const [askedIn, setAskedIn] = useState<Confirmation['state'] | null>(null);
     return (
         <>
             <div ref={top} tabIndex={-1} className="outline-none print:hidden">
                 <PageTitle title={`Labels for ${labels.length} new ${labels.length === 1 ? 'pack' : 'packs'}`}>
-                    <button type="button" className="btn btn-secondary" onClick={() => setAsking(true)}>I have printed them</button>
+                    <button type="button" className="btn btn-secondary" onClick={() => setAskedIn(state)}>I have printed them</button>
                     <button type="button" className="btn" onClick={() => window.print()}><Printer size={20} aria-hidden/>Print sheet</button>
                 </PageTitle>
                 <div className="mb-[22px] grid gap-3">
@@ -86,7 +94,7 @@ export function LabelsView({ labels, confirmation, batch, medicine, onAskAgain, 
                     </Notice>
                 </div>
             </div>
-            {asking && <AllPrinted onYes={onPrinted} onNo={() => setAsking(false)}/>}
+            {askedIn === state && <AllPrinted waiting={state === 'waiting'} onYes={onPrinted} onNo={() => setAskedIn(null)}/>}
             <LabelSheet labels={labels} medicine={medicine} batch={batch} confirmed={confirmed}/>
         </>
     );

@@ -371,6 +371,36 @@ test.each([
     expectSheetWithMark();
 });
 
+const printedQuestion = () => screen.queryByRole('dialog', { name: 'Are all labels printed?' });
+
+test.each([
+    ['confirms the packs', again(201), 'The ledger has confirmed these packs.'],
+    ['confirms other packs', again(201, { unitCodes: ['OTHER-1', 'OTHER-2'] }), 'The answer does not fit these labels'],
+])('the question about printing closes when the ledger %s behind it', async (_, settled, title) => {
+    const { server, user } = await openWaiting();
+    const answer = later<Answer>();
+    server.answers[UNITS] = () => answer.promise;
+    await askAgain(user);
+    await user.click(screen.getByRole('button', { name: 'I have printed them' }));
+    expect(printedQuestion()).not.toBeNull();
+    await act(async () => answer.settle(settled));
+    expect(screen.getByText(title)).toBeDefined();
+    expect(printedQuestion()).toBeNull();
+    expect(screen.getByText(SCRATCH)).toBeDefined();
+});
+
+test('while the packs are not confirmed, the question says what "Yes" ends; afterwards it does not', async () => {
+    const { server, user } = await openWaiting();
+    await user.click(screen.getByRole('button', { name: 'I have printed them' }));
+    expect(printedQuestion()!.textContent).toMatch(/cannot ask the ledger again here.*labels without the mark.*stock shows later/);
+    await user.click(screen.getByRole('button', { name: 'Not yet' }));
+    server.answers[UNITS] = again(201);
+    await askAgain(user);
+    await screen.findByText('The ledger has confirmed these packs.');
+    await user.click(screen.getByRole('button', { name: 'I have printed them' }));
+    expect(printedQuestion()!.textContent).not.toMatch(/ask the ledger again/);
+});
+
 test.each(['', '0', '101', '1.5', '-3'])('"%s" packs are not sent', async count => {
     const { server, user } = await open();
     await user.click(screen.getByRole('button', { name: 'Make packs' }));
