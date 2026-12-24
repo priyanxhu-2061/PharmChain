@@ -110,9 +110,11 @@ bash app.sh clean       # delete the containers and the database; asks first
 
 `up` returns when every container is healthy. It creates what is missing in
 `secrets/` (mode 600, ignored by Git) and never replaces what is there: the key
-pair for user tokens, the password of the database's owner and the password of the
-role that the API uses. Keep these files with the database: without
-`secrets/db-password` an existing database cannot be updated.
+pair for user tokens, the password of the database's owner, the password of the
+role that the API uses, and the pepper for scratch codes. Keep these files with the
+database: without `secrets/db-password` an existing database cannot be updated, and
+without the original `secrets/pepper` the API does not start and no scratch code
+already printed can be checked.
 
 `up` builds the images first, and a build may need the internet. Where there is
 none, for example at a demonstration venue, run a normal `bash app.sh up` with
@@ -181,7 +183,12 @@ changes a password, their own included, with `PATCH /api/v1/users/{id}` and
 | `GET /organisations`; `POST /organisations/{id}/approve` or `/suspend` | everyone signed in; the regulator |
 | `GET, POST /medicines` | everyone reads; a manufacturer adds |
 | `GET, POST /batches`, `GET /batches/{id}` | a manufacturer, its own |
+| `POST /batches/{id}/units` with `{"count": 1 to 100}` | a manufacturer, its own |
 | `GET /health` | anyone |
+
+The answer to `POST /batches/{id}/units` holds the labels with their scratch codes,
+**this one time only**: the codes are stored nowhere. A repeated key gives the same
+units with `"labels": null`, so labels that were lost need new units.
 
 ### What each container may read
 
@@ -192,7 +199,7 @@ PostgreSQL as its `postgres` user.
 | Container | Files and secrets it gets | Networks |
 |---|---|---|
 | `gateway-<organisation>` (4) | that organisation's TLS CA certificate, gateway certificate and private key; the token's public key | `medishield` (Fabric), `medishield-app` |
-| `api` | the token's private key; the password of the database role `medishield_app`. No Fabric identity | `medishield-app`, `medishield-web` |
+| `api` | the token's private key; the pepper; the password of the database role `medishield_app`. No Fabric identity | `medishield-app`, `medishield-web` |
 | `migrate` (runs during `up`, then removed) | both database passwords | `medishield-app` |
 | `db` | the database volume; the owner's password only on its very first start | `medishield-app` |
 | `db-test` (only for `app.sh test`) | nothing secret: data in memory, no password | its own; port 5433 on `127.0.0.1` |
@@ -385,6 +392,16 @@ database, but already counts it as created. There is nothing in it yet: run
 
 **Port 8000 or 5433 is taken** (`port is already allocated`). Stop the program
 that holds it (`sudo ss -ltnp | grep -E ':(8000|5433) '`).
+
+**`missing or invalid settings: PEPPER_PATH (not the pepper of this database)`** in the
+API's log, or 500 `WRONG_PEPPER`. `secrets/pepper` is not the file that this database
+was used with. Restore the original and run `bash app.sh up`.
+
+**409 `BATCH_NOT_READY`** when registering units. The batch itself is still `PENDING`:
+wait five minutes and run `bash app.sh reconcile`.
+
+**409 `NO_LABEL_KEY`** when registering units. The manufacturer's gateway has no key to
+sign labels with. Nothing was recorded.
 
 **`uv is missing`** or `The test database is not running`. Install uv (step 5),
 and use `bash app.sh test`, which starts the test database.

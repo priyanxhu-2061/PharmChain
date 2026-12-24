@@ -20,9 +20,9 @@ from sqlalchemy.orm import Session
 
 from app.core import security
 from app.core.db import get_engine
-from app.models import BlockchainTransaction, MedicineBatch, Organisation, Role
+from app.models import BlockchainTransaction, MedicineBatch, MedicineUnit, Organisation, Role
 from app.services import ledger
-from app.services.effects import REGISTER_BATCH
+from app.services.effects import REGISTER_BATCH, REGISTER_UNITS
 from app.services.gateway import GatewayClient, LedgerRefused, LedgerUnavailable
 
 # Younger rows may belong to requests that are still waiting for the gateway (at most 2 minutes).
@@ -73,24 +73,45 @@ class Evidence:
     absent: Callable[[dict | str], bool]
 
 
+def on_ledger_with(data_hash: str, operation: str, args: dict) -> Evidence:
+    """For a registration: the ledger holds the record, with this hash, or has never seen it."""
+    return Evidence(
+        operation,
+        args,
+        happened=lambda said: isinstance(said, dict) and said["dataHash"] == data_hash,
+        absent=lambda said: said == "NOT_FOUND",
+    )
+
+
 def batch_registered(session: Session, row: Row) -> Evidence | None:
     data_hash = session.scalar(
         select(MedicineBatch.data_hash).where(MedicineBatch.id == uuid.UUID(row.entity_id))
     )
     if data_hash is None:
         return None
-    return Evidence(
-        "GetBatch",
-        {"batchId": row.entity_id},
-        happened=lambda said: isinstance(said, dict) and said["dataHash"] == data_hash,
-        absent=lambda said: said == "NOT_FOUND",
-    )
+    return on_ledger_with(data_hash, "GetBatch", {"batchId": row.entity_id})
+
+
+def units_registered(session: Session, row: Row) -> Evidence | None:
+    # One unit is enough: the transaction registers the whole group or nothing.
+    unit = session.execute(
+        select(MedicineUnit.unit_code, MedicineUnit.data_hash)
+        .where(MedicineUnit.group_id == uuid.UUID(row.entity_id))
+        .order_by(MedicineUnit.unit_code)
+        .limit(1)
+    ).one_or_none()
+    if unit is None:
+        return None
+    return on_ledger_with(unit.data_hash, "VerifyMedicine", {"unitId": unit.unit_code})
 
 
 # For each function (session, row) -> Evidence, or None if its business row is gone: then the
 # request has recorded a failure. The evidence must hold plain values, because no database
 # transaction is open while the gateways are asked. Approve and suspend: check_organisation.
-PROOFS: dict[str, Callable[..., Evidence | None]] = {REGISTER_BATCH: batch_registered}
+PROOFS: dict[str, Callable[..., Evidence | None]] = {
+    REGISTER_BATCH: batch_registered,
+    REGISTER_UNITS: units_registered,
+}
 
 
 def check_proof(session: Session, gateway: GatewayClient, row: Row) -> str | None:

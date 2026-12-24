@@ -291,6 +291,17 @@ def test_an_exception_in_an_effect_changes_nothing(
     assert list(system.locks().values()) == ([None] if found else [])
 
 
+def test_a_fault_while_logging_does_not_hide_a_commit(system, monkeypatch, caplog):
+    def broken(*args, **kwargs):
+        raise RuntimeError("a bug")
+
+    monkeypatch.setattr(service, "settle", broken)
+    monkeypatch.setattr(service, "place_of", broken)
+    response = system.register()
+    assert (response.status_code, response.json()["status"]) == (202, "PENDING")
+    assert "not recorded: RuntimeError" in caplog.text
+
+
 def test_a_function_without_an_effect_is_neither_stored_nor_sent(system):
     prepared = []
     with Session(system.session.get_bind()) as session, pytest.raises(LookupError):

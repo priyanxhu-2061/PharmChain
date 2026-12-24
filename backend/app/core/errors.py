@@ -23,6 +23,8 @@ class ApiError(Exception):
 
 
 def reply(status: int, code: str, message: str, headers=None) -> JSONResponse:
+    # No cache may keep an error and give it to a later request.
+    headers = {"Cache-Control": "no-store", **(headers or {})}
     return JSONResponse({"code": code, "message": message}, status, headers)
 
 

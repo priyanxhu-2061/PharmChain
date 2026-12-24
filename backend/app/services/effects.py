@@ -7,12 +7,19 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from sqlalchemy import delete
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from app.models import BlockchainTransaction, MedicineBatch
+from app.models import (
+    BlockchainTransaction,
+    MedicineBatch,
+    MedicineUnit,
+    ScratchVerifier,
+    UnitGroup,
+)
 
 REGISTER_BATCH = "RegisterMedicineBatch"
+REGISTER_UNITS = "RegisterMedicineUnits"
 
 Change = Callable[[Session, BlockchainTransaction], None]
 
@@ -36,9 +43,27 @@ def remove_batch(session: Session, row: BlockchainTransaction) -> None:
     session.execute(delete(MedicineBatch).where(MedicineBatch.id == uuid.UUID(row.entity_id)))
 
 
+def units_registered(session: Session, row: BlockchainTransaction) -> None:
+    # Their owner and status were saved as the ledger now has them.
+    session.execute(
+        update(MedicineUnit)
+        .where(MedicineUnit.group_id == uuid.UUID(row.entity_id))
+        .values(synced_at=func.now())
+    )
+
+
+def remove_units(session: Session, row: BlockchainTransaction) -> None:
+    group_id = uuid.UUID(row.entity_id)
+    mine = select(MedicineUnit.id).where(MedicineUnit.group_id == group_id)
+    session.execute(delete(ScratchVerifier).where(ScratchVerifier.unit_id.in_(mine)))
+    session.execute(delete(MedicineUnit).where(MedicineUnit.group_id == group_id))
+    session.execute(delete(UnitGroup).where(UnitGroup.id == group_id))
+
+
 # A function that is not here cannot be submitted.
 EFFECTS: dict[str, Effect] = {
     REGISTER_BATCH: Effect(on_committed=nothing, on_failed=remove_batch),
+    REGISTER_UNITS: Effect(on_committed=units_registered, on_failed=remove_units),
     # The status of an organisation lives only on the ledger.
     "ApproveOrganisation": Effect(nothing, nothing),
     "SuspendOrganisation": Effect(nothing, nothing),

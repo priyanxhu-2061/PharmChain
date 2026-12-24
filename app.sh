@@ -83,15 +83,15 @@ create_token_keys() {
     fail "The files in $SECRETS belong to another user. Run app.sh as that user, without sudo."
 }
 
-# The two database passwords: the owner's, and that of the role the API connects as. An
-# existing one is never replaced.
-create_db_passwords() {
+# The two database passwords, the owner's and that of the role the API connects as, and the
+# pepper that the API makes the verifiers of scratch codes with. An existing one is never replaced.
+create_passwords_and_pepper() {
   local name
   # Only this user may read the files.
   (
     umask 077
     mkdir -p "$SECRETS"
-    for name in db-password db-app-password; do
+    for name in db-password db-app-password pepper; do
       [[ ! -f $SECRETS/$name ]] || continue
       # PostgreSQL takes the owner's password only when it creates the database.
       [[ $name != db-password ]] || ! docker volume inspect "$VOLUME" >/dev/null 2>&1 ||
@@ -101,7 +101,7 @@ create_db_passwords() {
       mv "$SECRETS/$name.tmp" "$SECRETS/$name"
     done
   )
-  [[ -O $SECRETS/db-password && -O $SECRETS/db-app-password ]] ||
+  [[ -O $SECRETS/db-password && -O $SECRETS/db-app-password && -O $SECRETS/pepper ]] ||
     fail "The files in $SECRETS belong to another user. Run app.sh as that user, without sudo."
 }
 
@@ -138,7 +138,7 @@ up() {
   check_docker
   check_fabric
   create_token_keys
-  create_db_passwords
+  create_passwords_and_pepper
 
   # A change in any of these replaces the gateways (see compose.yaml). A private key
   # changes only together with its certificate, so it is not read here.
@@ -146,8 +146,10 @@ up() {
     mapfile -t -O "${#files[@]}" files < <(identity_files "$org" | grep -v keystore)
   done
   KEYS_HASH=$(cat "${files[@]}" "$SECRETS/token-public.pem" | sha256sum | cut -d' ' -f1)
-  # The same for the API. The password is 256 random bits, so its hash gives nothing away.
-  API_KEYS_HASH=$(cat "$SECRETS/token-public.pem" "$SECRETS/db-app-password" | sha256sum | cut -d' ' -f1)
+  # The same for the API. The password and the pepper are 256 random bits each, so their hash
+  # gives nothing away.
+  API_KEYS_HASH=$(cat "$SECRETS/token-public.pem" "$SECRETS/db-app-password" "$SECRETS/pepper" |
+    sha256sum | cut -d' ' -f1)
   export KEYS_HASH API_KEYS_HASH
 
   if [[ ${1-} == --no-build ]]; then

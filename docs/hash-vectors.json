@@ -66,5 +66,31 @@
     },
     "canonical": "{\"batchId\":\"a1b2c3d4-0000-4000-8000-000000000004\",\"batchNo\":\"FR-é1\",\"brandName\":\"Fébrilex\",\"dosageForm\":\"Comprimé\",\"expiryDate\":\"2029-03-15\",\"genericName\":\"Ibuprofène\",\"manufactureDate\":\"2027-03-16\",\"manufacturerMsp\":\"ManufacturerMSP\",\"medicineCode\":\"IBU200\",\"strength\":\"200 µg\"}",
     "sha256": "8b52c206f20c3a9314655eb2ec6770fe720f703264514da9e73818c5251be871"
+  },
+  {
+    "name": "unit, plain ASCII, with a made-up verifier",
+    "record": {
+      "unitId": "MFRGGZDFMZTWQ2LKNNWG23TPOA",
+      "medicineCode": "PCM500",
+      "batchNo": "PCM-2026-001",
+      "manufactureDate": "2026-12-01",
+      "expiryDate": "2028-11-30",
+      "scratchVerifier": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+    },
+    "canonical": "{\"batchNo\":\"PCM-2026-001\",\"expiryDate\":\"2028-11-30\",\"manufactureDate\":\"2026-12-01\",\"medicineCode\":\"PCM500\",\"scratchVerifier\":\"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff\",\"unitId\":\"MFRGGZDFMZTWQ2LKNNWG23TPOA\"}",
+    "sha256": "1c8e7a315b6d7255df05f3f618e2808453afc4361486229956d4c2c4f5e70af7"
+  },
+  {
+    "name": "unit, Devanagari batch number, with a made-up verifier",
+    "record": {
+      "unitId": "GEZDGNBVGY3TQOJQGEZDGNBVGY",
+      "medicineCode": "PCM650",
+      "batchNo": "बैच-७",
+      "manufactureDate": "2026-02-01",
+      "expiryDate": "2028-01-31",
+      "scratchVerifier": "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100"
+    },
+    "canonical": "{\"batchNo\":\"बैच-७\",\"expiryDate\":\"2028-01-31\",\"manufactureDate\":\"2026-02-01\",\"medicineCode\":\"PCM650\",\"scratchVerifier\":\"ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100\",\"unitId\":\"GEZDGNBVGY3TQOJQGEZDGNBVGY\"}",
+    "sha256": "bb5753a875158adb9a21e224489a28eb14fec9b19df57a5d81f90aa709aaef8f"
   }
 ]

@@ -281,7 +281,7 @@ def test_one_unexpected_row_does_not_stop_the_run(world, db, ledger, broken):
         db.execute(
             update(BlockchainTransaction)
             .where(BlockchainTransaction.entity_id == str(batch_id))
-            .values(function_name="RegisterMedicineUnits")
+            .values(function_name="NoSuchFunction")
         )
         db.commit()
     # The default answer to GetBatch has no "dataHash".

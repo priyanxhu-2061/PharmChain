@@ -107,7 +107,7 @@ trap cleanup EXIT
 inspect() { docker inspect -f "$2" "$(gateway "$1")"; }
 
 for file in secrets/token-private.pem secrets/token-public.pem secrets/db-password \
-  secrets/db-app-password; do
+  secrets/db-app-password secrets/pepper; do
   [[ -f $file ]] || fail "$file is missing: run app.sh up"
   [[ $(stat -c %a "$file") == 600 ]] || fail "$file must have mode 600"
   git check-ignore -q "$file" || fail "Git does not ignore $file"
@@ -158,15 +158,15 @@ echo "ok: a healthy database on medishield-app only, locked down, with the gener
 # "docker inspect" shows environment, command and labels to everyone who may use Docker.
 # The search takes its pattern from a file, so that no secret is in a process list.
 {
-  cat secrets/db-password secrets/db-app-password
+  cat secrets/db-password secrets/db-app-password secrets/pepper
   grep -v '^-----' secrets/token-private.pem
 } >"$tmp/file-secrets"
 absent -q '^$' "$tmp/file-secrets" || fail "an empty line among the secrets would match everything"
 mapfile -t containers < <(docker ps -aq --filter label=com.docker.compose.project=medishield-app)
 docker inspect "${containers[@]}" >"$tmp/inspect"
 absent -qF -f "$tmp/file-secrets" "$tmp/inspect" ||
-  fail "docker inspect shows a database password or the token key"
-echo "ok: docker inspect shows no database password and no token key"
+  fail "docker inspect shows a database password, the pepper or the token key"
+echo "ok: docker inspect shows no database password, no pepper and no token key"
 
 # Looks through every file the gateway's user can read, and the environment, for PEM private
 # keys, and prints a SHA-256 of each one's contents and where it is. So a renamed copy is found too, also inside
@@ -297,7 +297,8 @@ api=$(service api)
   "$(docker inspect -f '{{slice .Name 1}}' "$api") " ]] || fail "something else is on medishield-web"
 expected=$(printf '%s\n' \
   "$PWD/secrets/token-private.pem /run/medishield/token-private.pem false" \
-  "$PWD/secrets/db-app-password /run/medishield/db-password false" | sort)
+  "$PWD/secrets/db-app-password /run/medishield/db-password false" \
+  "$PWD/secrets/pepper /run/medishield/pepper false" | sort)
 actual=$(docker inspect -f '{{range .Mounts}}{{println .Source .Destination .RW}}{{end}}' "$api" | sed '/^$/d' | sort)
 [[ $actual == "$expected" ]] || fail "api has the wrong mounts:
 $actual"
@@ -310,7 +311,7 @@ API=http://127.0.0.1:8000/api/v1
 other=$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' medishield-web)
 ! request -o /dev/null --max-time 5 "http://$other:8000/api/v1/health" 2>/dev/null ||
   fail "the API answers on $other too, not only on 127.0.0.1"
-echo "ok: a healthy, locked-down API with two files, published on 127.0.0.1:8000 only"
+echo "ok: a healthy, locked-down API with three files, published on 127.0.0.1:8000 only"
 
 # The same search as in the gateways, in Python.
 find_keys_python='
@@ -573,6 +574,18 @@ batch=$(field id)
 data_hash=$(field dataHash)
 [[ $(field status) == COMMITTED && $(field txId) != None ]] || fail "the batch is not committed"
 echo "ok: a manufacturer admin logs in, creates a medicine and registers a batch"
+
+# No gateway has a label key yet, so the real one refuses to sign, and nothing may be left.
+unit_rows() {
+  sql "SELECT (SELECT count(*) FROM unit_groups), (SELECT count(*) FROM medicine_units),
+    (SELECT count(*) FROM scratch_verifiers), (SELECT count(*) FROM blockchain_transactions),
+    (SELECT count(*) FROM audit_logs)"
+}
+before=$(unit_rows)
+expect 409 "registering units without a label key" mfr POST "/batches/$batch/units" '{"count":2}'
+[[ $(field code) == NO_LABEL_KEY ]] || fail "it gave $(field code)"
+[[ $(unit_rows) == "$before" ]] || fail "units without labels left something in the database"
+echo "ok: without a label key no units are registered and nothing is recorded"
 
 # The two checks below ask a gateway from inside the API's container, with a gateway token made
 # there for the manufacturer, as the API makes one for each call. It is never shown.

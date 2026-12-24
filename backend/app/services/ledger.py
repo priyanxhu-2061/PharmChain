@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.core import security
 from app.core.errors import ApiError
-from app.models import AuditLog, BlockchainTransaction, MedicineBatch
+from app.models import AuditLog, BlockchainTransaction, MedicineBatch, MedicineUnit
 from app.services.effects import EFFECTS
 from app.services.gateway import CommitUnknown, GatewayClient, LedgerRefused, LedgerUnavailable
 from app.services.users import CurrentUser
@@ -29,8 +29,9 @@ BACKEND = str(Path(__file__).parents[2])
 
 BATCH = "medicine_batch"
 ORGANISATION = "organisation"
+UNIT_GROUP = "unit_group"
 # Every table with a pending_tx_id. settle() releases the rows of a transaction in all of them.
-LOCKED = (MedicineBatch,)
+LOCKED = (MedicineBatch, MedicineUnit)
 
 # The HTTP status of a failed write, worked out from its code alone, so that a repeated request
 # gets the same one as the first. The first four lines follow gateway/src/fabric.ts.
@@ -284,10 +285,15 @@ def submit(
     except Exception as fault:
         # A lost database, or a bug in an effect. The row stays PENDING for the reconcile
         # command, and a write that Fabric committed is answered as "pending".
-        log.error("outcome of transaction %s not recorded: %s", row_id, place_of(fault, operation))
         session.rollback()
         if status == "COMMITTED":
             status = "PENDING"
+        # Last, and not trusted either.
+        try:
+            place = place_of(fault, operation)
+        except Exception:
+            place = type(fault).__name__
+        log.error("outcome of transaction %s not recorded: %s", row_id, place)
 
     if earlier is not None:
         if status == "COMMITTED" and earlier.status == "FAILED":

@@ -168,9 +168,13 @@ services:
       DATABASE_URL: postgresql+psycopg://medishield_app@db:5432/medishield
       DATABASE_PASSWORD_FILE: /run/medishield/db-password
       TOKEN_PRIVATE_KEY_PATH: /run/medishield/token-private.pem
+      PEPPER_PATH: /run/medishield/pepper
+      # The page that the QR codes of labels open.
+      VERIFY_URL: ${VERIFY_URL:-https://localhost:5173/verify}
     volumes:
       - {<<: *file, source: ./secrets/token-private.pem, target: /run/medishield/token-private.pem}
       - {<<: *file, source: ./secrets/db-app-password, target: /run/medishield/db-password}
+      - {<<: *file, source: ./secrets/pepper, target: /run/medishield/pepper}
     # Read once, at start, like the gateways' files.
     labels:
       medishield.keys: ${API_KEYS_HASH-}

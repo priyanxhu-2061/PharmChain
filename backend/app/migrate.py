@@ -31,6 +31,13 @@ GRANTS = {
     "blockchain_transactions": "SELECT, INSERT, UPDATE",
     # Entries are added and read, never changed or removed.
     "audit_logs": "SELECT, INSERT",
+    # DELETE on these three: a group that the ledger refused is removed.
+    "unit_groups": "SELECT, INSERT, DELETE",
+    # UPDATE: only what follows the ledger, never the code or the hash.
+    "medicine_units": "SELECT, INSERT, DELETE, UPDATE (synced_at, pending_tx_id)",
+    # No verifier is read or changed. Finding the rows to delete needs the column unit_id.
+    "scratch_verifiers": "SELECT (unit_id), INSERT, DELETE",
+    "pepper_versions": "SELECT, INSERT",
 }
 
 

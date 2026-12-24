@@ -1,0 +1,194 @@
+"""Medicine units: registering them, and the labels that are returned once."""
+
+import hmac
+import logging
+import uuid
+
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+
+from app.core import codes, security
+from app.core.config import get_settings
+from app.core.errors import ApiError
+from app.core.hashing import unit_hash
+from app.models import (
+    Medicine,
+    MedicineBatch,
+    MedicineUnit,
+    PepperVersion,
+    ScratchVerifier,
+    UnitGroup,
+)
+from app.schemas.units import LabelOut, UnitGroupOut
+from app.services import ledger
+from app.services.catalogue import own_batches
+from app.services.effects import REGISTER_UNITS
+from app.services.gateway import GatewayClient, LedgerRefused, LedgerUnavailable
+from app.services.users import CurrentUser
+
+log = logging.getLogger(__name__)
+
+
+def checked_pepper(session: Session) -> bytes:
+    """The pepper, compared with what this database remembers of it. With another one, no
+    genuine scratch code would be accepted. The first start stores what later ones compare."""
+    pepper = codes.pepper()
+    mine = codes.check_value(pepper)
+    remembered = select(PepperVersion.check_value).where(PepperVersion.version == codes.KEY_VERSION)
+    stored = session.scalar(remembered)
+    if stored is None:
+        # Two programs may do this at once: the second waits, and then compares.
+        session.execute(
+            insert(PepperVersion)
+            .values(version=codes.KEY_VERSION, check_value=mine)
+            .on_conflict_do_nothing()
+        )
+        session.commit()
+        stored = session.scalar(remembered)
+    if not hmac.compare_digest(stored, mine):
+        log.error("PEPPER_PATH does not name the pepper that this database was used with")
+        raise ApiError(
+            500, "WRONG_PEPPER", "the API has the wrong pepper; an operator must restore the file"
+        )
+    return pepper
+
+
+def ready_batch(
+    session: Session, actor: CurrentUser, batch_id: uuid.UUID
+) -> tuple[MedicineBatch, Medicine]:
+    row = session.execute(
+        own_batches(actor).add_columns(Medicine).where(MedicineBatch.id == batch_id)
+    ).one_or_none()
+    # The same answer for no such batch and for another manufacturer's.
+    if row is None:
+        raise ApiError(404, "NOT_FOUND", "no such batch")
+    batch, status, _, medicine = row
+    # Only its registration counts. Whether a recall forbids more units, the contract decides.
+    if status != "COMMITTED":
+        raise ApiError(409, "BATCH_NOT_READY", "the batch is not on the ledger yet")
+    return batch, medicine
+
+
+def signed_labels(gateway: GatewayClient, actor: CurrentUser, labels: list[dict]) -> list[str]:
+    token = security.create_gateway_token(str(actor.id), actor.msp_id, actor.role)
+    # Nothing is recorded yet, so the same key can be used again after either error.
+    try:
+        return gateway.sign_labels(actor.msp_id, token, labels)
+    except LedgerRefused as refused:
+        raise ledger.failure(refused.code, refused.message) from None
+    except LedgerUnavailable:
+        raise ledger.failure("LEDGER_UNAVAILABLE", ledger.UNAVAILABLE_MESSAGE) from None
+
+
+def repeated_group(
+    session: Session, actor: CurrentUser, key: uuid.UUID, outcome: ledger.Outcome
+) -> UnitGroupOut:
+    group_id = uuid.UUID(outcome.entity_id)
+    unit_codes = session.scalars(
+        select(MedicineUnit.unit_code).where(MedicineUnit.group_id == group_id)
+    ).all()
+    if not unit_codes:
+        # The reconcile command has removed the group since the row was read.
+        ledger.raise_if_failed(ledger.by_key(session, ledger.stored_key(actor, key)))
+        raise ApiError(404, "NOT_FOUND", "no such group of units")
+    return UnitGroupOut(
+        group_id=group_id,
+        status=outcome.status,
+        tx_id=outcome.tx_id,
+        unit_codes=sorted(unit_codes),
+        labels=None,
+    )
+
+
+def register_units(
+    session: Session,
+    gateway: GatewayClient,
+    actor: CurrentUser,
+    key: uuid.UUID,
+    batch_id: uuid.UUID,
+    count: int,
+) -> UnitGroupOut:
+    request = {"batchId": str(batch_id), "count": count}
+    if outcome := ledger.known(session, actor, key=key, operation=REGISTER_UNITS, request=request):
+        return repeated_group(session, actor, key, outcome)
+
+    batch, medicine = ready_batch(session, actor, batch_id)
+    # What is printed. It cannot change before the units are saved: the API edits no batch and
+    # no medicine, and its database role may not (app/migrate.py).
+    printed = {
+        "medicineCode": medicine.code,
+        "batchNo": batch.batch_no,
+        "expiryDate": batch.expiry_date.isoformat(),
+    }
+    pepper = checked_pepper(session)
+    session.rollback()  # no transaction while the gateway signs
+
+    # Sorted, so that a repeated key gives them in the same order.
+    unit_codes = sorted(codes.new_unit_code() for _ in range(count))
+    # The plain codes stay in this function. Only their verifiers go further.
+    scratch_codes = [codes.new_scratch_code() for _ in unit_codes]
+    verifiers = [
+        codes.verifier(pepper, unit_code, code)
+        for unit_code, code in zip(unit_codes, scratch_codes, strict=True)
+    ]
+    signed = signed_labels(gateway, actor, [{"unitId": each} | printed for each in unit_codes])
+    group_id = uuid.uuid4()
+
+    def prepare(row_id: uuid.UUID) -> dict:
+        batch, medicine = ready_batch(session, actor, batch_id)
+        # The models have no relationship(), so each flush puts the parents first.
+        session.add(UnitGroup(id=group_id, batch_id=batch.id, created_by=actor.id, size=count))
+        session.flush()
+        units = []
+        for unit_code, verifier in zip(unit_codes, verifiers, strict=True):
+            unit = MedicineUnit(
+                id=uuid.uuid4(),
+                unit_code=unit_code,
+                batch_id=batch.id,
+                group_id=group_id,
+                owner_id_cache=actor.organisation_id,
+                status_cache="REGISTERED",
+                pending_tx_id=row_id,
+            )
+            unit.data_hash = unit_hash(unit, batch, medicine, verifier)
+            units.append(unit)
+        session.add_all(units)
+        session.flush()
+        session.add_all(
+            ScratchVerifier(unit_id=unit.id, verifier=verifier, key_version=codes.KEY_VERSION)
+            for unit, verifier in zip(units, verifiers, strict=True)
+        )
+        return {
+            "batchId": str(batch_id),
+            "unitsJson": [{"unitId": unit.unit_code, "dataHash": unit.data_hash} for unit in units],
+        }
+
+    outcome = ledger.submit(
+        session,
+        gateway,
+        actor,
+        key=key,
+        operation=REGISTER_UNITS,
+        request=request,
+        entity_type=ledger.UNIT_GROUP,
+        entity_id=str(group_id),
+        action="units.register",
+        prepare=prepare,
+    )
+    if outcome.replayed:
+        # Another request with this key was first. These codes belong to no unit.
+        return repeated_group(session, actor, key, outcome)
+    # Made from what is in memory, as in create_batch: after a commit on Fabric, a database that
+    # has stopped answering must not cost the labels.
+    verify_url = get_settings().verify_url
+    return UnitGroupOut(
+        group_id=group_id,
+        status=outcome.status,
+        tx_id=outcome.tx_id,
+        unit_codes=unit_codes,
+        labels=[
+            LabelOut(unit_code=unit_code, qr_text=f"{verify_url}#{text}", scratch_code=code)
+            for unit_code, text, code in zip(unit_codes, signed, scratch_codes, strict=True)
+        ],
+    )

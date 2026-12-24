@@ -18,7 +18,7 @@ from sqlalchemy import create_engine, select, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from app.core import security
+from app.core import codes, security
 from app.core.config import get_settings
 from app.core.db import get_session
 from app.main import create_app
@@ -94,6 +94,17 @@ def token_key(tmp_path_factory):
     return path
 
 
+@pytest.fixture(scope="session", autouse=True)
+def pepper(tmp_path_factory):
+    """A fake pepper for this run. The real one in secrets/ is never read."""
+    path = tmp_path_factory.mktemp("pepper") / "pepper"
+    path.write_bytes(b"an-obviously-fake-pepper-for-this-test-run\n")
+    os.environ["PEPPER_PATH"] = str(path)
+    get_settings.cache_clear()
+    codes.pepper.cache_clear()
+    return path
+
+
 @pytest.fixture(autouse=True)
 def cheap_passwords(monkeypatch):
     # Argon2 is slow on purpose; test_auth.py checks the settings used in production.
@@ -164,6 +175,10 @@ def log_in(client: TestClient, email: str, password: str = PASSWORD):
     return response
 
 
+# How a Call names a request for signed labels.
+SIGN = "labels/sign"
+
+
 @dataclass
 class Call:
     msp_id: str
@@ -183,6 +198,9 @@ class FakeLedger:
         self.answer: Callable[[Call], httpx.Response] = self.succeed
 
     def succeed(self, call: Call) -> httpx.Response:
+        if call.operation == SIGN:
+            signed = [f"payload-of-{label['unitId']}.signature" for label in call.args["labels"]]
+            return httpx.Response(200, json={"signed": signed})
         if call.operation.startswith("Get"):
             return httpx.Response(200, json={"result": {"status": "APPROVED"}, "txId": None})
         return httpx.Response(200, json={"result": None, "txId": f"tx-{len(self.calls)}"})
@@ -191,7 +209,7 @@ class FakeLedger:
         url = f"{request.url.scheme}://{request.url.host}:{request.url.port}"
         call = Call(
             msp_id=next(msp_id for msp_id, base in URLS.items() if base == url),
-            operation=request.url.path.removeprefix("/operations/"),
+            operation=request.url.path.removeprefix("/operations/").removeprefix("/"),
             args=json.loads(request.content),
             token=request.headers["authorization"].removeprefix("Bearer "),
             sent=f"{request.url}\n{list(request.headers.values())}\n{request.content.decode()}",
@@ -216,6 +234,14 @@ def ledger(app):
     return fake
 
 
+# Every table that the application writes, except pepper_versions: its row stays true for the
+# whole run.
+EMPTY_THE_TABLES = text(
+    "TRUNCATE audit_logs, blockchain_transactions, medicine_batches, medicines, users,"
+    " organisations, unit_groups, medicine_units, scratch_verifiers"
+)
+
+
 @pytest.fixture
 def live(engine):
     """The application with sessions and pooled connections of its own, as in production.
@@ -226,9 +252,4 @@ def live(engine):
     with Session(engine) as session:
         yield app, fake, session
     with engine.begin() as connection:
-        connection.execute(
-            text(
-                "TRUNCATE audit_logs, blockchain_transactions, medicine_batches, medicines,"
-                " users, organisations"
-            )
-        )
+        connection.execute(EMPTY_THE_TABLES)

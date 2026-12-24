@@ -3,7 +3,7 @@
 from datetime import timedelta
 
 import pytest
-from conftest import TEST_DATABASE_URL, FakeLedger, browser, log_in, refusal
+from conftest import EMPTY_THE_TABLES, SIGN, TEST_DATABASE_URL, FakeLedger, browser, log_in, refusal
 from sqlalchemy import func, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ProgrammingError
@@ -14,7 +14,7 @@ from app import migrate, reconcile, seed
 from app.core.config import get_settings
 from app.core.db import get_engine
 from app.main import create_app
-from app.models import AuditLog, Base, BlockchainTransaction, Medicine, MedicineBatch
+from app.models import AuditLog, Base, BlockchainTransaction, Medicine, MedicineBatch, MedicineUnit
 from app.services import ledger as service
 
 
@@ -36,12 +36,7 @@ def role_engine(engine, monkeypatch, tmp_path):
     monkeypatch.undo()
     get_settings.cache_clear()
     with engine.begin() as connection:
-        connection.execute(
-            text(
-                "TRUNCATE audit_logs, blockchain_transactions, medicine_batches, medicines,"
-                " users, organisations"
-            )
-        )
+        connection.execute(EMPTY_THE_TABLES)
 
 
 def test_every_table_has_its_privileges_listed():
@@ -78,6 +73,13 @@ def test_the_role_stores_no_plain_password_and_has_no_special_power(role_engine,
         "DELETE FROM users",
         "UPDATE medicines SET code = code",
         "UPDATE medicine_batches SET data_hash = data_hash",
+        "UPDATE unit_groups SET size = size",
+        "UPDATE medicine_units SET data_hash = data_hash",
+        "UPDATE medicine_units SET unit_code = unit_code",
+        "UPDATE scratch_verifiers SET verifier = verifier",
+        "SELECT verifier FROM scratch_verifiers",
+        "UPDATE pepper_versions SET check_value = check_value",
+        "DELETE FROM pepper_versions",
         "SELECT * FROM alembic_version",
     ],
 )
@@ -88,7 +90,7 @@ def test_the_role_cannot(role_engine, statement):
 
 
 def test_the_role_can_do_everything_the_application_does(role_engine, engine):
-    """Seed, login, users, medicines, batches and reconcile: a missing grant would fail one."""
+    """Seed, login, users, medicines, batches, units, reconcile: a missing grant fails one."""
     app = create_app()
     ledger = FakeLedger()
     app.state.gateway = ledger.client()
@@ -121,7 +123,14 @@ def test_the_role_can_do_everything_the_application_does(role_engine, engine):
     assert medicine.status_code == 201
     with Session(role_engine) as session:
         medicine_id = session.scalar(select(Medicine.id))
-    assert client.post(BATCHES, json=body(medicine_id), headers=key()).status_code == 201
+    batch = client.post(BATCHES, json=body(medicine_id), headers=key())
+    assert batch.status_code == 201
+    units = f"{BATCHES}/{batch.json()['id']}/units"
+    assert client.post(units, json={"count": 2}, headers=key()).status_code == 201
+    ledger.answer = lambda call: (
+        ledger.succeed(call) if call.operation == SIGN else refusal(409, "RECALLED")(call)
+    )
+    assert client.post(units, json={"count": 2}, headers=key()).status_code == 409  # removed again
     ledger.answer = refusal(409, "ALREADY_EXISTS")  # the batch is deleted again
     assert client.post(BATCHES, json=body(medicine_id, "B-2"), headers=key()).status_code == 409
     assert client.get(BATCHES).status_code == 200
@@ -145,11 +154,12 @@ def test_the_role_can_do_everything_the_application_does(role_engine, engine):
         service.mark_for_operator(session, row.id, "tx-found")
         assert row.error_code == "OPERATOR_CHECK_NEEDED"  # read again after the commit
 
-    # A batch locked for a change; every settled write above has released its own.
+    # A batch and its units locked for a change; every settled write above has released its own.
     with Session(role_engine) as session:
         batch_id = session.scalar(select(MedicineBatch.id))
         row_id = session.scalar(select(BlockchainTransaction.id))
         service.take(session, MedicineBatch, [batch_id], row_id)
+        service.take(session, MedicineUnit, session.scalars(select(MedicineUnit.id)).all(), row_id)
 
     with Session(role_engine) as session:
         assert session.scalar(select(func.count()).select_from(AuditLog)) > 0
