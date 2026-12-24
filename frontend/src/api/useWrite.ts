@@ -9,7 +9,10 @@ export interface Write<T> {
     state: WriteState;
     data?: T;
     error?: unknown;
-    submit(content: unknown): void;
+    // Refused because the value is taken, most likely by an earlier attempt whose answer was lost.
+    perhapsDone?: boolean;
+    // "unique": the value that may exist only once, for a write that the API takes without a key.
+    submit(content: unknown, unique?: string): void;
     retry(): void;
     reset(): void;
 }
@@ -39,16 +42,19 @@ interface Attempt<T> {
     send(key: string): Promise<Answer<T>>;
     // An earlier request with this key may have been done.
     maybeDone: boolean;
+    unique?: string;
 }
 
 export function useWrite<T>(send: (key: string) => Promise<Answer<T>>): Write<T> {
-    const [result, setResult] = useState<Pick<Write<T>, 'state' | 'data' | 'error'>>({ state: 'idle' });
+    const [result, setResult] = useState<Pick<Write<T>, 'state' | 'data' | 'error' | 'perhapsDone'>>({ state: 'idle' });
     // Refs, because a second click can come before React has drawn the first.
     const sending = useRef(false);
     // Every attempt that is not settled, by its content. Its key must be used again for the same
     // content, however much else was sent in between.
     const unsettled = useRef(new Map<string, Attempt<T>>());
     const latest = useRef<string | null>(null);
+    // The unique values of attempts with an unclear outcome.
+    const lost = useRef(new Set<string>());
 
     async function run(now: Attempt<T>) {
         const keep = (maybeDone: boolean) => unsettled.current.set(now.content, { ...now, maybeDone });
@@ -73,7 +79,11 @@ export function useWrite<T>(send: (key: string) => Promise<Answer<T>>): Write<T>
             } else {
                 unsettled.current.delete(now.content);
             }
-            setResult({ state: maybeDone ? 'unknown' : 'refused', error });
+            if (maybeDone && now.unique) {
+                lost.current.add(now.unique);
+            }
+            const perhapsDone = error instanceof ApiError && error.code === 'ALREADY_USED' && lost.current.has(now.unique ?? '');
+            setResult({ state: maybeDone ? 'unknown' : 'refused', error, perhapsDone });
         } finally {
             sending.current = false;
         }
@@ -83,14 +93,14 @@ export function useWrite<T>(send: (key: string) => Promise<Answer<T>>): Write<T>
         ...result,
         // "content" is what the form holds. The same content after an unclear answer goes out
         // with the same key; any other content is a new request.
-        submit(content) {
+        submit(content, unique) {
             if (sending.current) {
                 return;
             }
             // JSON.stringify gives undefined for undefined.
             const text = JSON.stringify(content) ?? '';
             const known = unsettled.current.get(text);
-            void run({ key: known?.key ?? crypto.randomUUID(), content: text, send, maybeDone: known?.maybeDone ?? false });
+            void run({ key: known?.key ?? crypto.randomUUID(), content: text, send, maybeDone: known?.maybeDone ?? false, unique });
         },
         // Repeats what was sent last, whatever the form holds by now. Does nothing if that is settled.
         retry() {

@@ -14,6 +14,10 @@ HTMLDialogElement.prototype.close = function () {
     }
 };
 
+// jsdom draws nothing, so there is nothing to scroll. Newer browsers answer with a promise, which
+// must not become the clean-up function of an effect.
+Element.prototype.scrollIntoView = () => Promise.resolve();
+
 // A warning of React or of a library fails the test that caused it.
 const said: unknown[][] = [];
 beforeEach(() => {

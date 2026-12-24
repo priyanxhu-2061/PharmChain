@@ -5,6 +5,7 @@
 @theme {
     --color-*: initial;
     --color-white: #ffffff;
+    --color-black: #000000;
     --color-page: #f4f7fa;
     --color-ink: #0f2742;
     --color-quiet: #4c6078;
@@ -65,6 +66,68 @@
 
     .input[aria-invalid="true"] {
         @apply border-bad;
+    }
+}
+
+/* The label sheet. The sizes are those of the paper, on screen too: A4 less its margins is 190 by
+   277 mm, which holds two columns and five rows of labels. */
+@layer components {
+    .sheet {
+        @apply mx-auto mb-6 grid max-w-[calc(190mm+54px)] justify-center border border-line bg-white p-2 text-black sm:p-[26px];
+        grid-template-columns: repeat(auto-fill, minmax(min(95mm, 100%), 95mm));
+    }
+
+    .label {
+        @apply flex h-[55mm] flex-col justify-between overflow-hidden border border-dashed border-edge-soft p-[3mm] text-[12.5px] leading-[1.4];
+    }
+
+    .label-qr {
+        @apply block size-[34mm] shrink-0;
+    }
+
+    /* Names are cut where the label ends, so that they never push out a code. */
+    .label-line {
+        @apply overflow-hidden text-ellipsis whitespace-nowrap;
+    }
+}
+
+@page {
+    size: A4 portrait;
+    margin: 10mm;
+}
+
+@media print {
+    body {
+        background: none;
+    }
+
+    /* Windows over the page, such as the one for signing in again. */
+    dialog {
+        display: none;
+    }
+
+    .sheet {
+        display: grid;
+        grid-template-columns: 95mm 95mm;
+        max-width: none;
+        margin: 0;
+        border: 0;
+        padding: 0;
+    }
+
+    /* Before each sheet but the first, so that no empty page follows the last. */
+    .sheet + .sheet {
+        break-before: page;
+    }
+
+    .label {
+        break-inside: avoid;
+        border-color: black;
+    }
+
+    /* At the edge of what is printed, half of a thin line would be lost. */
+    .label:nth-child(even) {
+        border-right-width: 2px;
     }
 }
 

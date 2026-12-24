@@ -4,6 +4,9 @@
 import { Box, Building2, Clock, type LucideIcon, ShoppingCart, TriangleAlert, Truck, User } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { ComingLater } from './components/ComingLater';
+import { BatchesPage } from './features/batches/BatchesPage';
+import { BatchPage } from './features/batches/BatchPage';
+import { MedicinesPage } from './features/medicines/MedicinesPage';
 import type { Role, SessionUser } from './session/useSession';
 
 export interface Page {
@@ -20,10 +23,10 @@ export interface Page {
 const ALL: Role[] = ['MANUFACTURER', 'DISTRIBUTOR', 'PHARMACY', 'REGULATOR'];
 
 export const PAGES: Page[] = [
-    { path: '/medicines', label: 'Medicines', icon: Box, roles: ['MANUFACTURER'], view: <ComingLater title="Medicines"/> },
+    { path: '/medicines', label: 'Medicines', icon: Box, roles: ['MANUFACTURER'], view: <MedicinesPage/> },
     {
-        path: '/batches', label: 'Batches', icon: Box, roles: ['MANUFACTURER', 'REGULATOR'], view: <ComingLater title="Batches"/>,
-        detail: { path: ':id', view: <ComingLater title="Batch"/> },
+        path: '/batches', label: 'Batches', icon: Box, roles: ['MANUFACTURER', 'REGULATOR'], view: <BatchesPage/>,
+        detail: { path: ':id', view: <BatchPage/> },
     },
     { path: '/stock', label: 'Stock', icon: Box, roles: ALL, view: <ComingLater title="Stock"/> },
     {

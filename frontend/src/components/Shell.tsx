@@ -84,20 +84,21 @@ export function Shell({ children }: { children: ReactNode }) {
     const [open, setOpen] = useState(false);
     const [close] = useState(() => () => setOpen(false));
     return (
-        <div className="min-h-dvh lg:flex">
-            <header className="flex items-center gap-2 border-b border-line bg-white px-2 py-1.5 lg:hidden">
+        // On paper only the page itself: see the label sheet.
+        <div className="min-h-dvh lg:flex print:block print:min-h-0">
+            <header className="flex items-center gap-2 border-b border-line bg-white px-2 py-1.5 lg:hidden print:hidden">
                 <button type="button" aria-label="Open menu" aria-haspopup="dialog" onClick={() => setOpen(true)}
                     className="grid size-11 cursor-pointer place-items-center rounded-md hover:bg-page">
                     <Menu size={24} aria-hidden/>
                 </button>
                 <span className="text-[21px] font-semibold">MediShield</span>
             </header>
-            <div className="sticky top-0 hidden h-dvh w-[232px] shrink-0 flex-col overflow-y-auto border-r border-line bg-white px-[14px] py-6 lg:flex">
+            <div className="sticky top-0 hidden h-dvh w-[232px] shrink-0 flex-col overflow-y-auto border-r border-line bg-white px-[14px] py-6 lg:flex print:hidden">
                 <p className="px-3 pb-5 text-[21px] font-semibold">MediShield</p>
                 <MenuContent/>
             </div>
             {open && <Drawer onClose={close}/>}
-            <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-10 lg:py-8">{children}</main>
+            <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-10 lg:py-8 print:p-0">{children}</main>
         </div>
     );
 }

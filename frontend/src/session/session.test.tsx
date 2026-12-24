@@ -189,7 +189,8 @@ test('another person in the window gets an empty cache and their own first page'
     await screen.findByRole('heading', { name: 'Medicines' });
     expect(window.location.pathname).toBe('/medicines');
     expect(screen.queryByText(/packs of/)).toBeNull();
-    expect(client.getQueryCache().getAll()).toEqual([]);
+    // Only what the new person's own page has read.
+    expect(client.getQueryCache().getAll().map(({ queryKey }) => queryKey[0])).toEqual(['/medicines']);
     expect(screen.getByText('manufacturer@medishield.example')).toBeDefined();
     expect(mounted).toBe(0);
 });
@@ -320,7 +321,8 @@ test('coming back after another person signed in elsewhere clears everything of 
     server.answers['GET /auth/me'] = person('MANUFACTURER');
     await comeBack();
     await screen.findByRole('heading', { name: 'Medicines' });
-    expect(client.getQueryCache().getAll()).toEqual([]);
+    // Only what the new person's own page has read.
+    expect(client.getQueryCache().getAll().map(({ queryKey }) => queryKey[0])).toEqual(['/medicines']);
     expect(mounted).toBe(0);
 });
 

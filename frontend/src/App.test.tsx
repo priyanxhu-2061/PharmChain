@@ -4,11 +4,15 @@ import { expect, test, vi } from 'vitest';
 import { App } from './App';
 import { createQueryClient } from './api/queryClient';
 import { PAGES } from './pages';
-import { fakeApi, person } from './test/fakeApi';
+import { fakeApi, person, refusal } from './test/fakeApi';
+
+const NOTHING = { status: 200, json: [] };
 
 function open(url: string, role = 'PHARMACY', more?: object) {
     window.history.replaceState(null, '', url);
-    const server = fakeApi({ 'GET /auth/me': person(role, more) });
+    const server = fakeApi({
+        'GET /auth/me': person(role, more), 'GET /medicines': NOTHING, 'GET /batches': NOTHING, 'GET /batches/1': refusal(404, 'NOT_FOUND'),
+    });
     render(<App client={createQueryClient()}/>);
     return { server, user: userEvent.setup() };
 }
@@ -40,7 +44,6 @@ test('every menu entry opens its page', async () => {
     for (const label of await menu()) {
         await user.click(screen.getByRole('link', { name: label! }));
         await screen.findByRole('heading', { name: label! });
-        expect(screen.getByText('This page comes in a later step.')).toBeDefined();
     }
 });
 
@@ -56,7 +59,6 @@ test.each([['/batches/1', 'Batches'], ['/shipments/1', 'Shipments'], ['/packs/AB
     '%s belongs to the menu entry %s', async (url, label) => {
         open(url, 'MANUFACTURER');
         await waitFor(() => expect(screen.getByRole('link', { name: label }).getAttribute('aria-current')).toBe('page'));
-        expect(screen.getByText('This page comes in a later step.')).toBeDefined();
     });
 
 test('a page that breaks shows a plain page without the cause, and a way back', async () => {
