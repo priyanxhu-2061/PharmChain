@@ -7,6 +7,11 @@ import { ComingLater } from './components/ComingLater';
 import { BatchesPage } from './features/batches/BatchesPage';
 import { BatchPage } from './features/batches/BatchPage';
 import { MedicinesPage } from './features/medicines/MedicinesPage';
+import { FindPackPage } from './features/packs/FindPackPage';
+import { PackPage } from './features/packs/PackPage';
+import { ShipmentPage } from './features/shipments/ShipmentPage';
+import { ShipmentsPage } from './features/shipments/ShipmentsPage';
+import { StockPage } from './features/stock/StockPage';
 import type { Role, SessionUser } from './session/useSession';
 
 export interface Page {
@@ -28,16 +33,16 @@ export const PAGES: Page[] = [
         path: '/batches', label: 'Batches', icon: Box, roles: ['MANUFACTURER', 'REGULATOR'], view: <BatchesPage/>,
         detail: { path: ':id', view: <BatchPage/> },
     },
-    { path: '/stock', label: 'Stock', icon: Box, roles: ALL, view: <ComingLater title="Stock"/> },
+    { path: '/stock', label: 'Stock', icon: Box, roles: ALL, view: <StockPage/> },
     {
-        path: '/shipments', label: 'Shipments', icon: Truck, roles: ALL, view: <ComingLater title="Shipments"/>,
-        detail: { path: ':id', view: <ComingLater title="Shipment"/> },
+        path: '/shipments', label: 'Shipments', icon: Truck, roles: ALL, view: <ShipmentsPage/>,
+        detail: { path: ':id', view: <ShipmentPage/> },
     },
     { path: '/sales', label: 'Sales', icon: ShoppingCart, roles: ['PHARMACY'], view: <ComingLater title="Sales"/> },
     { path: '/recalls', label: 'Recalls', icon: TriangleAlert, roles: ALL, view: <ComingLater title="Recalls"/> },
     {
-        path: '/packs', label: 'Pack history', icon: Clock, roles: ALL, view: <ComingLater title="Pack history"/>,
-        detail: { path: ':code', view: <ComingLater title="Pack"/> },
+        path: '/packs', label: 'Pack history', icon: Clock, roles: ALL, view: <FindPackPage/>,
+        detail: { path: ':code', view: <PackPage/> },
     },
     { path: '/organisations', label: 'Organisations', icon: Building2, roles: ALL, view: <ComingLater title="Organisations"/> },
     { path: '/users', label: 'Users', icon: User, roles: ALL, adminOnly: true, view: <ComingLater title="Users"/> },

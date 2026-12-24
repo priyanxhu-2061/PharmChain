@@ -150,3 +150,10 @@ test('without a medicine of its own a manufacturer is led to add one', async () 
     await user.click(await screen.findByRole('link', { name: 'Add one first.' }));
     await screen.findByRole('heading', { name: 'Medicines' });
 });
+
+test.each(['MANUFACTURER', 'REGULATOR'])('the page of a batch leads the %s to its packs in the stock', async role => {
+    window.history.replaceState(null, '', '/batches/batch-1');
+    fakeApi({ 'GET /auth/me': person(role), 'GET /batches/batch-1': { status: 200, json: batch() }, 'GET /medicines': { status: 200, json: [medicine()] } });
+    render(<App client={createQueryClient()}/>);
+    expect((await screen.findByRole('link', { name: 'Show the packs of this batch in the stock' })).getAttribute('href')).toBe('/stock?batch_id=batch-1');
+});

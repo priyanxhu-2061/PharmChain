@@ -12,6 +12,7 @@ function open(url: string, role = 'PHARMACY', more?: object) {
     window.history.replaceState(null, '', url);
     const server = fakeApi({
         'GET /auth/me': person(role, more), 'GET /medicines': NOTHING, 'GET /batches': NOTHING, 'GET /batches/1': refusal(404, 'NOT_FOUND'),
+        'GET /units': NOTHING, 'GET /shipments': NOTHING, 'GET /shipments/1': refusal(404, 'NOT_FOUND'), 'GET /organisations': NOTHING,
     });
     render(<App client={createQueryClient()}/>);
     return { server, user: userEvent.setup() };

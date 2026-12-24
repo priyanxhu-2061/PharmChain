@@ -1,13 +1,14 @@
-import { CircleCheck, CircleX, Clock, type LucideIcon, TriangleAlert } from 'lucide-react';
+import { CircleCheck, CircleX, Clock, Info, type LucideIcon, TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 
-export type NoticeTone = 'warning' | 'error' | 'waiting' | 'success';
+export type NoticeTone = 'warning' | 'error' | 'waiting' | 'success' | 'neutral';
 
 const TONES: Record<NoticeTone, { icon: LucideIcon; look: string }> = {
     warning: { icon: TriangleAlert, look: 'border-warn-line bg-warn text-warn-ink' },
     error: { icon: CircleX, look: 'border-bad-line bg-bad-soft text-bad' },
     waiting: { icon: Clock, look: 'border-warn-line bg-warn text-warn-ink' },
     success: { icon: CircleCheck, look: 'border-line bg-white text-good' },
+    neutral: { icon: Info, look: 'border-line bg-white text-ink' },
 };
 
 // A message in the page, with an icon and words. An error is read out at once by a screen reader,

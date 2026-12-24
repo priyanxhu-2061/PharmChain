@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react';
+import { Link } from 'react-router';
+import { Details } from '../../components/Details';
 import { Notice } from '../../components/Notice';
 import type { Medicine } from '../medicines/useAllMedicines';
 import { type Batch, BatchState } from './BatchState';
@@ -12,6 +14,7 @@ export function BatchDetails({ batch, medicine, onReload }: { batch: Batch; medi
         ['Medicine code', batch.medicineCode],
         ['Manufactured', batch.manufactureDate],
         ['Expires', batch.expiryDate],
+        ['Packs', <Link to={`/stock?batch_id=${batch.id}`} className="font-medium text-action-dark underline">Show the packs of this batch in the stock</Link>],
     ];
     return (
         <>
@@ -22,14 +25,7 @@ export function BatchDetails({ batch, medicine, onReload }: { batch: Batch; medi
                     </Notice>
                 </div>
             )}
-            <dl className="border border-line bg-white">
-                {rows.map(([name, value]) => (
-                    <div key={name} className="grid gap-x-4 border-b border-line-soft px-4 py-3 last:border-0 sm:grid-cols-[180px_1fr]">
-                        <dt className="text-sm font-medium text-quiet">{name}</dt>
-                        <dd className="min-w-0 wrap-anywhere">{value}</dd>
-                    </div>
-                ))}
-            </dl>
+            <Details rows={rows}/>
         </>
     );
 }

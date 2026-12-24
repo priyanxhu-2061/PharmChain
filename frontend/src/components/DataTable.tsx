@@ -9,6 +9,10 @@ export interface Column<T> {
     cell: (row: T) => ReactNode;
     // For codes, which are compared letter by letter.
     mono?: boolean;
+    // Only for a screen reader, above a column that explains itself.
+    hideHead?: boolean;
+    // Not on a phone, where another column shows the same.
+    notOnPhone?: boolean;
 }
 
 // The four states of a list. "list" is what usePage gives; a list without pages leaves out the last two.
@@ -41,16 +45,18 @@ export function DataTable<T>({ label, columns, rowKey, list, empty }: {
                     <table aria-label={label} className="w-full border-collapse">
                         <thead>
                             <tr className="border-b border-line">
-                                {columns.map(({ head }) => (
-                                    <th key={head} scope="col" className="px-4 py-3 text-left text-sm font-medium whitespace-nowrap text-quiet">{head}</th>
+                                {columns.map(({ head, hideHead, notOnPhone }) => (
+                                    <th key={head} scope="col" className={`relative px-4 py-3 text-left text-sm font-medium whitespace-nowrap text-quiet ${notOnPhone ? 'max-sm:hidden' : ''}`}>
+                                        {hideHead ? <span className="sr-only">{head}</span> : head}
+                                    </th>
                                 ))}
                             </tr>
                         </thead>
                         <tbody>
                             {rows.map(row => (
                                 <tr key={rowKey(row)} className="border-b border-line-soft last:border-0">
-                                    {columns.map(({ head, cell, mono }) => (
-                                        <td key={head} className={`px-4 py-[15px] ${mono ? 'font-mono text-[14.5px]' : ''}`}>{cell(row)}</td>
+                                    {columns.map(({ head, cell, mono, notOnPhone }) => (
+                                        <td key={head} className={`px-4 py-[15px] ${mono ? 'font-mono text-[14.5px]' : ''} ${notOnPhone ? 'max-sm:hidden' : ''}`}>{cell(row)}</td>
                                     ))}
                                 </tr>
                             ))}
