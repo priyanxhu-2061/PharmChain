@@ -326,14 +326,118 @@ test('coming back after another person signed in elsewhere clears everything of 
     expect(mounted).toBe(0);
 });
 
-test('coming back to an ended session opens the window, and no more is asked while it is open', async () => {
-    const { server } = await openSignedIn();
+test('coming back to an ended session opens the window, and coming back again leaves the window alone', async () => {
+    const { server, user } = await openSignedIn();
     server.answers['GET /auth/me'] = signedOut;
     await comeBack();
-    await signInWindow();
+    const window = await signInWindow();
+    const password = within(window).getByLabelText('Password');
+    await user.type(password, 'half a pass');
     await comeBack();
-    expect(server.to('GET /auth/me')).toHaveLength(2);
+    expect(server.to('GET /auth/me')).toHaveLength(3);
+    expect(await signInWindow()).toBe(window);
+    expect(password).toHaveProperty('value', 'half a pass');
+    expect(document.activeElement).toBe(password);
     expect(mounted).toBe(1);
+});
+
+async function openEnded(answers: Parameters<typeof fakeApi>[0] = {}) {
+    const all = await openSignedIn(answers);
+    await all.user.type(screen.getByLabelText('Note'), 'do not leave');
+    all.server.answers['GET /auth/me'] = signedOut;
+    all.server.answers['GET /units'] = signedOut;
+    await comeBack();
+    await signInWindow();
+    return all;
+}
+// What a browser tells a tab that is shown again.
+const showTab = () => act(async () => {
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+    window.dispatchEvent(new Event('focus'));
+});
+
+test('another person signs in elsewhere while the window is open: the page of the first is cleared', async () => {
+    const { server, client } = await openEnded();
+    server.answers['GET /auth/me'] = person('MANUFACTURER');
+    server.answers['GET /units'] = { status: 200, json: { owner: 'second' } };
+    await showTab();
+    await screen.findByRole('heading', { name: 'Medicines' });
+    expect(screen.getByText('manufacturer@medishield.example')).toBeDefined();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // Only what the new person's own page has read.
+    expect(client.getQueryCache().getAll().map(({ queryKey }) => queryKey[0])).toEqual(['/medicines']);
+    expect(mounted).toBe(0);
+});
+
+test('the same person signs in elsewhere while the window is open: it closes and the page stays', async () => {
+    const { server, user } = await openEnded({ 'POST /sales': { status: 201, json: {} } });
+    server.answers['GET /auth/me'] = { status: 200, json: { ...pharmacy.json, csrfToken: 'newer token' } };
+    server.answers['GET /units'] = { status: 200, json: { owner: 'first, read again' } };
+    await showTab();
+    await noWindow();
+    await screen.findByText('packs of first, read again');
+    expect(screen.getByLabelText('Note')).toHaveProperty('value', 'do not leave');
+    expect(screen.getByText('labels 1')).toBeDefined();
+    expect(mounted).toBe(1);
+    await user.click(screen.getByRole('button', { name: 'Sell' }));
+    expect(server.to('POST /sales')[0].headers.get('X-CSRF-Token')).toBe('newer token');
+});
+
+test.each([['open', openEnded], ['closed', openSignedIn]])(
+    'with the window %s, the page reads nothing again before it is known who is signed in', async (_, start) => {
+        const answer = later<Answer>();
+        const { server } = await start();
+        const before = server.to('GET /units').length;
+        server.answers['GET /auth/me'] = () => answer.promise;
+        server.answers['GET /units'] = { status: 200, json: { owner: 'second' } };
+        await showTab();
+        expect(server.to('GET /units')).toHaveLength(before);
+        expect(screen.queryByText('packs of second')).toBeNull();
+        await act(async () => answer.settle(person('MANUFACTURER')));
+        await screen.findByRole('heading', { name: 'Medicines' });
+        expect(server.to('GET /units')).toHaveLength(before);
+    });
+
+test('a tab that is shown again reads its page again for the same person', async () => {
+    const { server } = await openSignedIn();
+    server.answers['GET /units'] = { status: 200, json: { owner: 'first, read again' } };
+    await showTab();
+    await screen.findByText('packs of first, read again');
+    expect(server.to('GET /auth/me')).toHaveLength(2);
+    expect(server.to('GET /units')).toHaveLength(2);
+});
+
+test('a sign-in that is being sent decides, not what was asked at the same time', async () => {
+    const [asked, sent] = [later<Answer>(), later<Answer>()];
+    const { server, user } = await openEnded({ 'POST /auth/login': () => sent.promise });
+    server.answers['GET /auth/me'] = () => asked.promise;
+    await comeBack();
+    await user.type(within(await signInWindow()).getByLabelText('Password'), 'a password{Enter}');
+    // The other tab's person was signed in until this sign-in took their place.
+    await act(async () => asked.settle(distributor));
+    await comeBack();
+    expect(server.to('GET /auth/me')).toHaveLength(3);
+    expect(mounted).toBe(1);
+    server.answers['GET /units'] = { status: 200, json: { owner: 'first, read again' } };
+    await act(async () => sent.settle(pharmacy));
+    await noWindow();
+    await screen.findByText('packs of first, read again');
+    expect(screen.getByLabelText('Note')).toHaveProperty('value', 'do not leave');
+    expect(mounted).toBe(1);
+});
+
+test('after a sign-in that failed, it is asked again who is signed in', async () => {
+    const { server, user } = await openEnded({ 'POST /auth/login': refusal(401, 'BAD_CREDENTIALS') });
+    const password = within(await signInWindow()).getByLabelText('Password');
+    await user.type(password, 'wrong{Enter}');
+    await screen.findByText('The email address or the password is wrong.');
+    expect(password).toHaveProperty('value', 'wrong');
+    server.answers['GET /auth/me'] = distributor;
+    server.answers['GET /units'] = { status: 200, json: { owner: 'distributor' } };
+    await user.type(password, '{Enter}');
+    await screen.findByText('distributor@medishield.example');
+    await screen.findByText('packs of distributor');
+    expect(screen.queryByRole('dialog')).toBeNull();
 });
 
 test('coming back asks once at a time, and an unclear answer changes nothing', async () => {
@@ -341,11 +445,11 @@ test('coming back asks once at a time, and an unclear answer changes nothing', a
     const { server } = await openSignedIn();
     server.answers['GET /auth/me'] = () => answer.promise;
     await comeBack();
-    await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+    await act(async () => void document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
     expect(server.to('GET /auth/me')).toHaveLength(2);
     await act(async () => answer.settle(refusal(503, 'DATABASE_UNAVAILABLE')));
     server.answers['GET /auth/me'] = noConnection;
-    await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+    await act(async () => void document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
     expect(server.to('GET /auth/me')).toHaveLength(3);
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByText('packs of first')).toBeDefined();

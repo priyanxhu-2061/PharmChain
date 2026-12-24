@@ -1,7 +1,7 @@
 // Who is signed in. The session lasts 15 minutes and cannot be extended. When it ends, a window
 // for signing in opens over the page, and the page stays as it is: typed text and unprinted
 // labels exist nowhere else.
-import { useQueryClient } from '@tanstack/react-query';
+import { focusManager, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { api, ApiError, onSessionProblem, type Schemas, setCsrfToken } from '../api/client';
@@ -31,6 +31,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const current = useRef<SessionUser | null>(null);
     const windowOpen = useRef(false);
     const checking = useRef(false);
+    const signingIn = useRef(false);
+    const shownAgain = useRef(false);
 
     const adopt = useCallback((session: Schemas['SessionOut']) => {
         const user = session.user as SessionUser;
@@ -104,43 +106,68 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }), [adopt]);
 
     // Another tab may have signed in someone else. Until this one knows, it would show their data
-    // under the first person's name. So it asks when the user comes back to it.
-    useEffect(() => {
-        async function check() {
-            const user = current.current;
-            if (!user || windowOpen.current || checking.current || document.visibilityState !== 'visible') {
+    // under the first person's name. So it asks when the user comes back to it, also while the
+    // window for signing in is open.
+    const check = useCallback(async () => {
+        const user = current.current;
+        if (!user || signingIn.current || checking.current) {
+            return;
+        }
+        checking.current = true;
+        try {
+            const session = await readSession();
+            // Unless someone signed in or out here in the meantime, or is signing in: that decides.
+            if (current.current !== user || signingIn.current) {
                 return;
             }
-            checking.current = true;
-            try {
-                const session = await readSession();
-                // Unless someone signed in or out here in the meantime.
-                if (current.current !== user) {
-                    return;
-                }
-                if (session.user.id === user.id) {
-                    // Only this, so that a write in flight and the page stay as they are.
-                    setCsrfToken(session.csrfToken);
-                } else {
-                    adopt(session);
-                }
-            } catch {
-                // An ended session was reported on its own. Anything else says nothing about it.
-            } finally {
-                checking.current = false;
+            if (session.user.id !== user.id || windowOpen.current) {
+                adopt(session);
+                return;
             }
+            // Only this, so that a write in flight and the page stay as they are.
+            setCsrfToken(session.csrfToken);
+            if (shownAgain.current) {
+                shownAgain.current = false;
+                focusManager.onFocus();
+            }
+        } catch {
+            // An ended session was reported on its own. Anything else says nothing about it.
+        } finally {
+            checking.current = false;
         }
-        window.addEventListener('focus', check);
-        document.addEventListener('visibilitychange', check);
-        return () => {
-            window.removeEventListener('focus', check);
-            document.removeEventListener('visibilitychange', check);
-        };
     }, [adopt]);
 
+    useEffect(() => {
+        function comeBack(event: Event) {
+            if (document.visibilityState !== 'visible') {
+                return;
+            }
+            // Kept, because the "focus" event may have started the check already.
+            shownAgain.current ||= event.type === 'visibilitychange';
+            void check();
+        }
+        window.addEventListener('focus', comeBack);
+        window.addEventListener('visibilitychange', comeBack);
+        return () => {
+            window.removeEventListener('focus', comeBack);
+            window.removeEventListener('visibilitychange', comeBack);
+        };
+    }, [check]);
+
     const signIn = useCallback(async (email: string, password: string) => {
-        adopt((await api<Schemas['SessionOut']>('POST', '/auth/login', { body: { email, password } })).data);
-    }, [adopt]);
+        signingIn.current = true;
+        let session: Schemas['SessionOut'];
+        try {
+            session = (await api<Schemas['SessionOut']>('POST', '/auth/login', { body: { email, password } })).data;
+        } catch (error) {
+            signingIn.current = false;
+            // It may have been done although no answer came, and no check counted in the meantime.
+            void check();
+            throw error;
+        }
+        signingIn.current = false;
+        adopt(session);
+    }, [adopt, check]);
 
     const signOut = useCallback(() => {
         const answer = api('POST', '/auth/logout');

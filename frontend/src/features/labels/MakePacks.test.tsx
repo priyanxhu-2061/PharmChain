@@ -243,6 +243,21 @@ test.each([['an ended session', signedOut], ['a changed session', refusal(403, '
         expect(server.to(UNITS).map(({ body }) => (body as { count: number }).count)).toEqual([20, 20, 2]);
     });
 
+test('labels that are not printed stay when the same person signs in in another tab', async () => {
+    const { server, user } = await open();
+    await make(user, '2');
+    await screen.findByText(SCRATCH);
+    const comeBack = () => act(async () => void window.dispatchEvent(new Event('focus')));
+    server.answers['GET /auth/me'] = signedOut;
+    await comeBack();
+    await screen.findByRole('dialog', { name: 'Your session has ended' });
+    server.answers['GET /auth/me'] = person('MANUFACTURER');
+    await comeBack();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText(SCRATCH)).toBeDefined();
+    expect(asksBeforeClosing()).toBe(true);
+});
+
 test('packs that an operator must check: the notice stays until it is noted, then the same number is a new request', async () => {
     const { server, user } = await open({ [UNITS]: refusal(409, 'NOT_ON_LEDGER') });
     await make(user, '2');
