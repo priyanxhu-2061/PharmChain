@@ -230,3 +230,25 @@ test('reset clears the result, but not the key of an unsettled write', async () 
     await form.send();
     expect(new Set(form.keys()).size).toBe(1);
 });
+
+test('a forgotten write is gone with its key, and nothing can repeat it', async () => {
+    const form = start(noConnection as () => Answer);
+    await form.send();
+    act(() => form.result.current.forget({ code: 'A' }));
+    expect(form.result.current.state).toBe('idle');
+    await form.retry();
+    expect(form.keys()).toHaveLength(1);
+    form.next(DONE);
+    await form.send();
+    const [first, second] = form.keys();
+    expect(second).not.toBe(first);
+});
+
+test('forgetting one write leaves the result of a later one', async () => {
+    const form = start({ status: 202, json: { id: 1 } });
+    await form.send('A');
+    form.next(DONE);
+    await form.send('B');
+    act(() => form.result.current.forget({ code: 'A' }));
+    expect(form.result.current.state).toBe('committed');
+});

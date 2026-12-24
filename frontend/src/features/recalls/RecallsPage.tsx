@@ -41,6 +41,8 @@ function RecallList({ empty }: { empty: string }) {
 function AskAndList() {
     const handed = useHandedOver('batchId');
     const [form, setForm] = useState<Asked>({ batchId: handed ?? '', reason: '' });
+    // For the notices in the page, once the window is closed.
+    const [askedFor, setAskedFor] = useState('');
     const body = { batchId: form.batchId, reason: form.reason.trim() };
     const step = useStep<Schemas['RecallChangeOut']>(form.batchId, key => api('POST', '/recalls', { body, key }), () => setForm({ batchId: '', reason: '' }), handed !== null);
     const { write, dialog } = step;
@@ -50,8 +52,11 @@ function AskAndList() {
             <PageTitle title="Recalls">
                 <button type="button" className="btn" onClick={dialog.show}><TriangleAlert size={20} aria-hidden/>Ask for a recall</button>
             </PageTitle>
-            <WriteDialog title="Ask for a recall" write={write} dialog={dialog} done="The recall is requested. The regulator decides about it.">
-                <AskForm form={form} onChange={setForm} write={write} onSend={() => write.submit(body)}/>
+            <WriteDialog title="Ask for a recall" write={write} dialog={dialog} done="The recall is requested. The regulator decides about it." about={`Batch ${askedFor}`}>
+                <AskForm form={form} onChange={setForm} write={write} onSend={batchNo => {
+                    setAskedFor(batchNo);
+                    write.submit(body);
+                }}/>
             </WriteDialog>
             <RecallList empty="No recalls yet."/>
         </>

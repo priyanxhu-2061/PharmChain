@@ -163,18 +163,107 @@ test.each<[string, object, string, object, string]>([
     await waitFor(() => expect(actionsOf(anna.email)).not.toContain(name));
 });
 
-test('a change whose answer is lost can simply be repeated, and nobody else can be changed meanwhile', async () => {
-    const { server, user } = await open({ [CHANGE]: noConnection }, [anna, member('ben'), me]);
-    await press(user, anna.email, 'Deactivate');
-    await send(user, 'Deactivate');
-    const notice = await dialog().findByText(/It can be repeated: the result is the same/);
-    expect(notice.textContent).not.toContain('not done twice');
-    await user.click(dialog().getByRole('button', { name: 'Close' }));
+// The answer to the change is lost. "read" is what the list gives afterwards.
+async function loseAnswer(name: string, before: object, read: Parameters<typeof fakeApi>[0][string]) {
+    const opened = await open({ [CHANGE]: noConnection }, [{ ...anna, ...before }, member('ben'), me]);
+    await press(opened.user, anna.email, name);
+    opened.server.answers[GET] = read;
+    await send(opened.user, name);
+    return opened;
+}
+
+test.each<[string, object, object, string]>([
+    ['Activate', { isActive: false }, { isActive: true }, 'anna@medishield.example is active again.'],
+    ['Deactivate', {}, { isActive: false }, 'anna@medishield.example is deactivated.'],
+    ['Make admin', {}, { isAdmin: true }, 'anna@medishield.example is an admin now.'],
+    ['Remove admin', { isAdmin: true }, { isAdmin: false }, 'anna@medishield.example is no admin any more.'],
+])('%s with a lost answer: the list shows that it is so', async (name, before, now, words) => {
+    const { server } = await loseAnswer(name, before, listed({ ...anna, ...before, ...now }, member('ben'), me));
+    await screen.findByText(words);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText('Outcome not known')).toBeNull();
+    expect(actionsOf('ben@medishield.example')).not.toEqual([]);
+    expect(server.to(CHANGE)).toHaveLength(1);
+});
+
+test.each<[string, object, string]>([
+    ['Activate', { isActive: false }, 'anna@medishield.example is deactivated.'],
+    ['Deactivate', {}, 'anna@medishield.example is active.'],
+    ['Make admin', {}, 'anna@medishield.example is no admin.'],
+    ['Remove admin', { isAdmin: true }, 'anna@medishield.example is an admin.'],
+])('%s with a lost answer and a change by another admin in between is never repeated', async (name, before, words) => {
+    // It was done, and then undone by someone else. The list looks as before.
+    const { server, user } = await loseAnswer(name, before, listed({ ...anna, ...before }, member('ben'), me));
+    await screen.findByText(words);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('button', { name: /again/i })).toBeNull();
+    expect(server.to(CHANGE)).toHaveLength(1);
+    // The user decides anew, on the fresh row, and is asked first.
+    expect(actionsOf(anna.email)).toContain(name);
+    await press(user, anna.email, name);
+    expect(screen.queryByText(words)).toBeNull();
+    expect(server.to(CHANGE)).toHaveLength(1);
+    // The old attempt is dropped: what is now refused was not perhaps done.
+    server.answers[CHANGE] = refusal(403, 'CSRF_FAILED');
+    await send(user, name);
+    await screen.findByText('Not done');
+    expect(screen.queryByText('Outcome not known')).toBeNull();
+});
+
+test('a user who is gone after a lost answer is not called unchanged', async () => {
+    await loseAnswer('Deactivate', {}, listed(member('ben'), me));
+    await screen.findByText('anna@medishield.example is not in the list any more.');
+});
+
+test('while the list cannot be read after a lost answer nothing is repeated or offered, only read again', async () => {
+    const { server, user } = await loseAnswer('Deactivate', {}, refusal(503, 'DATABASE_UNAVAILABLE'));
+    await dialog().findByText('Outcome not known');
+    const again = await dialog().findByRole('button', { name: 'Read again' });
+    expect(dialog().queryByRole('button', { name: 'Ask again' })).toBeNull();
     expect(actionsOf('ben@medishield.example')).toEqual([]);
-    server.answers[CHANGE] = row({ isActive: false });
-    await user.click(screen.getByRole('button', { name: 'Ask again' }));
+    server.answers[GET] = listed({ ...anna, isActive: false }, member('ben'), me);
+    await user.click(again);
     await screen.findByText('anna@medishield.example is deactivated.');
-    expect(server.to(CHANGE)).toHaveLength(2);
+    expect(server.to(CHANGE)).toHaveLength(1);
+});
+
+async function losePassword(email = anna.email, route = CHANGE) {
+    const opened = await open({ [route]: noConnection });
+    await press(opened.user, email, 'New password');
+    await opened.user.type(password(), SECRET);
+    await send(opened.user, 'Set password');
+    await dialog().findByText('Outcome not known');
+    return opened;
+}
+
+test('the list cannot tell whether a password was set, so the page says what setting it again does', async () => {
+    const { server, client, user } = await losePassword();
+    expect(screen.getByRole('dialog').textContent).toMatch(/not known whether the new password of anna@medishield.example is set.*replaces whatever password is there now/);
+    // Also once the list has been read again.
+    await waitFor(() => expect(server.to(GET).length).toBeGreaterThan(1));
+    expect(dialog().getByText('Outcome not known')).toBeDefined();
+    server.answers[CHANGE] = row();
+    await user.click(dialog().getByRole('button', { name: 'Set it again' }));
+    await screen.findByText('The new password of anna@medishield.example is set.');
+    expect(server.to(CHANGE).map(({ body }) => body)).toEqual([{ password: SECRET }, { password: SECRET }]);
+    expect(traces(client)).not.toContain(SECRET);
+});
+
+test('an attempt to set a password can be discarded, and a password set in between stays', async () => {
+    const { server, client, user } = await losePassword();
+    await user.click(dialog().getByRole('button', { name: 'Discard' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText('Outcome not known')).toBeNull();
+    await waitFor(() => expect(actionsOf(anna.email)).toContain('New password'));
+    expect(traces(client)).not.toContain(SECRET);
+    await press(user, anna.email, 'New password');
+    expect(password().value).toBe('');
+    expect(server.to(CHANGE)).toHaveLength(1);
+});
+
+test('for the own password, signing in with the new one shows whether it was set', async () => {
+    await losePassword(me.email, OWN);
+    expect(screen.getByRole('dialog').textContent).toMatch(/not known whether your new password is set.*Sign in with the new password.*shows whether it was set/);
 });
 
 test('nothing is offered on a list that is older than the last answer', async () => {

@@ -15,6 +15,7 @@ export interface Write<T> {
     submit(content: unknown, unique?: string): void;
     retry(): void;
     reset(): void;
+    forget(content: unknown): void;
 }
 
 // The API records these two as failures under the key. Nothing was written, and the same key would
@@ -35,6 +36,9 @@ export const operatorDecides = (error: unknown) => error instanceof ApiError && 
 // Refusals that end by themselves once the user is signed in: the same content can go again.
 export const canSendAgain = (error: unknown) =>
     error instanceof ApiError && ['NOT_AUTHENTICATED', 'CSRF_FAILED'].includes(error.code);
+
+// JSON.stringify gives undefined for undefined.
+const textOf = (content: unknown) => JSON.stringify(content) ?? '';
 
 interface Attempt<T> {
     key: string;
@@ -98,8 +102,7 @@ export function useWrite<T>(send: (key: string) => Promise<Answer<T>>): Write<T>
             if (sending.current) {
                 return;
             }
-            // JSON.stringify gives undefined for undefined.
-            const text = JSON.stringify(content) ?? '';
+            const text = textOf(content);
             const known = unsettled.current.get(text);
             void run({ key: known?.key ?? crypto.randomUUID(), content: text, send, maybeDone: known?.maybeDone ?? false, unique });
         },
@@ -113,6 +116,20 @@ export function useWrite<T>(send: (key: string) => Promise<Answer<T>>): Write<T>
         // Clears the result only. Entering unsettled content again must still not do it twice.
         reset() {
             if (!sending.current) {
+                setResult({ state: 'idle' });
+            }
+        },
+        // For content whose outcome was found out in another way, or that the user gave up. Its key
+        // goes, so the same content later is a new request.
+        forget(content) {
+            const text = textOf(content);
+            const isLatest = latest.current === text;
+            if (sending.current && isLatest) {
+                return;
+            }
+            unsettled.current.delete(text);
+            if (isLatest) {
+                latest.current = null;
                 setResult({ state: 'idle' });
             }
         },

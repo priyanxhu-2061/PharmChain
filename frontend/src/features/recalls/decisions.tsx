@@ -10,10 +10,7 @@ import type { Recall } from './RecallState';
 const path = (id: string, action: string) => `/recalls/${encodeURIComponent(id)}/${action}`;
 type Changed = Schemas['RecallChangeOut'];
 
-export function useApproval(id: string) {
-    const [typed, setTyped] = useState('');
-    return { typed, setTyped, ...useStep<Changed>(id, key => api('POST', path(id, 'approve'), { key }), () => setTyped('')) };
-}
+export const useApproval = (id: string) => useStep<Changed>(id, key => api('POST', path(id, 'approve'), { key }), () => {});
 
 export function useRejection(id: string) {
     const [reason, setReason] = useState('');
@@ -29,12 +26,18 @@ interface Props<Decision> {
     reading: Reading;
 }
 
-function ApproveForm({ decision: { typed, setTyped, write }, recall: { batchNo }, reading }: Omit<Props<ReturnType<typeof useApproval>>, 'possible'>) {
+// What nobody can see on screen must not matter: the same letters in another form of Unicode, and
+// spaces at which no line may break. Everything else must be typed as it is.
+const asSeen = (text: string) => text.normalize('NFC').replace(/[\u00a0\u2007\u202f]/g, ' ').trim();
+
+function ApproveForm({ decision: { write }, recall: { batchNo }, reading }: Omit<Props<ReturnType<typeof useApproval>>, 'possible'>) {
+    // Here and not in the page, so that it goes when the window closes.
+    const [typed, setTyped] = useState('');
     const { form, errors, check } = useFormErrors<'typed'>();
     return (
         <form ref={form} noValidate className="grid gap-4" onSubmit={event => {
             event.preventDefault();
-            if (canSend(reading, write) && check(typed.trim() === batchNo ? {} : { typed: 'This is not the number of the batch. Type it exactly as above.' })) {
+            if (canSend(reading, write) && check(asSeen(typed) === asSeen(batchNo) ? {} : { typed: 'This is not the number of the batch. Type it exactly as above.' })) {
                 write.submit(undefined);
             }
         }}>

@@ -89,7 +89,18 @@ test('a change that waits for the ledger is shown as waiting in its row, until t
     server.answers[GET] = listed('SUSPENDED');
     await user.click(screen.getByRole('button', { name: 'Look again' }));
     await waitFor(() => expect(statusOf('pharmacy company').getByText('Suspended')).toBeDefined());
-    expect(screen.queryByText('Waiting for ledger')).toBeNull();
+    await waitFor(() => expect(screen.queryByText('Waiting for ledger')).toBeNull());
+    // The key is spent. The same change later is a new one, not a repeated answer.
+    server.answers[GET] = listed('APPROVED');
+    server.answers[APPROVE] = done;
+    await user.click(action(/^Approve pharmacy/));
+    await user.click(dialog().getByRole('button', { name: /^Approve/ }));
+    await waitFor(() => expect(actions()).toContain('Suspend pharmacy company'));
+    await user.click(action(/^Suspend pharmacy/));
+    await user.click(dialog().getByRole('button', { name: /^Suspend/ }));
+    await waitFor(() => expect(server.to(SUSPEND)).toHaveLength(2));
+    const keys = server.to(SUSPEND).map(({ headers }) => headers.get('Idempotency-Key'));
+    expect(keys[1]).not.toBe(keys[0]);
 });
 
 test('while an outcome is unknown no other organisation can be changed, and asking again is about the same one', async () => {
@@ -106,4 +117,77 @@ test('while an outcome is unknown no other organisation can be changed, and aski
     await screen.findByText('pharmacy company is suspended.');
     const keys = server.to(SUSPEND).map(({ headers }) => headers.get('Idempotency-Key'));
     expect(keys[1]).toBe(keys[0]);
+});
+
+const OTHER = 'POST /organisations/org-DISTRIBUTOR/suspend';
+const ask = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+    await user.click(action(new RegExp(`^Suspend ${name}`)));
+    await user.click(dialog().getByRole('button', { name: /^Suspend/ }));
+};
+const both = (pharmacy: string, distributor: string): Answer => ({
+    status: 200, json: organisations().map(each => ({ ...each, ledgerStatus: each.role === 'PHARMACY' ? pharmacy : each.role === 'DISTRIBUTOR' ? distributor : 'APPROVED' })),
+});
+
+test('a change that waits stays in sight while another organisation is changed, until the ledger has it', async () => {
+    const { server, user } = await open('REGULATOR', { [SUSPEND]: waiting, [OTHER]: waiting });
+    await ask(user, 'pharmacy');
+    await waitFor(() => expect(statusOf('pharmacy company').getByText('Waiting for ledger')).toBeDefined());
+    await user.click(action(/^Suspend manufacturer/));
+    expect(statusOf('pharmacy company').getByText('Waiting for ledger')).toBeDefined();
+    await user.click(dialog().getByRole('button', { name: 'Close' }));
+    expect(actions()).not.toContain('Suspend pharmacy company');
+    await ask(user, 'distributor');
+    await waitFor(() => expect(statusOf('distributor company').getByText('Waiting for ledger')).toBeDefined());
+    expect(statusOf('pharmacy company').getByText('Waiting for ledger')).toBeDefined();
+    await waitFor(() => expect(actions()).toEqual(['Suspend manufacturer company']));
+    // Each is settled for itself.
+    server.answers[GET] = both('APPROVED', 'SUSPENDED');
+    await user.click(screen.getByRole('button', { name: 'Look again' }));
+    await waitFor(() => expect(statusOf('distributor company').getByText('Suspended')).toBeDefined());
+    expect(statusOf('pharmacy company').getByText('Waiting for ledger')).toBeDefined();
+    expect(actions()).toEqual(['Approve distributor company', 'Suspend manufacturer company']);
+    // For good: a later change by someone else is not taken for the old one.
+    server.answers[GET] = both('SUSPENDED', 'APPROVED');
+    await user.click(screen.getByRole('button', { name: 'Look again' }));
+    await waitFor(() => expect(screen.queryByText('Waiting for ledger')).toBeNull());
+    expect(statusOf('distributor company').getByText('Approved')).toBeDefined();
+});
+
+test.each<[string, Answer, RegExp]>([
+    ['was never taken', refusal(503, 'LEDGER_UNAVAILABLE'), /ledger does not answer at the moment/],
+    ['is for the operator', refusal(409, 'NOT_ON_LEDGER'), /tell the operator/],
+])('a waiting change that %s: asking again with the same key says so, and the row is free', async (_, reply, words) => {
+    const { server, user } = await open('REGULATOR', { [SUSPEND]: waiting, [OTHER]: done });
+    await ask(user, 'pharmacy');
+    const again = await screen.findByRole('button', { name: 'Ask again: pharmacy company' });
+    // Another one in between does not change what is asked.
+    await ask(user, 'distributor');
+    await screen.findByText('distributor company is suspended.');
+    server.answers[SUSPEND] = reply;
+    await user.click(again);
+    await screen.findByText(words);
+    const keys = server.to(SUSPEND).map(({ headers }) => headers.get('Idempotency-Key'));
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]);
+    expect(screen.queryByText('Waiting for ledger')).toBeNull();
+    const noted = screen.queryByRole('button', { name: 'I have noted this' });
+    if (noted) {
+        await user.click(noted);
+    }
+    await waitFor(() => expect(actions()).toContain('Suspend pharmacy company'));
+});
+
+test('a list that was read before the answer does not settle a waiting change', async () => {
+    const reply = later<Answer>();
+    const { server, user } = await open('REGULATOR', { [SUSPEND]: () => reply.promise });
+    await ask(user, 'pharmacy');
+    server.answers[GET] = listed('SUSPENDED');
+    await act(async () => void window.dispatchEvent(new Event('visibilitychange')));
+    await waitFor(() => expect(statusOf('pharmacy company').getByText('Suspended')).toBeDefined());
+    const read = later<Answer>();
+    server.answers[GET] = () => read.promise;
+    await act(async () => reply.settle(waiting));
+    expect(statusOf('pharmacy company').getByText('Waiting for ledger')).toBeDefined();
+    await act(async () => read.settle(listed('SUSPENDED')));
+    await waitFor(() => expect(statusOf('pharmacy company').getByText('Suspended')).toBeDefined());
 });

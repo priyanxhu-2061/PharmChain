@@ -1,5 +1,5 @@
 import { Ban, CircleCheck, KeyRound } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../../api/client';
 import { type Reading, useReading } from '../../api/reading';
 import type { Write } from '../../api/useWrite';
@@ -13,10 +13,10 @@ import { useFormErrors } from '../../components/useFormErrors';
 import { useSession } from '../../session/useSession';
 import { type Action, actionsFor, type Member, OWN_PASSWORD, WORDS } from './actions';
 import { useAddUser } from './AddUser';
+import { FindingOut, type Found, FoundOut, PasswordNotKnown } from './lostAnswer';
 import { PasswordField, passwordMistake, type Secret, useForgetting, useSecret } from './password';
 
 const USERS = 'users';
-const REPEAT = 'It can be repeated: the result is the same.';
 
 const state = ({ isActive, isAdmin }: Member) => (
     <span className="flex flex-wrap gap-x-3 gap-y-1">
@@ -58,10 +58,23 @@ export function UsersPage() {
     }), () => {});
     const { write, dialog } = step;
     useForgetting(secret, write);
+    const [found, setFound] = useState<Found | null>(null);
+    // Drops an attempt whose answer is lost, with the password that was sent.
+    const drop = ({ member, action }: { member: Member; action: Action }) => {
+        dialog.close();
+        write.forget([member.id, action]);
+    };
 
     const isOwn = ({ id }: Member) => id === user.id;
     const now = rows?.find(({ id }) => id === target?.member.id);
     const own = !!target && isOwn(target.member);
+    // The list was read after the answer was lost, so it settles what it can show.
+    useEffect(() => {
+        if (write.state === 'unknown' && reading.fresh && target && target.action !== 'password') {
+            setFound({ member: target.member, action: target.action, now });
+            drop(target);
+        }
+    });
     const words = target && { ...WORDS[target.action], ...(own && OWN_PASSWORD) };
     const buttons = (member: Member) => (
         <div className="flex flex-wrap gap-2">
@@ -69,6 +82,7 @@ export function UsersPage() {
             {actionsFor(member, isOwn(member)).map((action, place) => (
                 <RowAction key={place} label={WORDS[action].button} name={`${WORDS[action].button}: ${member.email}`} ready={reading.fresh && !isBusy(write)}
                     onClick={() => {
+                        setFound(null);
                         setTarget({ member, action });
                         dialog.show();
                     }}/>
@@ -83,7 +97,9 @@ export function UsersPage() {
             {target && words && (
                 <StepDialog title={words.title(target.member.email)} step={step} possible={!!now && actionsFor(now, isOwn(now)).includes(target.action)}
                     done={words.done(target.member.email)} about={write.state === 'committed' ? undefined : target.member.email}
-                    unclear={own ? `${REPEAT} If you are asked to sign in, try the new password first.` : REPEAT}>
+                    unclear={target.action === 'password'
+                        ? <PasswordNotKnown email={target.member.email} own={own} write={write} onDiscard={() => drop(target)}/>
+                        : <FindingOut email={target.member.email} write={write} reading={reading}/>}>
                     <ChangeForm action={target.action} meaning={words.meaning} secret={secret} write={write} reading={reading} onSend={() => {
                         secret.sent.current = secret.field.current?.value ?? '';
                         // Without the password: see password.tsx.
@@ -91,6 +107,7 @@ export function UsersPage() {
                     }}/>
                 </StepDialog>
             )}
+            {found && <FoundOut found={found}/>}
             <DataTable label="Users" rowKey={({ id }) => id} empty="No users yet."
                 list={{ rows, error, loading: !rows && isFetching, reload: reading.again }}
                 columns={[

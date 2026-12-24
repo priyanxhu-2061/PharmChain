@@ -129,11 +129,14 @@ test('an unknown outcome can be asked again with the same key, and leaving warns
     await user.click(send());
     await screen.findByText('Outcome not known');
     await user.click(screen.getByRole('button', { name: 'Close' }));
+    const notice = () => within(screen.getByRole('main')).getByRole('status').textContent;
+    expect(notice()).toContain('Batch DEMO-001');
     await user.click(screen.getByRole('link', { name: 'Batches' }));
     await user.click(screen.getByRole('button', { name: 'Stay on this page' }));
     server.answers[ASK] = answer();
     await user.click(screen.getByRole('button', { name: 'Ask again' }));
     await screen.findByText(/^The recall is requested/);
+    expect(notice()).toContain('Batch DEMO-001');
     const keys = server.to(ASK).map(({ headers }) => headers.get('Idempotency-Key'));
     expect(keys[1]).toBe(keys[0]);
 });
@@ -153,4 +156,13 @@ test('a batch page says why no recall can be asked for', async () => {
     await open('MANUFACTURER', { batches: [batch({ recallStatus: 'REQUESTED' })] }, '/batches/batch-1');
     await screen.findByText(/already requested/);
     expect(screen.queryByRole('link', { name: 'Ask for a recall' })).toBeNull();
+});
+
+test('searching for the same text again reads again', async () => {
+    const { server, user } = await open('MANUFACTURER', { batches: [] });
+    await search(user);
+    await dialog().findByText('No batch has this number.');
+    server.answers['GET /batches'] = { status: 200, json: [batch()] };
+    await user.click(dialog().getByRole('button', { name: 'Search' }));
+    expect(await dialog().findByRole('button', { name: 'Choose batch DEMO-001' })).toBeDefined();
 });

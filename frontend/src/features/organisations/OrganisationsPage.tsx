@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, type Schemas } from '../../api/client';
+import { operatorDecides } from '../../api/useWrite';
 import { DataTable } from '../../components/DataTable';
 import { canSend, isBusy, SendButton, StepDialog, useStep } from '../../components/decisions';
 import { LeaveWarning, unsettled } from '../../components/LeaveWarning';
@@ -8,6 +9,7 @@ import { RowAction } from '../../components/RowAction';
 import { WaitingForLedger } from '../../components/StatusBadge';
 import { ROLE_NAMES, type Role, useSession } from '../../session/useSession';
 import { OrganisationState } from './OrganisationState';
+import { StillWaiting } from './StillWaiting';
 import { type Organisation, ORGANISATIONS, useOrganisationsReading } from './useOrganisations';
 
 type Action = 'approve' | 'suspend';
@@ -23,6 +25,12 @@ const WORDS: Record<Action, { verb: string; sending: string; done: string; resul
     },
 };
 
+interface Change {
+    organisation: Organisation;
+    action: Action;
+}
+const contentOf = ({ organisation, action }: Change) => [organisation.id, action];
+
 // changeStatus in chaincode/src/organisation.ts. Nobody can suspend the regulator, which would leave
 // no one to approve anybody. Nothing is offered for a status that is not known.
 function actionFor({ role, ledgerStatus }: Organisation): Action | null {
@@ -36,22 +44,46 @@ export function OrganisationsPage() {
     const { user } = useSession();
     const { value: rows, error, isFetching, reading } = useOrganisationsReading();
     // The one that was last asked about. Its request may still be open.
-    const [target, setTarget] = useState<{ organisation: Organisation; action: Action } | null>(null);
-    const step = useStep<Schemas['StatusChangeOut']>(ORGANISATIONS, key => api('POST', `/organisations/${target?.organisation.id}/${target?.action}`, { key }), () => {});
+    const [target, setTarget] = useState<Change | null>(null);
+    // The same for the request itself, which can go out before React has drawn the new target.
+    const asked = useRef('');
+    const step = useStep<Schemas['StatusChangeOut']>(ORGANISATIONS, key => api('POST', asked.current, { key }), () => {});
     const { write, dialog } = step;
     const now = rows?.find(({ id }) => id === target?.organisation.id);
     const words = target && WORDS[target.action];
 
-    // The API does not say in the list that a change is waiting. The ledger has it once the status is
-    // the new one.
-    const settled = write.state === 'pending' && now?.ledgerStatus === words?.result;
-    const { reset } = write;
+    const send = (change: Change) => {
+        setTarget(change);
+        asked.current = `/organisations/${change.organisation.id}/${change.action}`;
+        write.submit(contentOf(change));
+    };
+
+    // The API does not say in the list that a change is waiting, so they are kept here, by the ID of
+    // the organisation, whatever is asked about others meanwhile.
+    const [waiting, setWaiting] = useState<Record<string, Change>>({});
+    const isWaiting = ({ id }: Organisation) => id in waiting;
     useEffect(() => {
-        if (settled) {
-            reset();
+        const next = { ...waiting };
+        if (target && write.state === 'pending') {
+            next[target.organisation.id] = target;
+            dialog.close();
+            write.reset();
+        } else if (target && (write.state === 'committed' || write.state === 'refused' || (write.state === 'unknown' && operatorDecides(write.error)))) {
+            // Asked again, and answered.
+            delete next[target.organisation.id];
+        }
+        for (const change of Object.values(waiting)) {
+            const { id } = change.organisation;
+            if (reading.fresh && rows?.find(each => each.id === id)?.ledgerStatus === WORDS[change.action].result) {
+                // The ledger has it. The key goes too: the same change later is a new one.
+                delete next[id];
+                write.forget(contentOf(change));
+            }
+        }
+        if (Object.keys(next).join() !== Object.keys(waiting).join()) {
+            setWaiting(next);
         }
     });
-    const isWaiting = ({ id }: Organisation) => write.state === 'pending' && !settled && id === target?.organisation.id;
 
     const status = (organisation: Organisation) => isWaiting(organisation) ? <WaitingForLedger/> : <OrganisationState status={organisation.ledgerStatus}/>;
     const button = (organisation: Organisation) => {
@@ -70,11 +102,11 @@ export function OrganisationsPage() {
             <PageTitle title="Organisations"/>
             {target && words && (
                 <StepDialog title={`${words.verb} ${target.organisation.name}?`} step={step} possible={!!now && actionFor(now) === target.action}
-                    done={`${target.organisation.name} ${words.done}`} about={write.state === 'committed' ? undefined : target.organisation.name} onLookAgain={reading.again}>
+                    done={`${target.organisation.name} ${words.done}`} about={write.state === 'committed' ? undefined : target.organisation.name}>
                     <form className="grid gap-4" onSubmit={event => {
                         event.preventDefault();
                         if (canSend(reading, write)) {
-                            write.submit([target.organisation.id, target.action]);
+                            send(target);
                         }
                     }}>
                         <p>{words.meaning}</p>
@@ -82,6 +114,8 @@ export function OrganisationsPage() {
                     </form>
                 </StepDialog>
             )}
+            <StillWaiting changes={Object.values(waiting).map(change => ({ ...change.organisation, wanted: WORDS[change.action].result }))} busy={isBusy(write)}
+                onLookAgain={reading.again} onAskAgain={id => send(waiting[id])}/>
             <DataTable label="Organisations" rowKey={({ id }) => id} empty="No organisations yet."
                 list={{ rows, error, loading: !rows && isFetching, reload: reading.again }}
                 columns={[

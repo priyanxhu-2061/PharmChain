@@ -283,3 +283,9 @@ test.each<[string, Answer, string]>([['Look again', waiting, 'Look again'], ['I 
         await act(async () => read.settle(answer()));
         await waitFor(() => expect(offered()).toEqual(['Accept', 'Reject']));
     });
+
+test('opening the page does not take the focus', async () => {
+    await open();
+    expect(offered()).toHaveLength(2);
+    expect(document.activeElement).toBe(document.body);
+});

@@ -136,3 +136,33 @@ test('a recall that this role may not see shows the answer of the API and the wa
     await screen.findByText(/not found, or your organisation may not see it/);
     expect(screen.getByRole('link', { name: 'All recalls' }).getAttribute('href')).toBe('/recalls');
 });
+
+test('the typed number is gone once the window was closed', async () => {
+    const { user } = await open();
+    await user.click(button('Approve recall')!);
+    await user.type(dialog().getByLabelText(/^Batch number/), 'DEMO-001');
+    await user.click(dialog().getByRole('button', { name: 'Close' }));
+    await user.click(button('Approve recall')!);
+    expect(dialog().getByLabelText<HTMLInputElement>(/^Batch number/).value).toBe('');
+});
+
+test.each<[string, string, string, number]>([
+    ['another form of the same letters', 'CAF\u00c9-1', 'CAFE\u0301-1', 1],
+    ['a no-break space in the number', 'LOT\u00a07', 'LOT 7', 1],
+    ['a no-break space that was typed', 'LOT 7', 'LOT\u202f7', 1],
+    ['another case', 'LOT 7', 'lot 7', 0],
+    ['no space', 'LOT 7', 'LOT7', 0],
+    ['letters that only look alike', 'LOT \u2460', 'LOT 1', 0],
+])('the typed number may differ only in what nobody can see: %s', async (_, batchNo, typed, sent) => {
+    const { server, user } = await open('REGULATOR', { [GET]: answer({ batchNo }), [APPROVE]: answer({ batchNo, status: 'APPROVED' }) });
+    await user.click(button('Approve recall')!);
+    fireEvent.change(dialog().getByLabelText(/^Batch number/), { target: { value: typed } });
+    await user.click(dialog().getByRole('button', { name: 'Approve recall' }));
+    await waitFor(() => expect(server.to(APPROVE)).toHaveLength(sent));
+});
+
+test('opening the page does not take the focus', async () => {
+    await open();
+    expect(offered()).toHaveLength(2);
+    expect(document.activeElement).toBe(document.body);
+});

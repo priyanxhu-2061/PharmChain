@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, test } from 'vitest';
 import { App } from '../../App';
 import { createQueryClient } from '../../api/queryClient';
-import { type Answer, fakeApi, later, noConnection, person, refusal } from '../../test/fakeApi';
+import { type Answer, fakeApi, later, noConnection, person, refusal, signedOut } from '../../test/fakeApi';
 import { code, organisations, pack, sale } from '../../test/trade';
 
 const SELL = 'POST /sales';
@@ -195,4 +195,48 @@ test('the page claims nothing about the medicine and asks nothing about the buye
     await screen.findByText('The pack is sold.');
     expect(document.body.textContent).not.toMatch(/genuine|authentic|verified|real medicine/i);
     expect(screen.getAllByRole('textbox')).toHaveLength(1);
+});
+
+test.each<[string, Partial<Pack>, boolean]>([['can still be sold', {}, true], ['was sold meanwhile', { status: 'SOLD' }, false]])(
+    'the session ended during the sale, and the pack %s: that alone decides whether it can be sent', async (_, now, possible) => {
+        const { server, user } = await open([mine(1)], { [SELL]: signedOut });
+        await scan(user, code(1));
+        server.answers['GET /units'] = signedOut;
+        await user.click(await screen.findByRole('button', { name: 'Sell this pack' }));
+        const window = within(await screen.findByRole('dialog', { name: 'Your session has ended' }));
+        server.answers['POST /auth/login'] = person('PHARMACY');
+        server.answers['GET /units'] = stockOf([mine(1, now)]);
+        server.answers[SELL] = sold(1);
+        await user.type(window.getByLabelText('Password'), 'a-long-password-1');
+        await user.click(window.getByRole('button', { name: 'Sign in' }));
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        if (!possible) {
+            await screen.findByText('This pack cannot be sold');
+            expect(screen.queryByText('Not done')).toBeNull();
+        }
+        await waitFor(() => expect(!!sell()).toBe(possible));
+        expect(screen.queryByRole('button', { name: 'Send again' })).toBeNull();
+        if (possible) {
+            await user.click(sell()!);
+            await screen.findByText('The pack is sold.');
+            const keys = server.to(SELL).map(({ headers }) => headers.get('Idempotency-Key'));
+            expect(keys[1]).toBe(keys[0]);
+        }
+    });
+
+test.each(['asked about', 'sent'])('a pack that is scanned while another is being %s gets an answer, and is kept nowhere', async when => {
+    const { user } = await open([mine(1)], { [SELL]: () => later<Answer>().promise });
+    await scan(user, code(1));
+    await screen.findByRole('button', { name: 'Sell this pack' });
+    // It was there before, empty, so that a screen reader notices the words.
+    const hint = within(await question()).getByRole('status');
+    expect(hint.textContent).toBe('');
+    if (when === 'sent') {
+        await user.click(sell()!);
+    }
+    await user.keyboard('{Tab}{Shift}');
+    expect(hint.textContent).toBe('');
+    fireEvent.keyDown(document.body, { key: code(2)[0] });
+    expect(hint.textContent).toBe('Finish this pack first.');
+    expect(document.documentElement.innerHTML).not.toContain(code(2));
 });

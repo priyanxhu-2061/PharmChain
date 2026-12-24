@@ -101,7 +101,7 @@ test('the waiting badge has the fixed words and an icon', () => {
 });
 
 const write = (more: Partial<Write<unknown>>): Write<unknown> =>
-    ({ state: 'idle', submit: vi.fn(), retry: vi.fn(), reset: vi.fn(), ...more });
+    ({ state: 'idle', submit: vi.fn(), retry: vi.fn(), reset: vi.fn(), forget: vi.fn(), ...more });
 
 test('a write shows its outcome in words', async () => {
     const retry = vi.fn();
@@ -129,14 +129,10 @@ test.each([['NOT_ON_LEDGER', 409], ['OPERATOR_CHECK_NEEDED', 500]])(
         expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual(['I have noted this']);
     });
 
-test('a write that can be repeated says so in its own words, and a pending one can be looked at again', async () => {
-    const look = vi.fn();
-    const { container, rerender } = render(<WriteResult write={write({ state: 'unknown' })} done="" unclear="Just repeat it."/>);
-    expect(container.textContent).toContain('Just repeat it.');
-    expect(container.textContent).not.toContain('not done twice');
-    rerender(<WriteResult write={write({ state: 'pending' })} done="" onLookAgain={look}/>);
-    await userEvent.click(screen.getByRole('button', { name: 'Look again' }));
-    expect(look).toHaveBeenCalledOnce();
+test('a write that has no key says in its own way what is not known, and offers no repeat', () => {
+    const { container } = render(<WriteResult write={write({ state: 'unknown' })} done="" unclear={<p>Look at the list.</p>}/>);
+    expect(container.textContent).toBe('Look at the list.');
+    expect(screen.queryByRole('button', { name: 'Ask again' })).toBeNull();
 });
 
 test('an unknown outcome after a new sign-in does not ask for another sign-in', () => {

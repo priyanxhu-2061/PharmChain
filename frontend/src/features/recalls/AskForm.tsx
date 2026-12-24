@@ -17,7 +17,7 @@ export interface Asked {
     reason: string;
 }
 
-function ChosenBatch({ form: values, onChange, write, onSend }: { form: Asked; onChange: (form: Asked) => void; write: Write<unknown>; onSend: () => void }) {
+function ChosenBatch({ form: values, onChange, write, onSend }: { form: Asked; onChange: (form: Asked) => void; write: Write<unknown>; onSend: (batchNo: string) => void }) {
     const { batchId, reason } = values;
     const { value: batch, error, reading } = useReading<Batch>(batchId, ['/batches', batchId, 'to recall'], `/batches/${encodeURIComponent(batchId)}`);
     const { form, errors, check } = useFormErrors<'reason'>();
@@ -41,7 +41,7 @@ function ChosenBatch({ form: values, onChange, write, onSend }: { form: Asked; o
             }
             const mistake = remarkMistake(reason, true);
             if (check(mistake ? { reason: mistake } : {})) {
-                onSend();
+                onSend(batch.batchNo);
             }
         }}>
             <Details rows={[['Batch', batch.batchNo], ['Medicine', batch.brandName], ['Expires', batch.expiryDate]]}/>
@@ -58,10 +58,10 @@ function ChosenBatch({ form: values, onChange, write, onSend }: { form: Asked; o
 }
 
 // First the batch, chosen by hand, then the reason.
-export function AskForm(props: { form: Asked; onChange: (form: Asked) => void; write: Write<unknown>; onSend: () => void }) {
+export function AskForm(props: { form: Asked; onChange: (form: Asked) => void; write: Write<unknown>; onSend: (batchNo: string) => void }) {
     const { form, onChange } = props;
     // The button that chose is gone.
-    const place = useFocusWhenLost(form.batchId);
+    const place = useFocusWhenLost(form.batchId || 'the search');
     return (
         <div ref={place} tabIndex={-1} className="outline-none">
             {form.batchId ? <ChosenBatch key={form.batchId} {...props}/> : <BatchSearch onChoose={batchId => onChange({ ...form, batchId })}/>}

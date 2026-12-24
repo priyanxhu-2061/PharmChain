@@ -50,14 +50,14 @@ function Found({ number, onChoose }: { number: string; onChoose: (id: string) =>
 
 export function BatchSearch({ onChoose }: { onChoose: (id: string) => void }) {
     const [text, setText] = useState('');
-    const [asked, setAsked] = useState('');
+    const [asked, setAsked] = useState({ number: '', times: 0 });
     const { form, errors, check } = useFormErrors<'number'>();
     return (
         <div className="grid gap-4">
             <form ref={form} noValidate role="search" className="grid gap-3" onSubmit={event => {
                 event.preventDefault();
                 if (check(text.trim() ? {} : { number: 'Enter a batch number, or a part of it.' })) {
-                    setAsked(text.trim());
+                    setAsked({ number: text.trim(), times: asked.times + 1 });
                 }
             }}>
                 <Field label="Batch number, or a part of it" error={errors.number}>
@@ -65,7 +65,8 @@ export function BatchSearch({ onChoose }: { onChoose: (id: string) => void }) {
                 </Field>
                 <button className="btn btn-secondary justify-self-start"><Search size={20} aria-hidden/>Search</button>
             </form>
-            {asked && <Found number={asked} onChoose={onChoose}/>}
+            {/* The key: searching for the same text again reads again. */}
+            {asked.number && <Found key={asked.times} number={asked.number} onChoose={onChoose}/>}
         </div>
     );
 }

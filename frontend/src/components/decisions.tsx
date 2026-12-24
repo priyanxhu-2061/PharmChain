@@ -31,7 +31,7 @@ export function useSteps<Name extends string>(steps: Record<Name, Step>, reading
     const possible = (name: Name) => allowed(name) && names.every(other => other === name || !isBusy(steps[other].write));
     const offered = reading.fresh ? names.filter(possible) : [];
     // The button that had the focus goes with the last step.
-    const top = useFocusWhenLost(offered.length);
+    const top = useFocusWhenLost(offered.length > 0);
     return {
         possible, offered, top,
         waiting: pending || (!reading.fresh && names.some(name => steps[name].write.state === 'pending')),
@@ -51,7 +51,7 @@ export function useSteps<Name extends string>(steps: Record<Name, Step>, reading
 // "possible": the step still is, as last read. If not, the form goes, and what became of the request
 // stays in the page.
 export function StepDialog({ step: { write, dialog }, possible, ...rest }: {
-    step: Step; possible: boolean; title: string; done: string; about?: string; unclear?: string; onLookAgain?: () => void; children: ReactNode;
+    step: Step; possible: boolean; title: string; done: string; about?: string; unclear?: ReactNode; children: ReactNode;
 }) {
     const over = !possible && !isBusy(write);
     // For good: it must not come back by itself if the step is possible again later.

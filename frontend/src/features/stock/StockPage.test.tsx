@@ -346,6 +346,22 @@ test('a double click removes one pack, although the next one moves under the poi
     expect(listed()).toEqual([code(3)]);
 });
 
+test('steady quick clicks go on removing: only the second click of a double click is ignored', async () => {
+    const { user } = await open([pack(1), pack(2), pack(3), pack(4)]);
+    for (const number of [1, 2, 3, 4]) {
+        await user.click(box(number));
+    }
+    await user.click(shipButton());
+    await screen.findByLabelText('Receiver');
+    const left = [];
+    // The browser counts on as long as the clicks are quick and at one place.
+    for (const detail of [1, 2, 3, 4]) {
+        fireEvent.click(screen.getAllByRole('button', { name: /^Remove pack/ })[0], { detail });
+        left.push(listed().length);
+    }
+    expect(left).toEqual([3, 3, 2, 1]);
+});
+
 test('no pack can be removed while the shipment is being sent', async () => {
     const { user } = await open([pack(1)], 'MANUFACTURER', { [SEND]: () => later<Answer>().promise });
     await user.click(box(1));

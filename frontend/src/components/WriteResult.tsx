@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 import { sentence } from '../api/errors';
 import { canSendAgain, operatorDecides, type Write } from '../api/useWrite';
 import { Notice } from './Notice';
@@ -16,10 +16,9 @@ interface Props {
     onNoted?: () => void;
     // Which one of several it is about.
     about?: string;
-    // How to find out, for a write that may be sent twice.
-    unclear?: string;
-    // For a change that the list cannot show as waiting.
-    onLookAgain?: () => void;
+    // What to show while the outcome is not known, for a write without a key: "Ask again" would do
+    // it a second time.
+    unclear?: ReactNode;
 }
 
 // What became of a write, for every form alike. "done" says what is now true.
@@ -33,14 +32,14 @@ export function WriteResult(props: Props) {
     return state === 'idle' || state === 'sending' ? null : <div ref={place}><Outcome {...props}/></div>;
 }
 
-function Outcome({ write: { state, error, perhapsDone, retry, reset }, done, inForm, onNoted = reset, about, unclear, onLookAgain }: Props) {
+function Outcome({ write: { state, error, perhapsDone, retry, reset }, done, inForm, onNoted = reset, about, unclear }: Props) {
     const named = about && <p className="font-medium wrap-anywhere">{about}</p>;
     switch (state) {
         case 'committed':
             return <Notice tone="success" title={done}>{named}</Notice>;
         case 'pending':
             return (
-                <Notice tone="waiting" title="Waiting for ledger" action={onLookAgain && { label: 'Look again', run: onLookAgain }}>
+                <Notice tone="waiting" title="Waiting for ledger">
                     {named}
                     The ledger has not confirmed this yet. Do not enter it again: the list shows when it is settled.
                 </Notice>
@@ -56,10 +55,13 @@ function Outcome({ write: { state, error, perhapsDone, retry, reset }, done, inF
             return (
                 <Notice tone="error" title="Not done" action={canSendAgain(error) && !inForm ? { label: 'Send again', run: retry } : undefined}>
                     {named}
-                    {canSendAgain(error) ? `${SIGNED_IN_ANEW} Once you are signed in, ${inForm ? 'use the button of the form again' : 'send this again'}.` : sentence(error)}
+                    {canSendAgain(error) ? `${SIGNED_IN_ANEW} Once you are signed in, ${inForm ? 'use the button again' : 'send this again'}.` : sentence(error)}
                 </Notice>
             );
         case 'unknown':
+            if (unclear) {
+                return unclear;
+            }
             // The server would repeat this answer for ever, so there is nothing to ask it. The notice
             // goes only when the user says so.
             if (operatorDecides(error)) {
@@ -70,7 +72,7 @@ function Outcome({ write: { state, error, perhapsDone, retry, reset }, done, inF
             return (
                 <Notice tone="warning" title="Outcome not known" action={{ label: 'Ask again', run: retry }}>
                     {named}
-                    {canSendAgain(error) ? SIGNED_IN_ANEW : sentence(error)} This may or may not have been done. {unclear ?? 'Ask again to find out: it is not done twice.'}
+                    {canSendAgain(error) ? SIGNED_IN_ANEW : sentence(error)} This may or may not have been done. Ask again to find out: it is not done twice.
                 </Notice>
             );
         default:

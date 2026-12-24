@@ -76,7 +76,8 @@ export function ShipForm({ form: values, unitCodes, onChange, onRemove, sending,
                             <button type="button" aria-label={`Remove pack ${code}`} className="min-h-11 cursor-pointer px-3 text-sm font-medium text-action-dark underline disabled:cursor-not-allowed disabled:text-quiet"
                                 onClick={event => {
                                     // The second click of a double click lands on the next pack, which has moved up.
-                                    if (event.detail > 1) {
+                                    // From the third on they are meant: the browser counts steady quick clicks too.
+                                    if (event.detail === 2) {
                                         return;
                                     }
                                     // This button goes with its pack, so the focus moves to a neighbour first.
