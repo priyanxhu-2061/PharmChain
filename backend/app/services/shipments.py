@@ -199,13 +199,6 @@ def create_shipment(
     return answer(session, actor, key, outcome, saved)
 
 
-def check_open(shipment: Shipment) -> None:
-    # The contract answers a shipment once. A request that it would refuse must not hold units
-    # that may have moved on since.
-    if shipment.status != "OPEN":
-        raise ApiError(409, "INVALID_STATE", "the shipment is already decided")
-
-
 def decide(
     session: Session,
     gateway: GatewayClient,
@@ -224,12 +217,12 @@ def decide(
         if actor.organisation_id != party:
             who = "sender cancels" if operation == CANCEL else "receiver accepts or rejects"
             raise ApiError(403, "FORBIDDEN", f"only the {who} a shipment")
-        check_open(shipment)
+        ledger.check_open(shipment.status, "shipment")
         units = units_of(session, shipment_id)
         ledger.take(session, MedicineUnit, [unit.id for unit in units], row_id)
         # Read again: it may have been decided, or removed, while we waited for the units.
         shipment, from_msp, to_msp, _ = find(session, actor, shipment_id)
-        check_open(shipment)
+        ledger.check_open(shipment.status, "shipment")
         if reason is not None:
             shipment.decision_reason = reason
         saved.append(

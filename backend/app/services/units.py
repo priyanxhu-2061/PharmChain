@@ -78,7 +78,7 @@ def ready_batch(
     # The same answer for no such batch and for another manufacturer's.
     if row is None:
         raise ApiError(404, "NOT_FOUND", "no such batch")
-    batch, status, _, medicine = row
+    batch, status, _, _, medicine = row
     # Only its registration counts. Whether a recall forbids more units, the contract decides.
     if status != "COMMITTED":
         raise ApiError(409, "BATCH_NOT_READY", "the batch is not on the ledger yet")

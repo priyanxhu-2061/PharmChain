@@ -46,6 +46,9 @@ GRANTS = {
     "shipment_items": "SELECT, INSERT, DELETE",
     # DELETE: a sale that the ledger refused is removed. A sale is never changed.
     "sales": "SELECT, INSERT, DELETE",
+    # DELETE: a request that the ledger refused is removed. UPDATE: only the decision, never
+    # the batch or what was asked.
+    "recalls": "SELECT, INSERT, DELETE, UPDATE (status, decided_at, decision_reason)",
 }
 
 

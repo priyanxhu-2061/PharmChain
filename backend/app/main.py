@@ -12,7 +12,17 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.api import auth, batches, medicines, organisations, sales, shipments, units, users
+from app.api import (
+    auth,
+    batches,
+    medicines,
+    organisations,
+    recalls,
+    sales,
+    shipments,
+    units,
+    users,
+)
 from app.core import codes, security
 from app.core.db import get_engine, get_session
 from app.core.errors import ApiError, add_error_handlers, connection_failed
@@ -59,7 +69,7 @@ def create_app() -> FastAPI:
     app.state.login_attempts = security.LoginAttempts()
     app.state.gateway = GatewayClient()
     add_error_handlers(app)
-    routers = [auth, users, organisations, medicines, batches, units, shipments, sales]
+    routers = [auth, users, organisations, medicines, batches, units, shipments, sales, recalls]
     for each in [router, *(module.router for module in routers)]:
         app.include_router(each)
     return app

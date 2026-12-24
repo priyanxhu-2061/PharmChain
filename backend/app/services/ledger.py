@@ -33,6 +33,7 @@ UNIT_GROUP = "unit_group"
 SHIPMENT = "shipment"
 # One pack. Its entity ID is the unit code, which a request names before anything is read.
 UNIT = "medicine_unit"
+RECALL = "recall"
 # Every table with a pending_tx_id. settle() releases the rows of a transaction in all of them.
 LOCKED = (MedicineBatch, MedicineUnit)
 
@@ -143,6 +144,13 @@ def take(session: Session, table: type, ids: Collection[uuid.UUID], row_id: uuid
             409, "CHANGE_PENDING", "an earlier change is not settled yet; try again later"
         )
     session.execute(update(table).where(table.id.in_(free)).values(pending_tx_id=row_id))
+
+
+def check_open(status: str, what: str) -> None:
+    # The contract answers a shipment or a recall once. A request that it would refuse must not
+    # hold rows that may have moved on since.
+    if status != "OPEN":
+        raise ApiError(409, "INVALID_STATE", f"the {what} is already decided")
 
 
 def settle(

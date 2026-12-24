@@ -85,6 +85,8 @@ def test_the_role_stores_no_plain_password_and_has_no_special_power(role_engine,
         "UPDATE shipments SET note = note",
         "UPDATE shipment_items SET unit_id = unit_id",
         "UPDATE sales SET unit_id = unit_id",
+        "UPDATE recalls SET reason = reason",
+        "UPDATE recalls SET batch_id = batch_id",
         "SELECT * FROM alembic_version",
     ],
 )
@@ -95,8 +97,8 @@ def test_the_role_cannot(role_engine, statement):
 
 
 def test_the_role_can_do_everything_the_application_does(role_engine, engine):
-    """Seed, login, users, medicines, batches, units, shipments, sales, stock, history,
-    reconcile: a missing grant fails one."""
+    """Seed, login, users, medicines, batches, units, shipments, sales, recalls, stock,
+    history, reconcile: a missing grant fails one."""
     app = create_app()
     ledger = FakeLedger()
     app.state.gateway = ledger.client()
@@ -175,6 +177,21 @@ def test_the_role_can_do_everything_the_application_does(role_engine, engine):
     ledger.answer = lambda call: httpx.Response(200, json={"result": [entry], "txId": None})
     assert pharmacy.get(f"/api/v1/units/{first}/history").status_code == 200
     ledger.answer = ledger.succeed
+    # A recall that is rejected, and a refused one, which is removed again.
+    with Session(role_engine) as session:
+        recalled = str(session.scalar(select(MedicineBatch.id)))
+    recall = {"batchId": recalled, "reason": "r"}
+    asked = client.post("/api/v1/recalls", json=recall, headers=key())
+    assert asked.status_code == 201
+    regulator = browser(app)
+    email = "admin@regulator.medishield.example"
+    assert log_in(regulator, email, passwords[email]).status_code == 200
+    decision = f"/api/v1/recalls/{asked.json()['id']}/reject"
+    assert regulator.post(decision, json={"reason": "r"}, headers=key()).status_code == 200
+    ledger.answer = refusal(409, "INVALID_STATE")
+    assert client.post("/api/v1/recalls", json=recall, headers=key()).status_code == 409
+    ledger.answer = ledger.succeed
+    assert regulator.get("/api/v1/recalls").status_code == 200
     ledger.answer = lambda call: (
         ledger.succeed(call) if call.operation == SIGN else refusal(409, "RECALLED")(call)
     )

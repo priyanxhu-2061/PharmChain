@@ -255,7 +255,7 @@ def ledger(app):
 EMPTY_THE_TABLES = text(
     "TRUNCATE audit_logs, blockchain_transactions, medicine_batches, medicines, users,"
     " organisations, unit_groups, medicine_units, scratch_verifiers, shipments, shipment_items,"
-    " sales"
+    " sales, recalls"
 )
 
 

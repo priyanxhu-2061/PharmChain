@@ -15,6 +15,7 @@ from app.models import (
     MedicineBatch,
     MedicineUnit,
     Organisation,
+    Recall,
     Role,
     Sale,
     ScratchVerifier,
@@ -30,8 +31,13 @@ ACCEPT = "AcceptShipment"
 REJECT = "RejectShipment"
 CANCEL = "CancelShipment"
 RECORD_SALE = "RecordSale"
+REQUEST_RECALL = "RequestRecall"
+APPROVE_RECALL = "ApproveRecall"
+REJECT_RECALL = "RejectRecall"
 # The status a shipment has after each decision.
 DECIDED = {ACCEPT: "ACCEPTED", REJECT: "REJECTED", CANCEL: "CANCELLED"}
+# The status a recall has after each decision.
+RECALL_DECIDED = {APPROVE_RECALL: "APPROVED", REJECT_RECALL: "REJECTED"}
 # As the routes of chaincode/src/shipment.ts: what a unit becomes when this role accepts it, and
 # what it is again when this role's shipment is rejected or cancelled.
 ARRIVES = {"DISTRIBUTOR": "AT_DISTRIBUTOR", "PHARMACY": "AT_PHARMACY"}
@@ -142,6 +148,27 @@ def remove_sale(session: Session, row: BlockchainTransaction) -> None:
     session.execute(delete(Sale).where(Sale.id == row.id))
 
 
+def remove_recall(session: Session, row: BlockchainTransaction) -> None:
+    session.execute(delete(Recall).where(Recall.id == uuid.UUID(row.entity_id)))
+
+
+def recall_decided(session: Session, row: BlockchainTransaction) -> None:
+    session.execute(
+        update(Recall)
+        .where(Recall.id == uuid.UUID(row.entity_id))
+        .values(status=RECALL_DECIDED[row.function_name], decided_at=func.now())
+    )
+
+
+def forget_recall_reason(session: Session, row: BlockchainTransaction) -> None:
+    # Only while open: the reason of a decision that was made stays.
+    session.execute(
+        update(Recall)
+        .where(Recall.id == uuid.UUID(row.entity_id), Recall.status == "OPEN")
+        .values(decision_reason=None)
+    )
+
+
 # A function that is not here cannot be submitted.
 EFFECTS: dict[str, Effect] = {
     REGISTER_BATCH: Effect(on_committed=nothing, on_failed=remove_batch),
@@ -151,6 +178,10 @@ EFFECTS: dict[str, Effect] = {
     REJECT: Effect(on_committed=units_returned, on_failed=forget_reason),
     CANCEL: Effect(on_committed=units_returned, on_failed=forget_reason),
     RECORD_SALE: Effect(on_committed=unit_sold, on_failed=remove_sale),
+    # The request's row was saved as the ledger now has it: open.
+    REQUEST_RECALL: Effect(on_committed=nothing, on_failed=remove_recall),
+    APPROVE_RECALL: Effect(on_committed=recall_decided, on_failed=nothing),
+    REJECT_RECALL: Effect(on_committed=recall_decided, on_failed=forget_recall_reason),
     # The status of an organisation lives only on the ledger.
     "ApproveOrganisation": Effect(nothing, nothing),
     "SuspendOrganisation": Effect(nothing, nothing),

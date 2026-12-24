@@ -101,5 +101,14 @@
     },
     "canonical": "{\"reason\":\"Seal broken on 3 packs; \\\"cold chain\\\" not kept.\",\"shipmentId\":\"a1b2c3d4-0000-4000-8000-000000000005\"}",
     "sha256": "b6c542ace5233351759a47f6f8db7caa39483d180f3d75e95bc8619f0bb8bef7"
+  },
+  {
+    "name": "recall reason",
+    "record": {
+      "recallId": "a1b2c3d4-0000-4000-8000-000000000006",
+      "reason": "Glass in two packs of one carton; \"do not use\"."
+    },
+    "canonical": "{\"reason\":\"Glass in two packs of one carton; \\\"do not use\\\".\",\"recallId\":\"a1b2c3d4-0000-4000-8000-000000000006\"}",
+    "sha256": "f0c7ad948929b4f8878aac1fe935eddcdb8b473ba369b8c97f2ef74ba9811f2d"
   }
 ]

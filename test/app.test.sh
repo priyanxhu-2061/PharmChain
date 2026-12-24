@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Checks the running application. Run it after "bash app.sh up" and "bash app.sh seed".
 # Nothing is skipped: every check below either passes or stops the script with FAIL.
-# It leaves behind three deactivated users, one medicine and its batches, and suspends the
-# distributor for a moment (it is approved again).
+# It leaves behind three deactivated users, one medicine and its batches, one rejected recall,
+# and suspends the distributor for a moment (it is approved again).
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -574,6 +574,19 @@ batch=$(field id)
 data_hash=$(field dataHash)
 [[ $(field status) == COMMITTED && $(field txId) != None ]] || fail "the batch is not committed"
 echo "ok: a manufacturer admin logs in, creates a medicine and registers a batch"
+
+# A recall is requested and rejected, which leaves the batch as it was. None is approved.
+expect 201 "requesting a recall" mfr POST /recalls "{\"batchId\":\"$batch\",\"reason\":\"test request\"}"
+recall=$(field id)
+[[ $(field status) == OPEN && $(field txId) != None ]] || fail "the recall request is not committed"
+expect 200 "the batch with a recall requested" mfr GET "/batches/$batch"
+[[ $(field recallStatus) == REQUESTED ]] || fail "the batch says $(field recallStatus), not REQUESTED"
+expect 403 "a manufacturer rejecting a recall" mfr POST "/recalls/$recall/reject" '{"reason":"no"}'
+expect 200 "rejecting the recall" reg POST "/recalls/$recall/reject" '{"reason":"test rejection"}'
+[[ $(field status) == REJECTED && $(field txId) != None ]] || fail "the rejection is not committed"
+expect 200 "the batch after the rejection" mfr GET "/batches/$batch"
+[[ $(field recallStatus) == NONE ]] || fail "the batch says $(field recallStatus), not NONE"
+echo "ok: a recall is requested and rejected on the ledger"
 
 # No gateway has a label key yet, so the real one refuses to sign, and nothing may be left.
 unit_rows() {

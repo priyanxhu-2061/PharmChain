@@ -12,6 +12,7 @@ from app.schemas.catalogue import BatchCreate, BatchOut, MedicineCreate, Medicin
 from app.services import ledger
 from app.services.effects import REGISTER_BATCH
 from app.services.gateway import GatewayClient
+from app.services.recalls import BATCH_RECALL_STATUS
 from app.services.users import CurrentUser
 
 
@@ -55,7 +56,9 @@ def create_medicine(session: Session, actor: CurrentUser, new: MedicineCreate) -
     return result
 
 
-def shown_batch(batch: MedicineBatch, status: str, tx_id: str | None) -> BatchOut:
+def shown_batch(
+    batch: MedicineBatch, status: str, tx_id: str | None, recall_status: str = "NONE"
+) -> BatchOut:
     return BatchOut(
         id=batch.id,
         medicine_id=batch.medicine_id,
@@ -65,13 +68,19 @@ def shown_batch(batch: MedicineBatch, status: str, tx_id: str | None) -> BatchOu
         data_hash=batch.data_hash,
         status=status,
         tx_id=tx_id,
+        recall_status=recall_status,
     )
 
 
 def own_batches(actor: CurrentUser):
-    """The manufacturer's batches, each with the state of its transaction."""
+    """The manufacturer's batches, each with the state of its registration and of its recall."""
     return (
-        select(MedicineBatch, BlockchainTransaction.status, BlockchainTransaction.tx_id)
+        select(
+            MedicineBatch,
+            BlockchainTransaction.status,
+            BlockchainTransaction.tx_id,
+            BATCH_RECALL_STATUS,
+        )
         .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
         .join(
             BlockchainTransaction,

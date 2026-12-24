@@ -58,3 +58,8 @@ def unit_hash(unit: MedicineUnit, batch: MedicineBatch, medicine: Medicine, veri
 def shipment_reason_hash(shipment_id: uuid.UUID, reason: str) -> str:
     """What the ledger keeps of why a shipment was rejected or cancelled."""
     return integrity_hash({"shipmentId": str(shipment_id), "reason": reason})
+
+
+def recall_reason_hash(recall_id: uuid.UUID, reason: str) -> str:
+    """What the ledger keeps of why a recall was asked for, or why the request was rejected."""
+    return integrity_hash({"recallId": str(recall_id), "reason": reason})

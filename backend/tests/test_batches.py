@@ -94,6 +94,7 @@ def test_a_committed_batch_returns_201_and_the_ledger_got_the_hash_of_the_row(ma
         "dataHash": expected,
         "status": "COMMITTED",
         "txId": "tx-1",
+        "recallStatus": "NONE",
     }
     (call,) = ledger.calls
     assert (call.msp_id, call.operation) == ("ManufacturerMSP", "RegisterMedicineBatch")

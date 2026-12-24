@@ -20,12 +20,13 @@ from sqlalchemy.orm import Session
 
 from app.core import security
 from app.core.db import get_engine
-from app.core.hashing import shipment_reason_hash
+from app.core.hashing import recall_reason_hash, shipment_reason_hash
 from app.models import (
     BlockchainTransaction,
     MedicineBatch,
     MedicineUnit,
     Organisation,
+    Recall,
     Role,
     Sale,
     Shipment,
@@ -33,12 +34,16 @@ from app.models import (
 from app.services import ledger
 from app.services.effects import (
     ACCEPT,
+    APPROVE_RECALL,
     CANCEL,
     DECIDED,
+    RECALL_DECIDED,
     RECORD_SALE,
     REGISTER_BATCH,
     REGISTER_UNITS,
     REJECT,
+    REJECT_RECALL,
+    REQUEST_RECALL,
     TRANSFER,
 )
 from app.services.gateway import GatewayClient, LedgerRefused, LedgerUnavailable
@@ -135,9 +140,53 @@ def shipment_created(session: Session, row: Row) -> Evidence | None:
     )
 
 
+def decision_evidence(
+    operation: str,
+    args: dict,
+    current: str,
+    status: str,
+    hash_field: str,
+    reason_hash: str | None,
+) -> Evidence:
+    """For the decision of a shipment or a recall, whose status in our copy is "current".
+    "status" is what it has after this decision. NOT_FOUND says nothing: the record is on the
+    ledger, so a peer that does not have it is behind."""
+    if current != "OPEN":
+        # A safeguard: the API records no write about a decided record. Such a write could not
+        # be on the ledger, and a peer that shows the record as open contradicts our copy.
+        return Evidence(
+            operation,
+            args,
+            happened=lambda said: False,
+            absent=lambda said: isinstance(said, dict) and said["status"] != "OPEN",
+        )
+
+    def happened(said: dict | str) -> bool:
+        return (
+            isinstance(said, dict)
+            and said["status"] == status
+            and (reason_hash is None or said[hash_field] == reason_hash)
+        )
+
+    return Evidence(
+        operation,
+        args,
+        happened=happened,
+        absent=lambda said: isinstance(said, dict) and not happened(said),
+    )
+
+
+def stored_reason_hash(
+    hash_of: Callable[[uuid.UUID, str], str], entity_id: str, reason: str | None
+) -> str:
+    # Saved with the request. Without it, another's decision could pass for this one.
+    if reason is None:
+        raise Unsettled("the reason of this decision is not stored; an operator must check")
+    return hash_of(uuid.UUID(entity_id), reason)
+
+
 def shipment_decided(session: Session, row: Row) -> Evidence | None:
-    """For an acceptance, rejection or cancellation. NOT_FOUND says nothing: the shipment is on
-    the ledger, so a peer that does not have it is behind."""
+    """For an acceptance, rejection or cancellation."""
     shipment = session.execute(
         select(Shipment.status, Shipment.decision_reason).where(
             Shipment.id == uuid.UUID(row.entity_id)
@@ -145,36 +194,59 @@ def shipment_decided(session: Session, row: Row) -> Evidence | None:
     ).one_or_none()
     if shipment is None:
         return None
-    args = {"shipmentId": row.entity_id}
-    if shipment.status != "OPEN":
-        # A safeguard: the API records no write about a decided shipment. Such a write could not
-        # be on the ledger, and a peer that shows the shipment as open contradicts our record.
-        return Evidence(
-            "GetShipment",
-            args,
-            happened=lambda said: False,
-            absent=lambda said: isinstance(said, dict) and said["status"] != "OPEN",
-        )
-    status = DECIDED[row.function_name]
     reason_hash = None
-    if row.function_name != ACCEPT:
-        # Saved with the request. Without it, another's decision could pass for this one.
-        if shipment.decision_reason is None:
-            raise Unsettled("the reason of this decision is not stored; an operator must check")
-        reason_hash = shipment_reason_hash(uuid.UUID(row.entity_id), shipment.decision_reason)
-
-    def happened(said: dict | str) -> bool:
-        return (
-            isinstance(said, dict)
-            and said["status"] == status
-            and (reason_hash is None or said["reasonHash"] == reason_hash)
+    if shipment.status == "OPEN" and row.function_name != ACCEPT:
+        reason_hash = stored_reason_hash(
+            shipment_reason_hash, row.entity_id, shipment.decision_reason
         )
-
-    return Evidence(
+    return decision_evidence(
         "GetShipment",
-        args,
-        happened=happened,
-        absent=lambda said: isinstance(said, dict) and not happened(said),
+        {"shipmentId": row.entity_id},
+        shipment.status,
+        DECIDED[row.function_name],
+        "reasonHash",
+        reason_hash,
+    )
+
+
+def recall_requested(session: Session, row: Row) -> Evidence | None:
+    recall = session.execute(
+        select(Recall.batch_id, Recall.reason).where(Recall.id == uuid.UUID(row.entity_id))
+    ).one_or_none()
+    if recall is None:
+        return None
+    batch_id = str(recall.batch_id)
+    reason_hash = recall_reason_hash(uuid.UUID(row.entity_id), recall.reason)
+    # Whatever its status: it may have been decided since.
+    return Evidence(
+        "GetRecall",
+        {"recallId": row.entity_id},
+        happened=lambda said: (
+            isinstance(said, dict)
+            and said["batchId"] == batch_id
+            and said["reasonHash"] == reason_hash
+        ),
+        absent=lambda said: said == "NOT_FOUND",
+    )
+
+
+def recall_decided(session: Session, row: Row) -> Evidence | None:
+    """For an approval or a rejection of a recall."""
+    recall = session.execute(
+        select(Recall.status, Recall.decision_reason).where(Recall.id == uuid.UUID(row.entity_id))
+    ).one_or_none()
+    if recall is None:
+        return None
+    reason_hash = None
+    if recall.status == "OPEN" and row.function_name == REJECT_RECALL:
+        reason_hash = stored_reason_hash(recall_reason_hash, row.entity_id, recall.decision_reason)
+    return decision_evidence(
+        "GetRecall",
+        {"recallId": row.entity_id},
+        recall.status,
+        RECALL_DECIDED[row.function_name],
+        "rejectionReasonHash",
+        reason_hash,
     )
 
 
@@ -215,6 +287,9 @@ PROOFS: dict[str, Callable[..., Evidence | None]] = {
     REJECT: shipment_decided,
     CANCEL: shipment_decided,
     RECORD_SALE: sale_recorded,
+    REQUEST_RECALL: recall_requested,
+    APPROVE_RECALL: recall_decided,
+    REJECT_RECALL: recall_decided,
 }
 
 

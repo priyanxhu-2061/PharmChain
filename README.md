@@ -5,8 +5,8 @@ Design: `docs/superpowers/specs/2026-12-23-medishield-design.md`.
 
 | | |
 |---|---|
-| **Implemented** | The Fabric network and contract (Phase 2). Four gateways, the HTTP API with login and users, PostgreSQL, organisation approval and suspension, medicines and batches (Phase 3). Registering units and returning their signed labels (Phase 4, in progress): the code is there and tested against a stand-in gateway, but it answers `NO_LABEL_KEY` until a later step of this phase installs the manufacturer's label key. Shipping units, accepting, rejecting or cancelling a shipment, recording a sale, stock, and the ledger history of a unit (Phase 4): tested against a stand-in gateway only, because no unit can be registered on the running system yet. |
-| **Proposed, not implemented** | Recalls and dashboards (the rest of Phase 4), consumer checks (Phase 5), clone detection (Phase 6) and its evaluation (Phase 7). There is no web page yet: the API is used with `curl` or its `/docs` page. |
+| **Implemented** | The Fabric network and contract (Phase 2). Four gateways, the HTTP API with login and users, PostgreSQL, organisation approval and suspension, medicines and batches (Phase 3). Registering units and returning their signed labels (Phase 4, in progress): the code is there and tested against a stand-in gateway, but it answers `NO_LABEL_KEY` until a later step of this phase installs the manufacturer's label key. Shipping units, accepting, rejecting or cancelling a shipment, recording a sale, stock, and the ledger history of a unit (Phase 4): tested against a stand-in gateway only, because no unit can be registered on the running system yet. Requesting, approving and rejecting the recall of a batch (Phase 4): tested against a stand-in gateway; on the running system, only requesting and rejecting one. |
+| **Proposed, not implemented** | Dashboards (the rest of Phase 4), consumer checks (Phase 5), clone detection (Phase 6) and its evaluation (Phase 7). There is no web page yet: the API is used with `curl` or its `/docs` page. |
 | **Future** | Outside the current plan, for example one API and database for each organisation, TLS between all services and more than one orderer. |
 
 What the ledger can show is whether a record still matches what was written,
@@ -125,7 +125,7 @@ been tried on a computer that was disconnected.
 
 `test/app.test.sh` stops the manufacturer's gateway for a short time, and suspends
 the distributor and approves it again. It leaves behind three deactivated users,
-one medicine and two batches, in the database and on the ledger.
+one medicine, two batches and one rejected recall, in the database and on the ledger.
 
 On a network that inspects HTTPS, the image build cannot verify the download
 servers. Give it that network's certificate file, without turning verification
@@ -191,6 +191,9 @@ changes a password, their own included, with `PATCH /api/v1/users/{id}` and
 | `POST /sales` with `{"unitCode": "..."}`, `GET /sales` | a pharmacy, its own stock and sales |
 | `GET /units?batch_id=...&status=SOLD` | a manufacturer, distributor or pharmacy its own stock; the regulator all |
 | `GET /units/{code}/history` | who holds the unit; the regulator |
+| `POST /recalls` with `{"batchId": "...", "reason": "1 to 500 characters"}` | the batch's manufacturer; the regulator |
+| `POST /recalls/{id}/approve` (no body); `/reject` with `{"reason": "..."}` | the regulator |
+| `GET /recalls`, `GET /recalls/{id}` | the regulator all; a manufacturer those of its batches; a distributor or pharmacy approved ones |
 | `GET /health` | anyone |
 
 The manufacturer's label key is installed by a later step of this phase. Until then
@@ -218,6 +221,26 @@ A unit that is not in your stock is answered like an unknown code, and a shipmen
 that is already decided with 409 `INVALID_STATE`; neither is sent to the ledger.
 Notes and reasons may hold line breaks. They are trimmed, and CR LF and CR become
 LF; a reason's hash covers that text.
+
+A recall concerns a whole batch. The manufacturer of the batch or the regulator
+requests it, and the regulator approves or rejects it. A rejected one can be
+followed by a new request; a batch with an open or approved one takes no other
+(409 `INVALID_STATE`). Each write holds the batch until it is settled, so a batch
+whose registration or recall is not settled answers 409 `CHANGE_PENDING`.
+
+| Status of a recall | Meaning | `recallStatus` of its batch |
+|---|---|---|
+| `OPEN` | requested, not decided | `REQUESTED`, once the request is settled |
+| `APPROVED` | in force | `RECALLED` |
+| `REJECTED` | refused by the regulator | `NONE` |
+
+`GET /batches` shows `recallStatus` beside `status`, which is still only that of
+the registration. The contract, not the database, enforces an approved recall: it
+refuses to ship, accept, sell or register units of the batch with 409 `RECALLED`.
+Rejecting and cancelling a shipment still work, so that no pack is stuck.
+Distributors and pharmacies see a recall only once its approval is settled, with
+the reason of the request; `GET /units?batch_id=...` lists their packs of it.
+`decisionReason` is that of a rejection; an approval has none.
 
 A sale records that a pharmacy has sold one unit, and nothing about the buyer. A
 unit has at most one sale. A second one is refused by the contract with 409
@@ -362,6 +385,8 @@ The test database, which `app.sh test` leaves running until `down`, used another
 
 Application:
 
+- The regulator can request a recall and approve it alone. The two steps only stop
+  a manufacturer from putting a recall in force by itself.
 - **The API holds the key that signs user tokens.** If the API were taken over,
   it could act as any organisation (design section 4.1).
 - **A gateway receives the user's whole session token**, with its `csrf` claim,
@@ -408,6 +433,10 @@ Application:
   answers `INVALID_STATE`, and the database keeps the shipment `OPEN` with its packs
   in transit. A sale is dropped in the same way, when those two show the unit not
   sold; a retry then gets 409 `ALREADY_SOLD`, and no sale is in the database.
+  A recall request is removed when those two do not hold it and none does; if it is
+  committed after all, the ledger flags the batch, a new request gets 409
+  `INVALID_STATE`, and no route shows or decides the recall. An approval or a
+  rejection is dropped like the decision of a shipment, and our copy stays `OPEN`.
 - After a sale made outside the API, or one dropped by `reconcile` and committed
   late, a new request for that unit is refused. If its answer is lost instead,
   `reconcile` finds the unit sold and records that request as the sale, with its
@@ -483,6 +512,14 @@ wait five minutes and run `bash app.sh reconcile`.
 settled: another request is still waiting for the ledger, or an answer was lost.
 Nothing was recorded, so the same key can be used again. Wait, and if it stays, run
 `bash app.sh reconcile` after five minutes.
+
+**409 `INVALID_STATE`** for a recall. A request: the batch already has an open or
+approved recall (`GET /recalls`). A decision: the recall is already decided.
+Neither is sent to the ledger when the database shows it; otherwise the contract
+answers the same.
+
+**409 `RECALLED`** when registering units, shipping, accepting or selling. The
+batch has an approved recall. Rejecting or cancelling a shipment still works.
 
 **409 `ALREADY_SOLD`** when recording a sale. The ledger holds a sale of this unit
 already. `GET /sales` shows it, unless it was recorded outside the API or dropped

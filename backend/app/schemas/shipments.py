@@ -41,7 +41,7 @@ class ShipmentCreate(Input):
 
 
 class Reason(Input):
-    """Why a shipment is rejected or cancelled."""
+    """Why a shipment is rejected or cancelled, or a request for a recall is rejected."""
 
     reason: Remark
 
