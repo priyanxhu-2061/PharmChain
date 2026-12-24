@@ -655,3 +655,54 @@ def test_after_approval_the_refusal_of_the_contract_reaches_the_caller(recalls):
     recalls.ledger.answer = recalls.ledger.succeed
     assert recalls.act("reject", first).status_code == 200
     assert recalls.act("cancel", second).status_code == 200
+
+
+# --- Packs in stock ---
+
+
+def stock(recalls, who) -> list:
+    response = recalls.client[who].get("/api/v1/units")
+    assert response.status_code == 200, response.json()
+    return response.json()
+
+
+def test_the_regulator_finds_the_batch_to_recall_in_stock(recalls):
+    """No other route shows the regulator the ID of a batch."""
+    batch_id = stock(recalls, "regulator")[0]["batchId"]
+    assert recalls.request("regulator", batch_id=batch_id).status_code == 201
+
+
+def test_stock_says_recalled_only_once_an_approval_is_settled(recalls):
+    pack = recalls.codes[0]
+    recalls.act("accept", recalls.shipped(codes=[pack]))
+
+    def says() -> set:
+        seen = stock(recalls, "distributor") + stock(recalls, "regulator")
+        return {each["recalled"] for each in seen}
+
+    assert says() == {False}
+    recalls.ledger.answer = LOST
+    recall_id = recalls.request().json()["id"]
+    assert says() == {False}  # an unsettled request
+    assert recalls.reconcile(requested_on_ledger(recalls, recall_id)) == 0
+    assert says() == {False}  # an open one
+    recalls.ledger.answer = LOST
+    recalls.decide("approve", recall_id)
+    assert says() == {False}  # an unsettled approval
+    assert recalls.reconcile(held(recalls, "approve", recall_id)) == 0
+    assert says() == {True}
+
+
+def test_only_the_packs_of_the_recalled_batch_are_marked(recalls):
+    maker = recalls.client["maker"]
+    medicine_id = str(recalls.stored(MedicineBatch)[0].medicine_id)
+    recalls.session.rollback()
+    recalls.ledger.answer = recalls.ledger.succeed
+    other = maker.post(BATCHES, json=body(medicine_id, "B-2"), headers=key()).json()["id"]
+    assert (
+        maker.post(f"{BATCHES}/{other}/units", json={"count": 1}, headers=key()).status_code == 201
+    )
+    recall_id = recalls.request(batch_id=other).json()["id"]
+    assert recalls.decide("approve", recall_id).status_code == 200
+    marked = {(each["batchNo"], each["recalled"]) for each in stock(recalls, "maker")}
+    assert marked == {("B-1", False), ("B-2", True)}

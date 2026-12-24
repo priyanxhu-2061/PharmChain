@@ -141,6 +141,7 @@ def shipment_created(session: Session, row: Row) -> Evidence | None:
 
 
 def decision_evidence(
+    *,
     operation: str,
     args: dict,
     current: str,
@@ -200,12 +201,12 @@ def shipment_decided(session: Session, row: Row) -> Evidence | None:
             shipment_reason_hash, row.entity_id, shipment.decision_reason
         )
     return decision_evidence(
-        "GetShipment",
-        {"shipmentId": row.entity_id},
-        shipment.status,
-        DECIDED[row.function_name],
-        "reasonHash",
-        reason_hash,
+        operation="GetShipment",
+        args={"shipmentId": row.entity_id},
+        current=shipment.status,
+        status=DECIDED[row.function_name],
+        hash_field="reasonHash",
+        reason_hash=reason_hash,
     )
 
 
@@ -241,12 +242,12 @@ def recall_decided(session: Session, row: Row) -> Evidence | None:
     if recall.status == "OPEN" and row.function_name == REJECT_RECALL:
         reason_hash = stored_reason_hash(recall_reason_hash, row.entity_id, recall.decision_reason)
     return decision_evidence(
-        "GetRecall",
-        {"recallId": row.entity_id},
-        recall.status,
-        RECALL_DECIDED[row.function_name],
-        "rejectionReasonHash",
-        reason_hash,
+        operation="GetRecall",
+        args={"recallId": row.entity_id},
+        current=recall.status,
+        status=RECALL_DECIDED[row.function_name],
+        hash_field="rejectionReasonHash",
+        reason_hash=reason_hash,
     )
 
 

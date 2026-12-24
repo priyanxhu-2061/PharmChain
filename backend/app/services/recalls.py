@@ -26,9 +26,17 @@ UNSETTLED = (
 PENDING = exists().where(*UNSETTLED)
 # The request itself is not known to be on the ledger, so it does not count yet.
 UNCONFIRMED = exists().where(*UNSETTLED, BlockchainTransaction.function_name == REQUEST_RECALL)
+
+
+def in_force(batch_id):
+    """For a query with a batch ID column: whether our copy holds an approved recall of it.
+    APPROVED is saved only once the approval is settled."""
+    return exists().where(Recall.batch_id == batch_id, Recall.status == "APPROVED")
+
+
 # For a query about batches: what the recalls of each one amount to, as the ledger flags it.
 BATCH_RECALL_STATUS = case(
-    (exists().where(Recall.batch_id == MedicineBatch.id, Recall.status == "APPROVED"), "RECALLED"),
+    (in_force(MedicineBatch.id), "RECALLED"),
     (
         exists().where(Recall.batch_id == MedicineBatch.id, Recall.status == "OPEN", ~UNCONFIRMED),
         "REQUESTED",

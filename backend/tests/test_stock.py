@@ -55,6 +55,8 @@ def test_a_stock_row_holds_what_a_table_needs(shop):
     row = stock(shop, "pharmacy")[0]
     assert row.pop("syncedAt") is not None
     assert row == {
+        "batchId": str(shop.stored(MedicineBatch)[0].id),
+        "recalled": False,
         "unitCode": min(shop.codes[:2]),
         "ownerMsp": "PharmacyMSP",
         "medicineCode": "PCM-500",
@@ -357,6 +359,26 @@ def test_with_an_unusable_batch_the_comparison_is_unknown(shop, peer, result):
     response = history(shop)
     assert response.status_code == 200
     assert response.json()["recordMatches"] is None
+
+
+def with_data_hash(entries: list, value: object) -> list:
+    last = entries[-1]
+    return [*entries[:-1], last | {"unit": last["unit"] | {"dataHash": value}}]
+
+
+@pytest.mark.parametrize("value", [None, 1, ["0" * 64], {}])
+def test_a_history_whose_hash_is_not_text_is_no_history(shop, peer, value):
+    peer.entries = with_data_hash(peer.entries, value)
+    assert code_of(history(shop)) == (503, "LEDGER_UNAVAILABLE")
+
+
+def test_without_our_own_hash_a_missing_one_on_the_ledger_does_not_match(shop, peer):
+    """Without its verifier the pack's hash cannot be calculated: nothing equals nothing."""
+    shop.session.rollback()
+    shop.session.execute(ScratchVerifier.__table__.delete())
+    shop.session.commit()
+    peer.entries = with_data_hash(peer.entries, None)
+    assert code_of(history(shop)) == (503, "LEDGER_UNAVAILABLE")
 
 
 def test_no_connection_is_held_while_the_ledger_is_read(shop, peer):

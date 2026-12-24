@@ -45,6 +45,7 @@ class UnitOut(Output):
     """A pack in stock, as our copy has it."""
 
     unit_code: str
+    batch_id: uuid.UUID
     medicine_code: str
     brand_name: str
     batch_no: str
@@ -56,6 +57,8 @@ class UnitOut(Output):
     pending: bool
     # When status last followed a committed change. None until the pack is on the ledger.
     synced_at: datetime | None
+    # A recall of its batch is in force, as our copy has it.
+    recalled: bool
 
 
 class HistoryEntryOut(Output):

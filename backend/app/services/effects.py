@@ -130,13 +130,18 @@ def units_returned(session: Session, row: BlockchainTransaction) -> None:
     follow(session, row, status_cache=HOLDS[role_of(session, sender)])
 
 
-def forget_reason(session: Session, row: BlockchainTransaction) -> None:
-    # Only while open: the reason of a decision that was made stays.
-    session.execute(
-        update(Shipment)
-        .where(Shipment.id == uuid.UUID(row.entity_id), Shipment.status == "OPEN")
-        .values(decision_reason=None)
-    )
+def forget_reason(table: type) -> Change:
+    """For a refused decision of a shipment or a recall."""
+
+    def change(session: Session, row: BlockchainTransaction) -> None:
+        # Only while open: the reason of a decision that was made stays.
+        session.execute(
+            update(table)
+            .where(table.id == uuid.UUID(row.entity_id), table.status == "OPEN")
+            .values(decision_reason=None)
+        )
+
+    return change
 
 
 def unit_sold(session: Session, row: BlockchainTransaction) -> None:
@@ -160,28 +165,19 @@ def recall_decided(session: Session, row: BlockchainTransaction) -> None:
     )
 
 
-def forget_recall_reason(session: Session, row: BlockchainTransaction) -> None:
-    # Only while open: the reason of a decision that was made stays.
-    session.execute(
-        update(Recall)
-        .where(Recall.id == uuid.UUID(row.entity_id), Recall.status == "OPEN")
-        .values(decision_reason=None)
-    )
-
-
 # A function that is not here cannot be submitted.
 EFFECTS: dict[str, Effect] = {
     REGISTER_BATCH: Effect(on_committed=nothing, on_failed=remove_batch),
     REGISTER_UNITS: Effect(on_committed=units_registered, on_failed=remove_units),
     TRANSFER: Effect(on_committed=units_shipped, on_failed=remove_shipment),
     ACCEPT: Effect(on_committed=shipment_accepted, on_failed=nothing),
-    REJECT: Effect(on_committed=units_returned, on_failed=forget_reason),
-    CANCEL: Effect(on_committed=units_returned, on_failed=forget_reason),
+    REJECT: Effect(on_committed=units_returned, on_failed=forget_reason(Shipment)),
+    CANCEL: Effect(on_committed=units_returned, on_failed=forget_reason(Shipment)),
     RECORD_SALE: Effect(on_committed=unit_sold, on_failed=remove_sale),
     # The request's row was saved as the ledger now has it: open.
     REQUEST_RECALL: Effect(on_committed=nothing, on_failed=remove_recall),
     APPROVE_RECALL: Effect(on_committed=recall_decided, on_failed=nothing),
-    REJECT_RECALL: Effect(on_committed=recall_decided, on_failed=forget_recall_reason),
+    REJECT_RECALL: Effect(on_committed=recall_decided, on_failed=forget_reason(Recall)),
     # The status of an organisation lives only on the ledger.
     "ApproveOrganisation": Effect(nothing, nothing),
     "SuspendOrganisation": Effect(nothing, nothing),

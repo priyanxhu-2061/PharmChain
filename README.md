@@ -259,7 +259,13 @@ Each row names the owner (`ownerMsp`), since the regulator sees every organisati
 `status` takes one of the states above, and `limit` and `offset` page the list,
 which is ordered by unit code. `"pending": true` means that a write about the unit
 is not settled; `syncedAt` is when its status last followed a committed change, and
-is empty until the unit is on the ledger.
+is empty until the unit is on the ledger. Each row also has `batchId`, and
+`recalled`, which is `true` once an approval of a recall of that batch is settled.
+It says nothing of a recall that is only requested.
+
+To request a recall, a manufacturer takes the batch's ID from `GET /batches`. The
+regulator, who may not read that list, takes `batchId` from `GET /units`, so a batch
+without units is not listed for the regulator.
 
 `GET /units/{code}/history` reads the ledger as your own organisation and lists
 every version of the unit, oldest first: transaction ID, time, owner, status and
@@ -437,6 +443,8 @@ Application:
   committed after all, the ledger flags the batch, a new request gets 409
   `INVALID_STATE`, and no route shows or decides the recall. An approval or a
   rejection is dropped like the decision of a shipment, and our copy stays `OPEN`.
+  If an approval that was dropped commits late, the recall is in force on the ledger,
+  but distributors and pharmacies never see it, and no unit or batch is marked.
 - After a sale made outside the API, or one dropped by `reconcile` and committed
   late, a new request for that unit is refused. If its answer is lost instead,
   `reconcile` finds the unit sold and records that request as the sale, with its
@@ -508,10 +516,10 @@ was used with. Restore the original and run `bash app.sh up`.
 **409 `BATCH_NOT_READY`** when registering units. The batch itself is still `PENDING`:
 wait five minutes and run `bash app.sh reconcile`.
 
-**409 `CHANGE_PENDING`** on a write. An earlier change to one of the units is not
-settled: another request is still waiting for the ledger, or an answer was lost.
-Nothing was recorded, so the same key can be used again. Wait, and if it stays, run
-`bash app.sh reconcile` after five minutes.
+**409 `CHANGE_PENDING`** on a write. An earlier change to one of the units, or to
+the batch, is not settled: another request is still waiting for the ledger, or an
+answer was lost. Nothing was recorded, so the same key can be used again. Wait, and
+if it stays, run `bash app.sh reconcile` after five minutes.
 
 **409 `INVALID_STATE`** for a recall. A request: the batch already has an open or
 approved recall (`GET /recalls`). A decision: the recall is already decided.
@@ -519,7 +527,10 @@ Neither is sent to the ledger when the database shows it; otherwise the contract
 answers the same.
 
 **409 `RECALLED`** when registering units, shipping, accepting or selling. The
-batch has an approved recall. Rejecting or cancelling a shipment still works.
+batch has an approved recall. Rejecting or cancelling a shipment still works. If
+the answer to the approval was lost, the ledger may refuse already while the recall
+is not yet listed for distributors and pharmacies, and its batch and units are not
+marked: wait five minutes and run `bash app.sh reconcile`.
 
 **409 `ALREADY_SOLD`** when recording a sale. The ledger holds a sale of this unit
 already. `GET /sales` shows it, unless it was recorded outside the API or dropped

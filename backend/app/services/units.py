@@ -28,6 +28,7 @@ from app.services import ledger
 from app.services.catalogue import own_batches
 from app.services.effects import ACCEPT, REGISTER_UNITS
 from app.services.gateway import GatewayClient, LedgerRefused, LedgerUnavailable
+from app.services.recalls import in_force
 from app.services.users import CurrentUser
 
 log = logging.getLogger(__name__)
@@ -274,6 +275,7 @@ def list_units(
     query = (
         select(
             MedicineUnit.unit_code,
+            MedicineUnit.batch_id,
             Medicine.code.label("medicine_code"),
             Medicine.brand_name,
             MedicineBatch.batch_no,
@@ -282,6 +284,7 @@ def list_units(
             MedicineUnit.status_cache.label("status"),
             MedicineUnit.pending_tx_id.is_not(None).label("pending"),
             MedicineUnit.synced_at,
+            in_force(MedicineUnit.batch_id).label("recalled"),
         )
         .join(MedicineBatch, MedicineBatch.id == MedicineUnit.batch_id)
         .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
@@ -351,13 +354,15 @@ def unit_history(
         ]
         now = history[-1]["unit"]
         data_hash, on_batch = now["dataHash"], now["batchId"]
+        if not isinstance(data_hash, str):
+            raise TypeError("dataHash is not text")
     except (KeyError, IndexError, TypeError, ValueError):
         # Not the history of a unit. "from None": the error could quote the answer.
         log.warning("unusable history from the gateway of %s", actor.msp_id)
         raise unreadable from None
 
     # The unit's hash does not cover which batch it is in, so that is compared too.
-    matches = data_hash == of_unit and on_batch == batch_id
+    matches = of_unit is not None and data_hash == of_unit and on_batch == batch_id
     if matches:
         try:
             recorded = read("GetBatch", {"batchId": batch_id})["dataHash"]
