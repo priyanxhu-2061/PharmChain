@@ -14,14 +14,15 @@ export interface Write<T> {
     reset(): void;
 }
 
-// The API records these two as failures under the key, or fails before it uses the key. Nothing
-// was written, and the same key would only repeat the failure. See backend/app/services/ledger.py.
+// The API records these two as failures under the key. Nothing was written, and the same key would
+// only repeat the failure. See backend/app/services/ledger.py.
 const RECORDED_FAILURES = ['LEDGER_UNAVAILABLE', 'GATEWAY_ERROR'];
 // The ledger may hold the write, or does, against our own record. A new key could do it a second
 // time, and the old one only repeats this answer.
 const OPERATOR_DECIDES = ['NOT_ON_LEDGER', 'OPERATOR_CHECK_NEEDED'];
-// Answered before the API looks at the key, so they say nothing about an earlier attempt with it.
-const KEY_NOT_READ = ['NOT_AUTHENTICATED', 'CSRF_FAILED', 'FORBIDDEN'];
+// Answered before anything is recorded under the key. So the key stays free, and they say nothing
+// about an earlier attempt with it, which may still be running.
+const KEY_NOT_USED = ['NOT_AUTHENTICATED', 'CSRF_FAILED', 'FORBIDDEN', 'LABELS_UNAVAILABLE'];
 
 const isRefusal = ({ status, code }: ApiError) =>
     RECORDED_FAILURES.includes(code) || (status < 500 && !OPERATOR_DECIDES.includes(code));
@@ -65,13 +66,9 @@ export function useWrite<T>(send: (key: string) => Promise<Answer<T>>): Write<T>
             }
             setResult({ state: pending ? 'pending' : 'committed', data });
         } catch (error) {
-            const refused = error instanceof ApiError && isRefusal(error);
-            const keyNotRead = refused && KEY_NOT_READ.includes(error.code);
-            // The API gives this one also without a record under the key, so it cannot settle
-            // what became of an earlier attempt.
-            const settlesNothing = keyNotRead || (refused && now.maybeDone && error.code === 'LEDGER_UNAVAILABLE');
-            const maybeDone = settlesNothing ? now.maybeDone : !refused;
-            if (maybeDone || keyNotRead) {
+            const keyNotUsed = error instanceof ApiError && KEY_NOT_USED.includes(error.code);
+            const maybeDone = keyNotUsed ? now.maybeDone : !(error instanceof ApiError && isRefusal(error));
+            if (maybeDone || keyNotUsed) {
                 keep(maybeDone);
             } else {
                 unsettled.current.delete(now.content);

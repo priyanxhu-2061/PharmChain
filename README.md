@@ -748,6 +748,11 @@ must check: rows were edited or inserted in the database, or the ledger was eras
 **409 `NO_LABEL_KEY`** when registering units. The manufacturer's gateway has no key to
 sign labels with. Nothing was recorded. Run `bash app.sh up`.
 
+**503 `LABELS_UNAVAILABLE`** when registering units. The manufacturer's gateway did not
+sign the labels, most likely because it is not running. Nothing was recorded. Run
+`bash app.sh up`, then send the request again with the **same** `Idempotency-Key`: an
+earlier request with it, whose answer was lost, may have been done.
+
 **`uv is missing`** or `The test database is not running`. Install uv (step 5),
 and use `bash app.sh test`, which starts the test database.
 

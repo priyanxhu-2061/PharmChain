@@ -169,14 +169,38 @@ test('a write without content has a key too', async () => {
     expect(second).toBe(first);
 });
 
-test('a ledger that cannot be reached settles nothing about an earlier unclear attempt', async () => {
+test('labels that cannot be signed settle nothing about an earlier unclear attempt', async () => {
+    const form = start(noConnection as () => Answer);
+    await form.send();
+    form.next(refusal(503, 'LABELS_UNAVAILABLE'));
+    await form.retry();
+    expect(form.result.current.state).toBe('unknown');
+    form.next(DONE);
+    await form.retry();
+    expect(new Set(form.keys()).size).toBe(1);
+    expect(form.result.current.state).toBe('committed');
+});
+
+test('labels that cannot be signed at the first attempt are a refusal, and the key stays free', async () => {
+    const form = start(refusal(503, 'LABELS_UNAVAILABLE'));
+    await form.send();
+    expect(form.result.current.state).toBe('refused');
+    form.next(DONE);
+    await form.send();
+    expect(new Set(form.keys()).size).toBe(1);
+    expect(form.result.current.state).toBe('committed');
+});
+
+test('a ledger that cannot be reached settles an earlier unclear attempt: it is recorded under the key', async () => {
     const form = start(noConnection as () => Answer);
     await form.send();
     form.next(refusal(503, 'LEDGER_UNAVAILABLE'));
     await form.retry();
-    expect(form.result.current.state).toBe('unknown');
-    await form.retry();
-    expect(new Set(form.keys()).size).toBe(1);
+    expect(form.result.current.state).toBe('refused');
+    await form.send();
+    const [first, second, third] = form.keys();
+    expect(second).toBe(first);
+    expect(third).not.toBe(first);
 });
 
 test('reset clears the result, but not the key of an unsettled write', async () => {

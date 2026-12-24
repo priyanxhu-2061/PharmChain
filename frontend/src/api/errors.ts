@@ -45,6 +45,7 @@ export const SENTENCES: Record<string, string> = {
 
     // Faults
     LEDGER_UNAVAILABLE: 'The ledger does not answer at the moment. Try again in a few minutes.',
+    LABELS_UNAVAILABLE: 'Labels cannot be signed at the moment. Try again in a few minutes.',
     DATABASE_UNAVAILABLE: 'The database does not answer at the moment. Try again in a few minutes.',
     INTERNAL: 'Something went wrong on the server. Try again. If that does not help, tell the operator of MediShield.',
     UNREADABLE_ANSWER: 'The server gave an answer that cannot be read. Try again in a few minutes.',

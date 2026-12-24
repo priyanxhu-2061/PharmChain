@@ -97,7 +97,10 @@ def signed_labels(gateway: GatewayClient, actor: CurrentUser, labels: list[dict]
     except LedgerRefused as refused:
         raise ledger.failure(refused.code, refused.message) from None
     except LedgerUnavailable:
-        raise ledger.failure("LEDGER_UNAVAILABLE", ledger.UNAVAILABLE_MESSAGE) from None
+        # A code of its own: LEDGER_UNAVAILABLE says that the failure is recorded under the key.
+        raise ApiError(
+            503, "LABELS_UNAVAILABLE", "the labels could not be signed; nothing was written"
+        ) from None
 
 
 def repeated_group(
