@@ -9,10 +9,10 @@ const AXE_AT = [375, 1440];
 
 // Gives a line for each fault, so that one run shows all of them. It names the rule and the place,
 // never the content.
-export async function faultsOf(page: Page, name: string): Promise<string[]> {
+export async function faultsOf(page: Page, name: string, widths = WIDTHS): Promise<string[]> {
     const faults: string[] = [];
     const before = page.viewportSize()!;
-    for (const width of WIDTHS) {
+    for (const width of widths) {
         await page.setViewportSize({ width, height: 900 });
         const tooWide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
         if (tooWide > 0) {

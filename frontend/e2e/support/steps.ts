@@ -43,7 +43,7 @@ export async function addMedicine(page: Page, hand: Hand, name: string) {
 }
 
 // Ends on the page of the new batch.
-export async function registerBatch(page: Page, hand: Hand, name: string): Promise<string> {
+export async function registerBatch(page: Page, hand: Hand, name: string) {
     await openPage(page, hand, 'Batches');
     await hand.press(page.getByRole('button', { name: 'Register batch' }));
     const form = page.getByRole('dialog', { name: 'Register batch' });
@@ -51,14 +51,13 @@ export async function registerBatch(page: Page, hand: Hand, name: string): Promi
     await hand.write(form.getByLabel('Batch number'), name);
     await hand.date(form.getByLabel('Manufacture date'), '2026-01-01');
     await hand.date(form.getByLabel('Expiry date'), '2099-12-12');
-    const { id } = await answerTo<{ id: string }>(page, /\/batches$/, () => hand.press(form.getByRole('button', { name: 'Register' })));
+    await answerTo(page, /\/batches$/, () => hand.press(form.getByRole('button', { name: 'Register' })));
     await expect(page.getByText('The batch is registered.')).toBeVisible();
     // The list is in the order of the numbers, so a new batch need not be on its first page.
     await hand.write(page.getByLabel('Batch number, or a part of it'), name);
     await hand.press(page.getByRole('button', { name: 'Search' }));
     await hand.press(page.getByRole('link', { name, exact: true }));
     await expect(page.getByRole('heading', { name: `Batch ${name}` })).toBeVisible();
-    return id;
 }
 
 // Ends on the label sheet. From here on no error may quote the page: see quietly().
@@ -77,9 +76,35 @@ export async function leaveLabels(page: Page, hand: Hand) {
     await expect(page.getByRole('button', { name: 'Make packs' })).toBeVisible();
 }
 
-// Ships every pack of the batch that the page shows, and gives the ID of the shipment.
-export async function shipBatch(page: Page, hand: Hand, batchId: string, receiver: string, packs: number): Promise<string> {
-    await page.goto(`/stock?batch_id=${batchId}`);
+// From the page of the batch, where leaveLabels() ends, to its packs.
+export const showStockFromBatch = (page: Page, hand: Hand) =>
+    hand.press(page.getByRole('link', { name: 'Show the packs of this batch in the stock' }));
+
+const PAGE_SIZE = 50;
+
+// From the menu to the packs of one batch, by its number in the list. The list is in the order of the
+// pack codes, which are random, so the batch may be on a later page. The server's answer says whether it
+// is on this one: what is on screen may still be the list from before.
+export async function showStockFromMenu(page: Page, hand: Hand, name: string) {
+    let turn = () => openPage(page, hand, 'Stock');
+    for (;;) {
+        const [answer] = await Promise.all([
+            page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/units'),
+            turn(),
+        ]);
+        // One more than the page shows, if there is a next page.
+        const packs: { batchNo: string }[] = await answer.json();
+        if (packs.slice(0, PAGE_SIZE).some(({ batchNo }) => batchNo === name)) {
+            return hand.press(page.getByRole('link', { name: `${name}, show only this batch` }).first());
+        }
+        expect(packs.length, `there is a next page to look for ${name}`).toBeGreaterThan(PAGE_SIZE);
+        turn = () => hand.press(page.getByRole('button', { name: 'Next' }));
+    }
+}
+
+// Ships every pack of the one batch that the stock shows, and gives the ID of the shipment.
+export async function shipBatch(page: Page, hand: Hand, name: string, receiver: string, packs: number): Promise<string> {
+    await expect(page.getByText(`Only batch ${name}`)).toBeVisible();
     await hand.tick(page.getByRole('checkbox', { name: 'Select all on this page' }));
     await expect(page.getByText(`${packs} of 100 selected`)).toBeVisible();
     await hand.press(page.getByRole('button', { name: 'Ship selected' }));

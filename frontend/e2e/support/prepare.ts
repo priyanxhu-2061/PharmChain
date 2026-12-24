@@ -30,10 +30,32 @@ export async function makeBatch(maker: Page, count: number) {
     return { name, batchId, packs };
 }
 
+// Makes a shipment that nobody has answered yet.
+export const ship = (sender: Page, toMsp: string, unitCodes: string[]) => send<string>(sender, '/shipments', { toMsp, unitCodes }, 'id');
+
 export async function handOver(sender: Page, receiver: Page, toMsp: string, unitCodes: string[]) {
-    const id = await send<string>(sender, '/shipments', { toMsp, unitCodes }, 'id');
+    const id = await ship(sender, toMsp, unitCodes);
     await send(receiver, `/shipments/${id}/accept`, undefined, 'id');
     return id;
 }
+
+// The next two change what a page reads, not the server. So the windows that need such rows can be seen
+// on every installation, and nobody is suspended.
+type Row = Record<string, unknown>;
+const change = (page: Page, path: string, edit: (rows: Row[]) => Row[]) => page.route(url => url.pathname === `/api/v1${path}`, async route => {
+    if (route.request().method() !== 'GET') {
+        return route.fallback();
+    }
+    const response = await route.fetch();
+    return route.fulfill({ response, json: edit(await response.json()) });
+});
+
+export const INVENTED = { active: 'active@invented.example', deactivated: 'deactivated@invented.example' };
+export const inventUsers = (page: Page) => change(page, '/users', rows => [...rows,
+    { ...rows[0], id: '00000000-0000-4000-8000-000000000001', email: INVENTED.active, isActive: true, isAdmin: true },
+    { ...rows[0], id: '00000000-0000-4000-8000-000000000002', email: INVENTED.deactivated, isActive: false, isAdmin: false },
+]);
+export const inventSuspendedPharmacy = (page: Page) => change(page, '/organisations', rows =>
+    rows.map(row => row.role === 'PHARMACY' ? { ...row, ledgerStatus: 'SUSPENDED' } : row));
 
 export const askForRecall = (page: Page, batchId: string) => send<string>(page, '/recalls', { batchId, reason: 'A test of the pages' }, 'id');

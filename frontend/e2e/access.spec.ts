@@ -3,7 +3,9 @@
 import type { Page } from '@playwright/test';
 import { type Role, ROLES } from './support/accounts';
 import { faultsOf } from './support/checkPage';
-import { askForRecall, handOver, makeBatch } from './support/prepare';
+import { askForRecall, handOver, INVENTED, inventSuspendedPharmacy, inventUsers, makeBatch, ship } from './support/prepare';
+import { showPackToSell } from './support/steps';
+import { mouse } from './support/hand';
 import { expect, test } from './support/test';
 
 // Written down here once more, on purpose: a mistake in src/pages.tsx must not hide itself.
@@ -35,12 +37,19 @@ for (const role of ROLES) {
 }
 
 // Opens a page, waits until it has its data, and looks at it. Then the same with each window that
-// one of its buttons opens.
-async function look(page: Page, role: Role, path: string, heading: string | RegExp, windows: string[]): Promise<string[]> {
+// one of its buttons opens. Nothing in them is sent. "first" is done before the page is looked at.
+interface Visit {
+    path: string;
+    heading: string | RegExp;
+    windows?: string[];
+    first?: (page: Page) => Promise<void>;
+}
+async function look(page: Page, role: Role, { path, heading, windows = [], first }: Visit): Promise<string[]> {
     const name = `${role.toLowerCase()}, ${path.split('?')[0]}`;
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1, name: heading }), name).toBeVisible();
     await expect(page.getByText('Loading', { exact: true }), name).toHaveCount(0);
+    await first?.(page);
     const faults = await faultsOf(page, name);
     for (const button of windows) {
         await page.getByRole('main').getByRole('button', { name: button, exact: true }).first().click();
@@ -53,39 +62,79 @@ async function look(page: Page, role: Role, path: string, heading: string | RegE
     return faults;
 }
 
+// The menu of a narrow screen, on the page that is open.
+async function lookAtMenu(page: Page, role: Role): Promise<string[]> {
+    const before = page.viewportSize()!;
+    await page.setViewportSize({ width: 375, height: 900 });
+    await page.getByRole('button', { name: 'Open menu' }).click();
+    await expect(page.getByRole('dialog', { name: 'Menu' })).toBeVisible();
+    const faults = await faultsOf(page, `${role.toLowerCase()}, menu`, [375, 768]);
+    await page.keyboard.press('Escape');
+    await page.setViewportSize(before);
+    return faults;
+}
+
 test('every page passes axe and has no sideways scroll at 375, 768, 1024 and 1440 px', async ({ office }) => {
     const [maker, carrier, seller, regulator] = await Promise.all(ROLES.map(role => office.enter(role)));
     // One pack for each holder, and one on its way.
-    const { batchId, name, packs: [atMaker, atCarrier, atSeller] } = await makeBatch(maker, 3);
+    const { batchId, name, packs: [atMaker, atCarrier, atSeller, onItsWay] } = await makeBatch(maker, 4);
     const shipment = await handOver(maker, carrier, 'DistributorMSP', [atCarrier, atSeller]);
     const onward = await handOver(carrier, seller, 'PharmacyMSP', [atSeller]);
+    const open = await ship(maker, 'DistributorMSP', [onItsWay]);
     const recall = await askForRecall(maker, batchId);
+    await Promise.all([maker, carrier, seller, regulator].map(inventUsers));
+    await inventSuspendedPharmacy(regulator);
 
     const stock = `/stock?batch_id=${batchId}`;
     const [batch, theShipment, theRecall] = [`Batch ${name}`, /^Shipment /, `Recall of batch ${name}`];
-    type Visit = [path: string, heading: string | RegExp, windows?: string[]];
+    const tickAll = (page: Page) => page.getByRole('checkbox', { name: 'Select all on this page' }).check();
+    const userWindows = ['Add user', `New password: ${INVENTED.active}`, `Remove admin: ${INVENTED.active}`, `Deactivate: ${INVENTED.active}`,
+        `Make admin: ${INVENTED.deactivated}`, `Activate: ${INVENTED.deactivated}`];
     const shared: Visit[] = [
-        [stock, 'Stock'], ['/shipments', 'Shipments'], ['/recalls', 'Recalls'], ['/packs', 'Pack history'],
-        ['/organisations', 'Organisations'], ['/users', 'Users', ['Add user']],
+        { path: '/shipments', heading: 'Shipments' }, { path: '/recalls', heading: 'Recalls' }, { path: '/packs', heading: 'Pack history' },
+        { path: '/users', heading: 'Users', windows: userWindows },
     ];
     const visits: [Page, Role, Visit[]][] = [
         [maker, 'MANUFACTURER', [
-            ['/medicines', 'Medicines', ['Add medicine']], ['/batches', 'Batches', ['Register batch']], [`/batches/${batchId}`, batch, ['Make packs']],
-            [`/shipments/${shipment}`, theShipment], ['/recalls', 'Recalls', ['Ask for a recall']], [`/recalls/${recall}`, theRecall], [`/packs/${atMaker}`, 'Pack history'],
+            { path: '/medicines', heading: 'Medicines', windows: ['Add medicine'] },
+            { path: '/batches', heading: 'Batches', windows: ['Register batch'] },
+            { path: `/batches/${batchId}`, heading: batch, windows: ['Make packs'] },
+            { path: stock, heading: 'Stock', first: tickAll, windows: ['Ship selected'] },
+            { path: `/shipments/${open}`, heading: theShipment, windows: ['Cancel shipment'] },
+            { path: '/recalls', heading: 'Recalls', windows: ['Ask for a recall'] },
+            { path: `/recalls/${recall}`, heading: theRecall },
+            { path: `/packs/${atMaker}`, heading: 'Pack history' },
+            { path: '/organisations', heading: 'Organisations' },
         ]],
-        [carrier, 'DISTRIBUTOR', [['/shipments?direction=out', 'Shipments'], [`/shipments/${onward}`, theShipment], [`/packs/${atCarrier}`, 'Pack history']]],
-        [seller, 'PHARMACY', [['/sales', 'Sales'], [`/shipments/${onward}`, theShipment], [`/packs/${atSeller}`, 'Pack history']]],
+        [carrier, 'DISTRIBUTOR', [
+            { path: stock, heading: 'Stock', first: tickAll, windows: ['Ship selected'] },
+            { path: '/shipments?direction=out', heading: 'Shipments' },
+            { path: `/shipments/${open}`, heading: theShipment, windows: ['Accept', 'Reject'] },
+            { path: `/packs/${atCarrier}`, heading: 'Pack history' },
+            { path: '/organisations', heading: 'Organisations' },
+        ]],
+        [seller, 'PHARMACY', [
+            { path: stock, heading: 'Stock' },
+            { path: '/sales', heading: 'Sales' },
+            { path: '/sales', heading: 'Sales', first: page => showPackToSell(page, mouse, atSeller) },
+            { path: `/shipments/${onward}`, heading: theShipment },
+            { path: `/packs/${atSeller}`, heading: 'Pack history' },
+            { path: '/organisations', heading: 'Organisations' },
+        ]],
         [regulator, 'REGULATOR', [
-            ['/batches', 'Batches'], [`/batches/${batchId}`, batch], [`/shipments/${shipment}`, theShipment],
-            [`/recalls/${recall}`, theRecall, ['Approve recall', 'Reject']], [`/packs/${atSeller}`, 'Pack history'],
+            { path: '/batches', heading: 'Batches' }, { path: `/batches/${batchId}`, heading: batch },
+            { path: stock, heading: 'Stock' }, { path: `/shipments/${shipment}`, heading: theShipment },
+            { path: `/recalls/${recall}`, heading: theRecall, windows: ['Approve recall', 'Reject'] },
+            { path: `/packs/${atSeller}`, heading: 'Pack history' },
+            { path: '/organisations', heading: 'Organisations', windows: ['Suspend distributor', 'Approve pharmacy'] },
         ]],
     ];
     const faults = await Promise.all(visits.map(async ([page, role, own]) => {
         const found: string[] = [];
-        for (const [path, heading, windows = []] of [...shared, ...own]) {
-            found.push(...await look(page, role, path, heading, windows));
+        for (const visit of [...shared, ...own]) {
+            found.push(...await look(page, role, visit));
         }
-        return found;
+        return [...found, ...await lookAtMenu(page, role)];
     }));
     expect(faults.flat()).toEqual([]);
 });
@@ -118,14 +167,22 @@ const FRAGMENT = '{"b":"PCM-2026-001","e":"2028-11-30","m":"PCM500","o":"Manufac
 test('the address of a QR code says that checking is not available yet, and sends nothing', async ({ office }) => {
     const page = await office.outside();
     const sent: string[] = [];
-    page.on('request', request => sent.push(`${request.method()} ${new URL(request.url()).pathname}`));
+    page.on('request', request => sent.push(`${request.method()} ${request.url()}`));
     await page.goto(`/verify#${Buffer.from(FRAGMENT).toString('base64url')}.${'A'.repeat(86)}`);
     await expect(page.getByRole('heading', { name: 'Checking packs is not available yet' })).toBeVisible();
     await expect(page.getByText('Nothing was checked now, and nothing was sent.')).toBeVisible();
     await page.waitForLoadState('networkidle');
-    // The page itself and its built files.
-    expect(sent.filter(request => !/^GET \/(verify$|assets\/)/.test(request))).toEqual([]);
-    expect(sent).toContain('GET /verify');
+    // The page itself and its built files, from our own server and without a query. The browser takes off
+    // what stands behind "#" before it sends.
+    const { origin } = new URL(page.url());
+    const isOurs = (request: string) => {
+        const [method, address] = request.split(' ');
+        const url = new URL(address);
+        return method === 'GET' && url.origin === origin && !address.includes('?') && /^\/(verify$|assets\/)/.test(url.pathname);
+    };
+    // Never the whole address: it could hold the label.
+    expect(sent.filter(request => !isOurs(request)).map(request => request.split(/[?#]/)[0])).toEqual([]);
+    expect(sent.some(request => new URL(request.split(' ')[1]).pathname === '/verify')).toBe(true);
     expect(await faultsOf(page, '/verify')).toEqual([]);
 });
 

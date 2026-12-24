@@ -4,7 +4,7 @@ import { quietly, type Role } from './support/accounts';
 import { faultsOf } from './support/checkPage';
 import { type Hand, keyboard, mouse } from './support/hand';
 import { readSheet } from './support/print';
-import { accept, addMedicine, answerTo, expectWholeHistory, type Label, leaveLabels, makePacks, newName, registerBatch, shipBatch, showPackToSell } from './support/steps';
+import { accept, addMedicine, answerTo, expectWholeHistory, type Label, leaveLabels, makePacks, newName, registerBatch, shipBatch, showPackToSell, showStockFromBatch, showStockFromMenu } from './support/steps';
 import { expect, test } from './support/test';
 
 const PACKS = 3;
@@ -35,16 +35,25 @@ async function walk(browser: Browser, enter: (role: Role, hand: Hand) => Promise
     const name = newName();
     const maker = await enter('MANUFACTURER', hand);
     await addMedicine(maker, hand, name);
-    const batchId = await registerBatch(maker, hand, name);
+    await registerBatch(maker, hand, name);
     const labels = await makePacks(maker, hand, PACKS);
     expect(await quietly('look at the label sheet', () => faultsOf(maker, 'the label sheet'))).toEqual([]);
+    expect(await quietly('look at the question before the labels go', async () => {
+        await hand.press(maker.getByRole('button', { name: 'I have printed them' }));
+        await expect(maker.getByRole('dialog', { name: 'Are all labels printed?' })).toBeVisible();
+        const faults = await faultsOf(maker, 'the question before the labels go');
+        await hand.press(maker.getByRole('button', { name: 'Not yet' }));
+        return faults;
+    })).toEqual([]);
     expect(await quietly('print the label sheet and leave it', () => printLabels(maker, browser, hand, labels)))
         .toEqual({ printWindow: 'yes', pages: 1, codesShown: PACKS, codesAfterwards: 0, qrCodesRead: PACKS, sameAsApi: PACKS });
 
     const carrier = await enter('DISTRIBUTOR', hand);
-    await accept(carrier, hand, await shipBatch(maker, hand, batchId, 'distributor', PACKS), PACKS);
+    await showStockFromBatch(maker, hand);
+    await accept(carrier, hand, await shipBatch(maker, hand, name, 'distributor', PACKS), PACKS);
     const seller = await enter('PHARMACY', hand);
-    await accept(seller, hand, await shipBatch(carrier, hand, batchId, 'pharmacy', PACKS), PACKS);
+    await showStockFromMenu(carrier, hand, name);
+    await accept(seller, hand, await shipBatch(carrier, hand, name, 'pharmacy', PACKS), PACKS);
 
     const code = labels[0].unitCode;
     await showPackToSell(seller, hand, code);

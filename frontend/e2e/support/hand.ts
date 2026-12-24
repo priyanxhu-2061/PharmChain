@@ -20,7 +20,8 @@ export const mouse: Hand = {
     choose: async (list, option) => void await list.selectOption({ label: option }),
 };
 
-const MOST_STOPS = 200;
+// A full page of the stock has three for each of its 50 packs.
+const MOST_STOPS = 250;
 
 // Goes forward with Tab until the target has the focus, and checks that the focus can be seen.
 async function reach(target: Locator) {
