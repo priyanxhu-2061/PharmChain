@@ -108,9 +108,13 @@ bash app.sh down        # stop and remove the containers; the database is kept
 bash app.sh clean       # delete the containers and the database; asks first
 ```
 
+`up` ends with the address of the web application, `https://localhost:5173`. Its
+certificate is self-signed, so the browser warns first.
+
 `up` returns when every container is healthy and the ledger has the public key that
 labels are checked with. It creates what is missing in `secrets/` (mode 600, ignored
-by Git) and never replaces what is there. **Keep a copy of this folder in a safe
+by Git) and never replaces what is there, apart from the web server's certificate
+and its key. **Keep a copy of this folder in a safe
 place, together with the database:** these files are in no other place, and whoever
 has them can act as the system.
 
@@ -122,6 +126,7 @@ has them can act as the system.
 | `label-public.pem` | no | Nothing: `up` derives it from the private key again |
 | `db-app-password` | no | Nothing: `up` makes a new one and gives it to the database |
 | `token-private.pem`, `token-public.pem` | no | Everyone must log in again. If only the private one is lost, delete the public one too |
+| `web-private.pem`, `web-cert.pem` | no | Nothing: `up` makes a new pair, also when under 30 days remain or the two do not match. The browser warns again |
 
 `up` builds the images first, and a build may need the internet. Where there is
 none, for example at a demonstration venue, run a normal `bash app.sh up` with
@@ -394,13 +399,14 @@ this again.
 ### What each container may read
 
 Every application container runs without capabilities, without new privileges and
-with a read-only file system. The gateways and the API run as your own user,
+with a read-only file system. The gateways, the API and the web server run as your own user,
 PostgreSQL as its `postgres` user.
 
 | Container | Files and secrets it gets | Networks |
 |---|---|---|
 | `gateway-<organisation>` (4) | that organisation's TLS CA certificate, gateway certificate and private key; the token's public key. The manufacturer's alone also gets the private key that signs labels | `medishield` (Fabric), `medishield-app` |
 | `api` | the token's private key; the pepper, which no other container gets; the password of the database role `medishield_app`. No Fabric identity and no label key | `medishield-app`, `medishield-web` |
+| `web` | the web server's certificate and private key | `medishield-web` |
 | `migrate` (runs during `up`, then removed) | both database passwords | `medishield-app` |
 | `db` | the database volume; the owner's password only on its very first start | `medishield-app` |
 | `db-test` (only for `app.sh test`) | nothing secret: data in memory, no password | its own; port 5433 on `127.0.0.1` |
@@ -408,7 +414,8 @@ PostgreSQL as its `postgres` user.
 The role `medishield_app`, used by the API, `seed` and `reconcile`, reads and
 writes rows. It cannot create, alter or drop tables, and can only add to and read
 the audit log. `medishield-app` has no way in or out of the computer.
-`medishield-web` exists only so that port 8000 can be published on `127.0.0.1`.
+`medishield-web` exists so that ports 8000 (the API) and 5173 (the web server) can
+be published on `127.0.0.1`; the web server reaches the API over it.
 Address translation and outside name lookups are off there. That stops
 connections to other computers, not every outgoing packet: a packet can still
 leave, with a private address that no reply finds.

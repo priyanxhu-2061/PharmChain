@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Checks the running application. Run it after "bash app.sh up" and "bash app.sh seed".
 # Nothing is skipped: every check below either passes or stops the script with FAIL.
-# It leaves behind four deactivated users and one medicine with four batches, nine units, their
-# shipments and sales, one rejected and one approved recall. It suspends the distributor for a
-# moment (it is approved again).
+# It replaces the API container once. It leaves behind four deactivated users and one medicine
+# with four batches, nine units, their shipments and sales, one rejected and one approved recall.
+# It suspends the distributor for a moment (it is approved again).
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -155,7 +155,8 @@ together() {
 inspect() { docker inspect -f "$2" "$(gateway "$1")"; }
 
 for file in secrets/token-private.pem secrets/token-public.pem secrets/db-password \
-  secrets/db-app-password secrets/pepper secrets/label-private.pem secrets/label-public.pem; do
+  secrets/db-app-password secrets/pepper secrets/label-private.pem secrets/label-public.pem \
+  secrets/web-private.pem secrets/web-cert.pem; do
   [[ -f $file ]] || fail "$file is missing: run app.sh up"
   [[ $(stat -c %a "$file") == 600 ]] || fail "$file must have mode 600"
   git check-ignore -q "$file" || fail "Git does not ignore $file"
@@ -202,6 +203,8 @@ mounted() { sed -n "s|^/\([^ ]*\) $PWD/secrets/$1\$|\1|p" "$tmp/mounts"; }
 [[ $(mounted label-private.pem) == medishield-app-gateway-manufacturer-1 ]] ||
   fail "these containers get the label key: $(mounted label-private.pem)"
 [[ $(mounted pepper) == medishield-app-api-1 ]] || fail "these containers get the pepper: $(mounted pepper)"
+[[ $(mounted web-private.pem) == medishield-app-web-1 ]] ||
+  fail "these containers get the web server's key: $(mounted web-private.pem)"
 absent -E " ($PWD|$PWD/secrets)/?\$" "$tmp/mounts" || fail "a container gets the whole folder of secrets"
 echo "ok: four healthy gateways, no published port, locked down, only their own files mounted"
 
@@ -224,14 +227,14 @@ echo "ok: a healthy database on medishield-app only, locked down, with the gener
 # The search takes its pattern from a file, so that no secret is in a process list.
 {
   cat secrets/db-password secrets/db-app-password secrets/pepper
-  grep -hv '^-----' secrets/token-private.pem secrets/label-private.pem
+  grep -hv '^-----' secrets/token-private.pem secrets/label-private.pem secrets/web-private.pem
 } >"$tmp/file-secrets"
 absent -q '^$' "$tmp/file-secrets" || fail "an empty line among the secrets would match everything"
 mapfile -t containers < <(docker ps -aq --filter label=com.docker.compose.project=medishield-app)
 docker inspect "${containers[@]}" >"$tmp/inspect"
 absent -qF -f "$tmp/file-secrets" "$tmp/inspect" ||
-  fail "docker inspect shows a database password, the pepper, the token key or the label key"
-echo "ok: docker inspect shows no database password, no pepper, no token key and no label key"
+  fail "docker inspect shows a database password, the pepper or a private key"
+echo "ok: docker inspect shows no database password, no pepper and no private key"
 
 # Looks through every file the gateway's user can read, and the environment, for PEM private
 # keys, and prints a SHA-256 of each one's contents and where it is. The same for the pepper, whose
@@ -271,6 +274,7 @@ key_hash() { grep -v '^-----' "$1" | tr -d '[:space:]' | sha256sum | cut -d' ' -
 declare -A keys
 keys[$(key_hash secrets/token-private.pem)]=token
 keys[$(key_hash secrets/label-private.pem)]=label
+keys[$(key_hash secrets/web-private.pem)]=web
 pepper_hash=$(tr -d '[:space:]' <secrets/pepper | sha256sum | cut -d' ' -f1)
 keys[$pepper_hash]=pepper
 for org in "${ORGS[@]}"; do
@@ -368,8 +372,8 @@ api=$(service api)
   '{"8000/tcp":[{"HostIp":"127.0.0.1","HostPort":"8000"}]}' ]] || fail "api is not published on 127.0.0.1:8000 only"
 [[ $(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' "$api") == \
   "medishield-app medishield-web " ]] || fail "api is on the wrong networks"
-[[ $(docker network inspect -f '{{range .Containers}}{{.Name}} {{end}}' medishield-web) == \
-  "$(docker inspect -f '{{slice .Name 1}}' "$api") " ]] || fail "something else is on medishield-web"
+[[ $(docker network inspect -f '{{range .Containers}}{{println .Name}}{{end}}' medishield-web | sed '/^$/d' | sort) == \
+  $'medishield-app-api-1\nmedishield-app-web-1' ]] || fail "medishield-web does not hold exactly api and web"
 expected=$(printf '%s\n' \
   "$PWD/secrets/token-private.pem /run/medishield/token-private.pem false" \
   "$PWD/secrets/db-app-password /run/medishield/db-password false" \
@@ -378,8 +382,8 @@ actual=$(docker inspect -f '{{range .Mounts}}{{println .Source .Destination .RW}
 [[ $actual == "$expected" ]] || fail "api has the wrong mounts:
 $actual"
 
-# curl, never through a web proxy.
-request() { curl --noproxy '*' -sS --max-time 150 "$@"; }
+# curl, never through a web proxy. The certificate is that of the web server.
+request() { curl --noproxy '*' --cacert secrets/web-cert.pem -sS --max-time 150 "$@"; }
 API=http://127.0.0.1:8000/api/v1
 [[ $(request -o /dev/null -w '%{http_code}' "$API/health") == 200 ]] || fail "the API does not answer on 127.0.0.1:8000"
 # An address of this computer that is not 127.0.0.1.
@@ -465,6 +469,134 @@ except socket.gaierror:
 sys.exit(1)' || fail "api can look up outside names"
 echo "ok: the API reaches no peer and nothing outside"
 
+# The web server: the page and the API on one address, over HTTPS.
+web=$(service web)
+[[ -n $web ]] || fail "web is not running: run app.sh up"
+[[ $(docker inspect -f '{{.State.Health.Status}}' "$web") == healthy ]] || fail "web is not healthy"
+[[ $(docker inspect -f '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.HostConfig.SecurityOpt}}' "$web") == \
+  "$(id -u):$(id -g) true [ALL] [no-new-privileges:true]" ]] || fail "web is not locked down"
+[[ $(docker inspect -f '{{json .HostConfig.PortBindings}}' "$web") == \
+  '{"8443/tcp":[{"HostIp":"127.0.0.1","HostPort":"5173"}]}' ]] || fail "web is not published on 127.0.0.1:5173 only"
+[[ $(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' "$web") == "medishield-web " ]] ||
+  fail "web is on the wrong networks"
+expected=$(printf '%s\n' \
+  "$PWD/secrets/web-cert.pem /run/medishield/web-cert.pem false" \
+  "$PWD/secrets/web-private.pem /run/medishield/web-private.pem false" | sort)
+actual=$(docker inspect -f '{{range .Mounts}}{{println .Source .Destination .RW}}{{end}}' "$web" | sed '/^$/d' | sort)
+[[ $actual == "$expected" ]] || fail "web has the wrong mounts:
+$actual"
+# The image has no program that could search, so every file it can read comes here and is
+# searched by the program used for the API.
+seen=$(docker exec "$web" sh -c 'find / \( -path /proc -o -path /sys -o -path /dev \) -prune -o -type f -exec cat {} + 2>/dev/null; env' |
+  python3 -c 'import hashlib, re, sys
+text = sys.stdin.buffer.read().decode("latin1")
+sha256 = lambda value: hashlib.sha256(value.encode("latin1")).hexdigest()
+for body in re.findall(r"-----BEGIN [A-Z ]*PRIVATE KEY-----((?:[A-Za-z0-9+/=\s]){40,})-----END [A-Z ]*PRIVATE KEY-----", text):
+    print(sha256(re.sub(r"\s", "", body)), "a-file")
+for found in set(re.findall(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])", text)):
+    if sha256(found) == sys.argv[1]:
+        print(sys.argv[1], "a-file")' "$pepper_hash") || fail "could not search web"
+[[ -n $seen ]] || fail "the key search found no private key in web, not even its own"
+names=$(key_names <<<"$seen")
+[[ $names == web ]] || fail "web can read these: ${names//$'\n'/, } (expected only web)"
+echo "ok: a healthy, locked-down web server with its own key only, published on 127.0.0.1:5173 only"
+
+# The certificate: what it is for, and for how long.
+cert=secrets/web-cert.pem
+# One line for each extension, "name|value", in any order.
+extensions=$(openssl x509 -in "$cert" -noout -ext basicConstraints,keyUsage,extendedKeyUsage,subjectAltName |
+  sed 's/^ *//; s/ *$//' | paste -d'|' - - | sort)
+[[ $extensions == "X509v3 Basic Constraints: critical|CA:FALSE
+X509v3 Extended Key Usage:|TLS Web Server Authentication
+X509v3 Key Usage: critical|Digital Signature
+X509v3 Subject Alternative Name:|DNS:localhost, IP Address:127.0.0.1" ]] || fail "the certificate has other extensions:
+$extensions"
+grep -q 'ASN1 OID: prime256v1' <<<"$(openssl x509 -in "$cert" -noout -text)" || fail "the certificate's key is not P-256"
+openssl verify -CAfile "$cert" "$cert" >/dev/null || fail "the certificate is not self-signed"
+[[ $(openssl x509 -in "$cert" -noout -pubkey) == "$(openssl pkey -in secrets/web-private.pem -pubout)" ]] ||
+  fail "the certificate does not belong to the key"
+not_before=$(openssl x509 -in "$cert" -noout -startdate | cut -d= -f2)
+not_after=$(openssl x509 -in "$cert" -noout -enddate | cut -d= -f2)
+(($(date -d "$not_after" +%s) - $(date -d "$not_before" +%s) == 397 * 86400)) || fail "the certificate is not valid for 397 days"
+openssl x509 -in "$cert" -noout -checkend $((30 * 86400)) >/dev/null || fail "the certificate has under 30 days left"
+# tls VERSION : whether the server agrees to this version. The level lets the client offer old ones.
+tls() { openssl s_client -connect 127.0.0.1:5173 "-$1" -cipher 'DEFAULT:@SECLEVEL=0' </dev/null >/dev/null 2>&1; }
+for version in tls1_2 tls1_3; do
+  tls "$version" || fail "$version does not work"
+done
+! tls tls1_1 || fail "the web server takes TLS 1.1"
+echo "ok: a P-256 certificate for localhost and 127.0.0.1 that is no CA, and TLS 1.2 and 1.3 only"
+
+WEB=https://localhost:5173
+year="public, max-age=31536000, immutable"
+# answer STATUS CACHE URL [CURL_ARGS...] : the answer of the web server has this status, and each
+# of these headers exactly once.
+answer() {
+  local wanted="$1" cache="$2" url="$3" status line
+  shift 3
+  status=$(request -D "$tmp/headers" -o "$body" -w '%{http_code}' "$@" "$url") || fail "no answer from $url"
+  [[ $status == "$wanted" ]] || fail "$url: $status instead of $wanted"
+  for line in "Server: nginx" "Cache-Control: $cache" \
+    "Content-Security-Policy: default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" \
+    "X-Content-Type-Options: nosniff" "Referrer-Policy: no-referrer" \
+    "Permissions-Policy: camera=(), microphone=(), geolocation=()"; do
+    [[ $(grep -ic "^${line%%:*}:" "$tmp/headers") == 1 && $(tr -d '\r' <"$tmp/headers" | grep -icxF "$line") == 1 ]] ||
+      fail "$url ($status) does not have the header once: $line
+$(<"$tmp/headers")"
+  done
+}
+answer 200 no-store "$WEB/"
+grep -q '<div id="root">' "$body" || fail "the page is not at /"
+cp "$body" "$tmp/index"
+script_path=$(grep -o '/assets/[^"]*\.js' "$tmp/index")
+style_path=$(grep -o '/assets/[^"]*\.css' "$tmp/index")
+for path in /batches /batches/1234 /index.html /no-such-page; do
+  answer 200 no-store "$WEB$path"
+  cmp -s "$body" "$tmp/index" || fail "$path does not give the page"
+done
+answer 200 no-store https://127.0.0.1:5173/
+answer 200 "$year" "$WEB$script_path"
+grep -qi '^content-type: application/javascript' "$tmp/headers" || fail "the script has the wrong type"
+answer 200 "$year" "$WEB$style_path"
+grep -qi '^content-type: text/css' "$tmp/headers" || fail "the style sheet has the wrong type"
+answer 404 no-store "$WEB/assets/none.js"
+answer 200 no-store "$WEB/api/v1/health"
+[[ $(<"$body") == '{"status":"ok"}' ]] || fail "the health of the API does not come through"
+answer 401 no-store "$WEB/api/v1/auth/me"
+answer 404 no-store "$WEB/api/v1/nothing"
+# "%3F" is a question mark in the path, not the start of a query. Decoded on the way, it would be one.
+answer 404 no-store "$WEB/api/v1/health%3F"
+head -c $((1024 * 1024)) /dev/zero | tr '\0' x >"$tmp/large"
+# 1 MB goes to the API, which finds it is not a login; one byte more stops at the web server.
+answer 400 no-store "$WEB/api/v1/auth/login" -H 'Content-Type: application/json' --data-binary "@$tmp/large"
+[[ $(<"$body") == *'"code":"INVALID_INPUT"'* ]] || fail "1 MB did not reach the API"
+printf x >>"$tmp/large"
+answer 413 no-store "$WEB/api/v1/auth/login" -H 'Content-Type: application/json' --data-binary "@$tmp/large"
+answer 400 no-store http://127.0.0.1:5173/
+! request -o /dev/null --max-time 5 -k "https://$other:5173/" 2>/dev/null || fail "web answers on $other too"
+echo "ok: the page, deep links, assets and the API over HTTPS, with every header; above 1 MB gives 413"
+
+# The web server reaches the API, and not the database, a gateway, a peer or anything outside.
+web_connects() { docker exec "$web" nc -z -w 5 "$1" "$2" </dev/null 2>/dev/null; }
+web_unreachable() {
+  local status=0
+  web_connects "$1" "$2" || status=$?
+  [[ $status == 1 ]] || fail "web can open a connection to $1:$2 (or the check broke: $status)"
+}
+web_connects api 8000 || fail "web cannot open a connection to api:8000, so this check would prove nothing"
+# address_of CONTAINER NETWORK
+address_of() { docker inspect -f "{{(index .NetworkSettings.Networks \"$2\").IPAddress}}" "$1"; }
+web_targets=("web_unreachable db 5432" "web_unreachable $(address_of "$db" medishield-app) 5432"
+  "web_unreachable 1.1.1.1 443")
+for org in "${ORGS[@]}"; do
+  web_targets+=("web_unreachable gateway-$org 3000" "web_unreachable $(address_of "$(gateway "$org")" medishield-app) 3000"
+    "web_unreachable $(address_of "peer0.$(org_domain "$org")" medishield) $(org_peer_port "$org")")
+done
+together "${web_targets[@]}"
+[[ $(docker inspect -f '{{json .HostConfig.Dns}}' "$web") == '["127.0.0.1"]' ]] ||
+  fail "web does not have the DNS setting that stops outside lookups"
+echo "ok: the web server reaches the API, and no database, gateway, peer or anything outside"
+
 # The API, seed and reconcile run in this container, with this database role.
 docker exec -i "$api" python - <<'EOF' || fail "the database role of the API has too much power"
 import sys
@@ -527,6 +659,8 @@ before=$(secret_files)
 bash app.sh up >"$tmp/up.log" 2>&1 || { tail -30 "$tmp/up.log" >&2; fail "a second up failed"; }
 [[ $(secret_files) == "$before" ]] || fail "a second up changed a password or key file"
 grep -q "The label key is already on the ledger" "$tmp/up.log" || fail "a second up did not find the label key on the ledger"
+[[ $(tail -n 1 "$tmp/up.log") == *https://localhost:5173 ]] || fail "up does not end with the address of the page"
+[[ $(service web) == "$web" ]] || fail "a second up replaced the web server"
 api=$(service api)
 db=$(service db)
 echo "ok: a second up leaves every password and key file unchanged"
@@ -561,7 +695,7 @@ offline_up >"$tmp/up.log" 2>&1 || { tail -30 "$tmp/up.log" >&2; fail "up --no-bu
 [[ $(sha256sum secrets/*) == "$hashes_before" ]] || fail "up --no-build changed a file, or made another label-public.pem"
 [[ $(stat -c %a secrets/label-public.pem) == 600 ]] || fail "the new label-public.pem does not have mode 600"
 [[ $(service api) == "$api" && $(service db) == "$db" ]] || fail "up --no-build replaced a container"
-for image in medishield-api:1.0.0 medishield-gateway:1.0.0 postgres:17-alpine; do
+for image in medishield-api:1.0.0 medishield-gateway:1.0.0 medishield-web:1.0.0 postgres:17-alpine; do
   refused=0
   said=$(offline_up "$image" 2>&1) || refused=$?
   [[ $refused != 0 && $said == *"The image $image is missing"* ]] ||
@@ -594,6 +728,49 @@ rm -rf "$copy"
 [[ $(service api) == "$api" && $(service db) == "$db" ]] || fail "up with a lost file replaced a container"
 echo "ok: up stops and names the file when the pepper, the label key or the database password is lost"
 
+# The web server's certificate is the one pair that up replaces: when it runs out, when a file is
+# lost and when the two do not belong together. Again in a copy, stopped before any container.
+# self_signed DAYS : a certificate of the copy's key that is valid for this long.
+self_signed() {
+  openssl req -x509 -new -key "$copy/secrets/web-private.pem" -subj /CN=localhost -days "$1" -out "$copy/secrets/web-cert.pem"
+}
+# copy_up : what up does to the copy's files.
+copy_up() {
+  REAL_DOCKER="$real_docker" NO_MIGRATE=1 PATH="$tmp/bin:$PATH" bash "$copy/app.sh" up --no-build >"$tmp/up.log" 2>&1 || true
+  grep -q "the stand-in refuses to migrate" "$tmp/up.log" || { tail -30 "$tmp/up.log" >&2; fail "up in the copy stopped early"; }
+}
+other_secrets() { (cd "$copy/secrets" && find . -type f ! -name 'web-*' -exec sha256sum {} + | sort); }
+web_pair() { (cd "$copy/secrets" && sha256sum web-private.pem web-cert.pem); }
+mkdir "$copy"
+cp app.sh compose.yaml "$copy"
+ln -s "$PWD/network" "$copy/network"
+cp -Rp secrets "$copy/secrets"
+before=$(other_secrets)
+for change in "self_signed 29" "rm $copy/secrets/web-private.pem" "rm $copy/secrets/web-cert.pem" \
+  "openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out $copy/secrets/web-private.pem" \
+  "cp /dev/null $copy/secrets/web-cert.pem"; do
+  $change
+  broken=$(cd "$copy/secrets" && sha256sum web-* 2>/dev/null || true)
+  copy_up
+  [[ $(web_pair) != "$broken" ]] || fail "up kept the certificate after: $change"
+  openssl x509 -in "$copy/secrets/web-cert.pem" -noout -checkend $((396 * 86400)) >/dev/null ||
+    fail "up made no new certificate after: $change"
+  [[ $(openssl x509 -in "$copy/secrets/web-cert.pem" -noout -pubkey) == \
+    "$(openssl pkey -in "$copy/secrets/web-private.pem" -pubout)" ]] || fail "the new pair does not match after: $change"
+  [[ $(stat -c %a "$copy/secrets/web-private.pem" "$copy/secrets/web-cert.pem") == $'600\n600' ]] ||
+    fail "the new pair does not have mode 600"
+  [[ $(other_secrets) == "$before" ]] || fail "up changed another secret after: $change"
+done
+# With more than 30 days left, it stays.
+self_signed 31
+kept=$(web_pair)
+copy_up
+[[ $(web_pair) == "$kept" ]] || fail "up replaced a certificate with more than 30 days left"
+rm -rf "$copy"
+[[ $(service api) == "$api" && $(service db) == "$db" && $(service web) == "$web" ]] ||
+  fail "up in the copy replaced a container"
+echo "ok: up replaces the web certificate when it runs out, is lost or does not match, and nothing else"
+
 refused=0
 said=$(bash app.sh clean </dev/null 2>&1) || refused=$?
 [[ $refused != 0 && $said == *terminal* ]] || fail "clean without a terminal did not refuse: $said"
@@ -603,6 +780,25 @@ said=$(printf 'no\n' | script -qec "bash app.sh clean" /dev/null) || refused=$?
 [[ $(service api) == "$api" && $(service db) == "$db" ]] || fail "clean removed containers without yes"
 docker volume inspect medishield-app_db-data >/dev/null 2>&1 || fail "clean removed the database without yes"
 echo "ok: clean refuses without a terminal and without yes"
+
+# A new API container can have another address. A container takes the old one here, to be sure of it.
+answer 200 no-store "$WEB/api/v1/health"
+old_address=$(address_of "$api" medishield-web)
+docker rm -f "$api" >/dev/null
+# With no API, the error page is the web server's own, and has the headers too. After 6 s the old
+# address is forgotten, so this is 502 (no such name) and not 504 (nothing answers there).
+sleep 6
+answer 502 no-store "$WEB/api/v1/health"
+docker run -d --name "$client" --network medishield-web --ip "$old_address" --user "$(id -u):$(id -g)" --read-only --cap-drop ALL \
+  "$(inspect manufacturer '{{.Config.Image}}')" node -e 'setTimeout(() => {}, 600000)' >/dev/null
+bash app.sh up --no-build >"$tmp/up.log" 2>&1 || { tail -30 "$tmp/up.log" >&2; fail "up did not replace the API"; }
+docker rm -f "$client" >/dev/null
+api=$(service api)
+[[ $(address_of "$api" medishield-web) != "$old_address" ]] ||
+  fail "the new API has the old address, so this check proves nothing"
+[[ $(service web) == "$web" ]] || fail "replacing the API replaced the web server too"
+answer 200 no-store "$WEB/api/v1/health"
+echo "ok: after the API container is replaced, the web server finds the new one"
 
 # Four users of this run, in the organisations that seed made, made by the application's code, with random passwords.
 run=$(openssl rand -hex 4)
@@ -700,6 +896,16 @@ log_in mfr "$mfr_email" "$mfr_password"
 log_in pha "$pha_email" "$pha_password"
 log_in reg "$reg_email" "$reg_password"
 log_in dst "$dst_email" "$dst_password"
+# The same through the web server: log_in checks the three flags of the cookie.
+API="$WEB/api/v1" log_in web "$mfr_email" "$mfr_password"
+API="$WEB/api/v1" expect 200 "reading medicines through the web server" web GET /medicines
+API="$WEB/api/v1" expect 400 "a query that must arrive" web GET "/medicines?limit=0"
+API="$WEB/api/v1" expect 204 "logging out through the web server" web POST /auth/logout
+# Its log holds the method, the path and the status, and no query.
+docker logs "$web" >"$tmp/web-log" 2>&1
+grep -qF 'GET /api/v1/medicines 400' "$tmp/web-log" || fail "the web server's log does not hold the request"
+absent -qF 'limit=0' "$tmp/web-log" || fail "the web server logs queries"
+echo "ok: login through port 5173 sets the Secure, HttpOnly, SameSite=Strict cookie, and requests arrive whole"
 expect 201 "creating a medicine" mfr POST /medicines \
   "{\"code\":\"APITEST-$run\",\"brandName\":\"$brand\",\"genericName\":\"paracetamol\",\"strength\":\"500 mg\",\"dosageForm\":\"tablet\"}"
 medicine=$(field id)
@@ -1152,8 +1358,8 @@ echo "ok: the database holds no scratch code, no pepper, no password in plain te
   printf 'password %s\n' "$mfr_password" "$pha_password" "$reg_password" "$dst_password" "$wrong_password"
   cat "$tmp/session-secrets"
 } >"$tmp/secrets"
-# Four from the temporary client and five logins; eight labels, each code in its two forms.
-[[ $(grep -c '^token ' "$tmp/secrets") == 9 ]] || fail "not every token is in the list to search for"
+# Four from the temporary client and six logins; eight labels, each code in its two forms.
+[[ $(grep -c '^token ' "$tmp/secrets") == 10 ]] || fail "not every token is in the list to search for"
 [[ $(grep -c '^code ' "$tmp/secrets") == 16 ]] || fail "not every scratch code is in the list to search for"
 for project in medishield medishield-app; do
   docker ps -aq --filter "label=com.docker.compose.project=$project"

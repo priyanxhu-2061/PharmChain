@@ -1,0 +1,10 @@
+# Everything is left out except what the Dockerfile copies, so that the local node_modules
+# and any stray secret never reach the build.
+*
+!package.json
+!package-lock.json
+!index.html
+!tsconfig.json
+!vite.config.ts
+!nginx.conf
+!src
