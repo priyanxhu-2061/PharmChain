@@ -92,5 +92,14 @@
     },
     "canonical": "{\"batchNo\":\"बैच-७\",\"expiryDate\":\"2028-01-31\",\"manufactureDate\":\"2026-02-01\",\"medicineCode\":\"PCM650\",\"scratchVerifier\":\"ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100\",\"unitId\":\"GEZDGNBVGY3TQOJQGEZDGNBVGY\"}",
     "sha256": "bb5753a875158adb9a21e224489a28eb14fec9b19df57a5d81f90aa709aaef8f"
+  },
+  {
+    "name": "shipment reason",
+    "record": {
+      "shipmentId": "a1b2c3d4-0000-4000-8000-000000000005",
+      "reason": "Seal broken on 3 packs; \"cold chain\" not kept."
+    },
+    "canonical": "{\"reason\":\"Seal broken on 3 packs; \\\"cold chain\\\" not kept.\",\"shipmentId\":\"a1b2c3d4-0000-4000-8000-000000000005\"}",
+    "sha256": "b6c542ace5233351759a47f6f8db7caa39483d180f3d75e95bc8619f0bb8bef7"
   }
 ]

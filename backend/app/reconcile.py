@@ -20,9 +20,25 @@ from sqlalchemy.orm import Session
 
 from app.core import security
 from app.core.db import get_engine
-from app.models import BlockchainTransaction, MedicineBatch, MedicineUnit, Organisation, Role
+from app.core.hashing import shipment_reason_hash
+from app.models import (
+    BlockchainTransaction,
+    MedicineBatch,
+    MedicineUnit,
+    Organisation,
+    Role,
+    Shipment,
+)
 from app.services import ledger
-from app.services.effects import REGISTER_BATCH, REGISTER_UNITS
+from app.services.effects import (
+    ACCEPT,
+    CANCEL,
+    DECIDED,
+    REGISTER_BATCH,
+    REGISTER_UNITS,
+    REJECT,
+    TRANSFER,
+)
 from app.services.gateway import GatewayClient, LedgerRefused, LedgerUnavailable
 
 # Younger rows may belong to requests that are still waiting for the gateway (at most 2 minutes).
@@ -105,12 +121,70 @@ def units_registered(session: Session, row: Row) -> Evidence | None:
     return on_ledger_with(unit.data_hash, "VerifyMedicine", {"unitId": unit.unit_code})
 
 
+def shipment_created(session: Session, row: Row) -> Evidence | None:
+    found = session.scalar(select(Shipment.id).where(Shipment.id == uuid.UUID(row.entity_id)))
+    if found is None:
+        return None
+    return Evidence(
+        "GetShipment",
+        {"shipmentId": row.entity_id},
+        happened=lambda said: isinstance(said, dict),
+        absent=lambda said: said == "NOT_FOUND",
+    )
+
+
+def shipment_decided(session: Session, row: Row) -> Evidence | None:
+    """For an acceptance, rejection or cancellation. NOT_FOUND says nothing: the shipment is on
+    the ledger, so a peer that does not have it is behind."""
+    shipment = session.execute(
+        select(Shipment.status, Shipment.decision_reason).where(
+            Shipment.id == uuid.UUID(row.entity_id)
+        )
+    ).one_or_none()
+    if shipment is None:
+        return None
+    args = {"shipmentId": row.entity_id}
+    if shipment.status != "OPEN":
+        # Decided by an earlier transaction, so this one cannot be on the ledger, whatever the
+        # ledger's status is called. A peer that shows it as open contradicts our record.
+        return Evidence(
+            "GetShipment",
+            args,
+            happened=lambda said: False,
+            absent=lambda said: isinstance(said, dict) and said["status"] != "OPEN",
+        )
+    status = DECIDED[row.function_name]
+    # Saved with the request. An acceptance has none, and no other decision can be saved while
+    # this one holds the units.
+    reason_hash = shipment.decision_reason and shipment_reason_hash(
+        uuid.UUID(row.entity_id), shipment.decision_reason
+    )
+
+    def happened(said: dict | str) -> bool:
+        return (
+            isinstance(said, dict)
+            and said["status"] == status
+            and (reason_hash is None or said["reasonHash"] == reason_hash)
+        )
+
+    return Evidence(
+        "GetShipment",
+        args,
+        happened=happened,
+        absent=lambda said: isinstance(said, dict) and not happened(said),
+    )
+
+
 # For each function (session, row) -> Evidence, or None if its business row is gone: then the
 # request has recorded a failure. The evidence must hold plain values, because no database
 # transaction is open while the gateways are asked. Approve and suspend: check_organisation.
 PROOFS: dict[str, Callable[..., Evidence | None]] = {
     REGISTER_BATCH: batch_registered,
     REGISTER_UNITS: units_registered,
+    TRANSFER: shipment_created,
+    ACCEPT: shipment_decided,
+    REJECT: shipment_decided,
+    CANCEL: shipment_decided,
 }
 
 

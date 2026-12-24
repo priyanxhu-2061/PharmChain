@@ -80,6 +80,9 @@ def test_the_role_stores_no_plain_password_and_has_no_special_power(role_engine,
         "SELECT verifier FROM scratch_verifiers",
         "UPDATE pepper_versions SET check_value = check_value",
         "DELETE FROM pepper_versions",
+        "UPDATE shipments SET to_org_id = to_org_id",
+        "UPDATE shipments SET note = note",
+        "UPDATE shipment_items SET unit_id = unit_id",
         "SELECT * FROM alembic_version",
     ],
 )
@@ -90,7 +93,8 @@ def test_the_role_cannot(role_engine, statement):
 
 
 def test_the_role_can_do_everything_the_application_does(role_engine, engine):
-    """Seed, login, users, medicines, batches, units, reconcile: a missing grant fails one."""
+    """Seed, login, users, medicines, batches, units, shipments, reconcile: a missing grant
+    fails one."""
     app = create_app()
     ledger = FakeLedger()
     app.state.gateway = ledger.client()
@@ -126,7 +130,26 @@ def test_the_role_can_do_everything_the_application_does(role_engine, engine):
     batch = client.post(BATCHES, json=body(medicine_id), headers=key())
     assert batch.status_code == 201
     units = f"{BATCHES}/{batch.json()['id']}/units"
-    assert client.post(units, json={"count": 2}, headers=key()).status_code == 201
+    made = client.post(units, json={"count": 2}, headers=key())
+    assert made.status_code == 201
+    receiver = browser(app)
+    email = "admin@distributor.medishield.example"
+    assert log_in(receiver, email, passwords[email]).status_code == 200
+    send = {"toMsp": "DistributorMSP", "unitCodes": made.json()["unitCodes"]}
+    # Rejected, shipped again, accepted; then a refused one, which is removed again.
+    first = client.post("/api/v1/shipments", json=send, headers=key())
+    assert first.status_code == 201
+    rejected = receiver.post(
+        f"/api/v1/shipments/{first.json()['id']}/reject", json={"reason": "r"}, headers=key()
+    )
+    assert rejected.status_code == 200
+    second = client.post("/api/v1/shipments", json=send, headers=key())
+    accept = f"/api/v1/shipments/{second.json()['id']}/accept"
+    assert receiver.post(accept, headers=key()).status_code == 200
+    assert receiver.get(f"/api/v1/shipments/{second.json()['id']}").status_code == 200
+    assert receiver.get("/api/v1/shipments").status_code == 200
+    ledger.answer = refusal(409, "NOT_OWNER")
+    assert client.post("/api/v1/shipments", json=send, headers=key()).status_code == 403
     ledger.answer = lambda call: (
         ledger.succeed(call) if call.operation == SIGN else refusal(409, "RECALLED")(call)
     )

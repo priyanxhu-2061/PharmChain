@@ -4,6 +4,7 @@ for every implementation."""
 import hashlib
 import json
 import unicodedata
+import uuid
 
 from app.models import Medicine, MedicineBatch, MedicineUnit
 
@@ -52,3 +53,8 @@ def unit_hash(unit: MedicineUnit, batch: MedicineBatch, medicine: Medicine, veri
             "scratchVerifier": verifier.hex(),
         }
     )
+
+
+def shipment_reason_hash(shipment_id: uuid.UUID, reason: str) -> str:
+    """What the ledger keeps of why a shipment was rejected or cancelled."""
+    return integrity_hash({"shipmentId": str(shipment_id), "reason": reason})

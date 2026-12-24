@@ -5,8 +5,8 @@ Design: `docs/superpowers/specs/2026-12-23-medishield-design.md`.
 
 | | |
 |---|---|
-| **Implemented** | The Fabric network and contract (Phase 2). Four gateways, the HTTP API with login and users, PostgreSQL, organisation approval and suspension, medicines and batches (Phase 3). Registering units and returning their signed labels (Phase 4, in progress): the code is there and tested against a stand-in gateway, but it answers `NO_LABEL_KEY` until a later step of this phase installs the manufacturer's label key. |
-| **Proposed, not implemented** | Shipments, sales, recalls and dashboards (the rest of Phase 4), consumer checks (Phase 5), clone detection (Phase 6) and its evaluation (Phase 7). There is no web page yet: the API is used with `curl` or its `/docs` page. |
+| **Implemented** | The Fabric network and contract (Phase 2). Four gateways, the HTTP API with login and users, PostgreSQL, organisation approval and suspension, medicines and batches (Phase 3). Registering units and returning their signed labels (Phase 4, in progress): the code is there and tested against a stand-in gateway, but it answers `NO_LABEL_KEY` until a later step of this phase installs the manufacturer's label key. Shipping units, and accepting, rejecting or cancelling a shipment (Phase 4): tested against a stand-in gateway only, because no unit can be registered on the running system yet. |
+| **Proposed, not implemented** | Sales, recalls, stock and history, and dashboards (the rest of Phase 4), consumer checks (Phase 5), clone detection (Phase 6) and its evaluation (Phase 7). There is no web page yet: the API is used with `curl` or its `/docs` page. |
 | **Future** | Outside the current plan, for example one API and database for each organisation, TLS between all services and more than one orderer. |
 
 What the ledger can show is whether a record still matches what was written,
@@ -184,6 +184,10 @@ changes a password, their own included, with `PATCH /api/v1/users/{id}` and
 | `GET, POST /medicines` | everyone reads; a manufacturer adds |
 | `GET, POST /batches`, `GET /batches/{id}` | a manufacturer, its own |
 | `POST /batches/{id}/units` with `{"count": 1 to 100}` | a manufacturer, its own |
+| `POST /shipments` with `{"toMsp": "...", "unitCodes": [1 to 100], "note": optional}` | a manufacturer or distributor, from its own stock |
+| `POST /shipments/{id}/accept`; `/reject` with `{"reason": "1 to 500 characters"}` | the receiver |
+| `POST /shipments/{id}/cancel` with `{"reason": "..."}` | the sender |
+| `GET /shipments?direction=in\|out&status=OPEN`, `GET /shipments/{id}` | sender and receiver; the regulator all |
 | `GET /health` | anyone |
 
 The manufacturer's label key is installed by a later step of this phase. Until then
@@ -198,6 +202,14 @@ key, this applies:
   instead, destroy them.
 - Units whose labels were lost stay registered and in the manufacturer's stock, and
   cannot be labelled later. Make new units.
+
+A shipment is `OPEN` until it is `ACCEPTED`, `REJECTED` or `CANCELLED`. The
+contract decides who may receive it and whether it may still be answered. The units
+stay the sender's until the receiver accepts. `"pending": true` means that a write
+about the shipment is not settled: it and its units still show their old state.
+Lists are newest first and take `limit` and `offset`. `direction` is for the sender
+and receiver; the regulator, who is neither, gets 400 for it. A reason is stored in
+PostgreSQL and only its hash on the ledger.
 
 ### What each container may read
 
@@ -348,6 +360,11 @@ Application:
   least one other do not hold it, and none does. If every peer that answers is
   behind, it can remove a batch that is committed on the ledger. A group of units is
   judged and removed in the same way, by looking for one of its units.
+- A manufacturer or distributor who knows another's unit code can learn that the
+  unit exists (`NOT_OWNER` instead of `NOT_FOUND`), and by trying to ship it holds
+  it until the ledger has refused. If that answer is lost, it stays held until
+  `reconcile`. The same is true of a party that answers a shipment already decided,
+  whose units may have moved on.
 - There is no password reset command. An admin can set new passwords for the
   users of their own organisation; if the only admin's password is lost, only
   `app.sh clean` helps.
@@ -410,6 +427,11 @@ was used with. Restore the original and run `bash app.sh up`.
 **409 `BATCH_NOT_READY`** when registering units. The batch itself is still `PENDING`:
 wait five minutes and run `bash app.sh reconcile`.
 
+**409 `CHANGE_PENDING`** on a write. An earlier change to one of the units is not
+settled: another request is still waiting for the ledger, or an answer was lost.
+Nothing was recorded, so the same key can be used again. Wait, and if it stays, run
+`bash app.sh reconcile` after five minutes.
+
 **409 `NO_LABEL_KEY`** when registering units. The manufacturer's gateway has no key to
 sign labels with, which is so until a later step of this phase. Nothing was recorded.
 
@@ -441,15 +463,18 @@ an empty log does not prove that it was not.
 
 **500 `OPERATOR_CHECK_NEEDED`.** `reconcile` recorded a write as failed, and Fabric
 committed it afterwards. **Do not send it again:** with a new key, a second batch,
-group of units or status change would be written.
+group of units, shipment or status change would be written.
 
 - The ledger holds the change. For a batch, that is its ID, manufacturer, hash and
-  expiry date; for each unit, its ID, batch, owner, status and hash.
+  expiry date; for each unit, its ID, batch, owner, status and hash; for a
+  shipment, its two organisations, units, status and reason hash.
 - The database has the transaction as `FAILED`, with the error code
   `OPERATOR_CHECK_NEEDED` and the ledger's transaction ID. A batch has been removed
   from it, so its batch number looks free. A group of units has been removed too,
   with the verifiers of its scratch codes, and its labels are not returned: these
-  units cannot be labelled. The audit log still shows the attempt.
+  units cannot be labelled. A new shipment has been removed too, and an acceptance,
+  rejection or cancellation was not applied, so stock still shows the units as
+  before. The audit log still shows the attempt.
 
 No command or API repairs this. Keep the request you sent, because the batch
 number and manufacture date are not on the ledger, and take both IDs from the API's

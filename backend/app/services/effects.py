@@ -14,12 +14,26 @@ from app.models import (
     BlockchainTransaction,
     MedicineBatch,
     MedicineUnit,
+    Organisation,
+    Role,
     ScratchVerifier,
+    Shipment,
+    ShipmentItem,
     UnitGroup,
 )
 
 REGISTER_BATCH = "RegisterMedicineBatch"
 REGISTER_UNITS = "RegisterMedicineUnits"
+TRANSFER = "TransferMedicine"
+ACCEPT = "AcceptShipment"
+REJECT = "RejectShipment"
+CANCEL = "CancelShipment"
+# The status a shipment has after each decision.
+DECIDED = {ACCEPT: "ACCEPTED", REJECT: "REJECTED", CANCEL: "CANCELLED"}
+# As the routes of chaincode/src/shipment.ts: what a unit becomes when this role accepts it, and
+# what it is again when this role's shipment is rejected or cancelled.
+ARRIVES = {"DISTRIBUTOR": "AT_DISTRIBUTOR", "PHARMACY": "AT_PHARMACY"}
+HOLDS = {"MANUFACTURER": "REGISTERED", "DISTRIBUTOR": "AT_DISTRIBUTOR"}
 
 Change = Callable[[Session, BlockchainTransaction], None]
 
@@ -60,10 +74,71 @@ def remove_units(session: Session, row: BlockchainTransaction) -> None:
     session.execute(delete(UnitGroup).where(UnitGroup.id == group_id))
 
 
+def follow(session: Session, row: BlockchainTransaction, **copies) -> None:
+    """The stock copies of the units that this transaction locked."""
+    session.execute(
+        update(MedicineUnit)
+        .where(MedicineUnit.pending_tx_id == row.id)
+        .values(synced_at=func.now(), **copies)
+    )
+
+
+def units_shipped(session: Session, row: BlockchainTransaction) -> None:
+    follow(session, row, status_cache="IN_TRANSIT")
+
+
+def remove_shipment(session: Session, row: BlockchainTransaction) -> None:
+    shipment_id = uuid.UUID(row.entity_id)
+    session.execute(delete(ShipmentItem).where(ShipmentItem.shipment_id == shipment_id))
+    session.execute(delete(Shipment).where(Shipment.id == shipment_id))
+
+
+def decide(session: Session, row: BlockchainTransaction) -> tuple[uuid.UUID, uuid.UUID]:
+    """Sets the shipment's new status. Returns its sender and its receiver."""
+    return session.execute(
+        update(Shipment)
+        .where(Shipment.id == uuid.UUID(row.entity_id))
+        .values(status=DECIDED[row.function_name], decided_at=func.now())
+        .returning(Shipment.from_org_id, Shipment.to_org_id)
+    ).one()
+
+
+def role_of(session: Session, organisation_id: uuid.UUID) -> str:
+    return session.scalar(
+        select(Role.name)
+        .join(Organisation, Organisation.role_id == Role.id)
+        .where(Organisation.id == organisation_id)
+    )
+
+
+def shipment_accepted(session: Session, row: BlockchainTransaction) -> None:
+    _, receiver = decide(session, row)
+    status = ARRIVES[role_of(session, receiver)]
+    follow(session, row, owner_id_cache=receiver, status_cache=status)
+
+
+def units_returned(session: Session, row: BlockchainTransaction) -> None:
+    sender, _ = decide(session, row)
+    follow(session, row, status_cache=HOLDS[role_of(session, sender)])
+
+
+def forget_reason(session: Session, row: BlockchainTransaction) -> None:
+    # Only while it is open: the reason of a decision made earlier stays.
+    session.execute(
+        update(Shipment)
+        .where(Shipment.id == uuid.UUID(row.entity_id), Shipment.status == "OPEN")
+        .values(decision_reason=None)
+    )
+
+
 # A function that is not here cannot be submitted.
 EFFECTS: dict[str, Effect] = {
     REGISTER_BATCH: Effect(on_committed=nothing, on_failed=remove_batch),
     REGISTER_UNITS: Effect(on_committed=units_registered, on_failed=remove_units),
+    TRANSFER: Effect(on_committed=units_shipped, on_failed=remove_shipment),
+    ACCEPT: Effect(on_committed=shipment_accepted, on_failed=nothing),
+    REJECT: Effect(on_committed=units_returned, on_failed=forget_reason),
+    CANCEL: Effect(on_committed=units_returned, on_failed=forget_reason),
     # The status of an organisation lives only on the ledger.
     "ApproveOrganisation": Effect(nothing, nothing),
     "SuspendOrganisation": Effect(nothing, nothing),

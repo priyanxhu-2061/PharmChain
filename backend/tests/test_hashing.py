@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from app.core.hashing import batch_hash, integrity_hash, unit_hash
+from app.core.hashing import batch_hash, integrity_hash, shipment_reason_hash, unit_hash
 from app.models import Medicine, MedicineBatch, MedicineUnit
 
 VECTORS_FILE = Path(__file__).parents[2] / "docs" / "hash-vectors.json"
@@ -74,3 +74,10 @@ def test_unit_hash_covers_exactly_the_listed_fields():
     unit = MedicineUnit(unit_code=vector["record"]["unitId"])
     verifier = bytes.fromhex(vector["record"]["scratchVerifier"])
     assert unit_hash(unit, batch, medicine, verifier) == vector["sha256"]
+
+
+def test_shipment_reason_hash_covers_exactly_the_listed_fields():
+    vector = next(v for v in VECTORS if v["name"] == "shipment reason")
+    record = vector["record"]
+    given = shipment_reason_hash(uuid.UUID(record["shipmentId"]), record["reason"])
+    assert given == vector["sha256"]

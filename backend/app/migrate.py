@@ -34,10 +34,15 @@ GRANTS = {
     # DELETE on these three: a group that the ledger refused is removed.
     "unit_groups": "SELECT, INSERT, DELETE",
     # UPDATE: only what follows the ledger, never the code or the hash.
-    "medicine_units": "SELECT, INSERT, DELETE, UPDATE (synced_at, pending_tx_id)",
+    "medicine_units": "SELECT, INSERT, DELETE,"
+    " UPDATE (synced_at, pending_tx_id, owner_id_cache, status_cache)",
     # No verifier is read or changed. Finding the rows to delete needs the column unit_id.
     "scratch_verifiers": "SELECT (unit_id), INSERT, DELETE",
     "pepper_versions": "SELECT, INSERT",
+    # DELETE on these two: a shipment that the ledger refused is removed. UPDATE: only the
+    # decision, never who sends what to whom.
+    "shipments": "SELECT, INSERT, DELETE, UPDATE (status, decided_at, decision_reason)",
+    "shipment_items": "SELECT, INSERT, DELETE",
 }
 
 

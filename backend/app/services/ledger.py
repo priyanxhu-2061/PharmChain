@@ -30,6 +30,7 @@ BACKEND = str(Path(__file__).parents[2])
 BATCH = "medicine_batch"
 ORGANISATION = "organisation"
 UNIT_GROUP = "unit_group"
+SHIPMENT = "shipment"
 # Every table with a pending_tx_id. settle() releases the rows of a transaction in all of them.
 LOCKED = (MedicineBatch, MedicineUnit)
 
