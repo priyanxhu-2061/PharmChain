@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the MediShield application on top of the Fabric network:
-# app.sh up [--no-build]|seed|reconcile|test|down|clean
+# app.sh up [--no-build]|seed|reconcile|test|test-ui|down|clean
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -269,6 +269,38 @@ run_tests() {
   uv run --locked pytest
 }
 
+# Browser tests (frontend/e2e) on the running application, as the admins of the four organisations.
+# UI_EMAIL_<ORGANISATION> names another admin than the first one. A password comes from
+# UI_PASSWORD_<ORGANISATION> or is asked for. The tests get it in their environment, never on a
+# command line.
+test_ui() {
+  local org email password
+  check_docker
+  [[ -n $(app_compose ps --status running --quiet web) ]] ||
+    fail "The application is not running. Run: bash app.sh up"
+  bash "$NETWORK_DIR/scripts/check-node.sh"
+  cd "$ROOT/frontend"
+  [[ -x node_modules/.bin/playwright ]] || fail "The packages of the pages are missing. Run: (cd frontend && npm ci)"
+  # CHROMIUM_PATH: another Chromium than the one that Playwright downloads.
+  node -e 'const { chromium } = require("@playwright/test");
+    process.exit(require("fs").existsSync(process.env.CHROMIUM_PATH || chromium.executablePath()) ? 0 : 1)' ||
+    fail "Chromium is missing. Run: (cd frontend && npx playwright install --with-deps chromium)"
+  for org in "${ORGS[@]}"; do
+    email="UI_EMAIL_${org^^}" password="UI_PASSWORD_${org^^}"
+    export "$email=${!email:-admin@$(org_domain "$org")}"
+    if [[ -z ${!password-} ]]; then
+      [[ -t 0 ]] || fail "$password is not set, and there is no terminal to ask for it."
+      IFS= read -rsp "Password of ${!email}: " "$password"
+      echo >&2
+      [[ -n ${!password} ]] || fail "No password was given."
+    fi
+    export "${password?}"
+  done
+  # With these set, Playwright would log what is typed.
+  unset DEBUG PWDEBUG
+  node_modules/.bin/playwright test
+}
+
 down() {
   check_docker
   # Removes the containers and the networks of the application. The keys, the database and
@@ -289,7 +321,7 @@ clean() {
 }
 
 usage() {
-  echo "usage: app.sh up [--no-build]|seed|reconcile|test|down|clean" >&2
+  echo "usage: app.sh up [--no-build]|seed|reconcile|test|test-ui|down|clean" >&2
   exit 2
 }
 
@@ -300,5 +332,6 @@ case "${1-}" in
     ;;
   seed | reconcile | down | clean) "$1" ;;
   test) run_tests ;;
+  test-ui) test_ui ;;
   *) usage ;;
 esac

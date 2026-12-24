@@ -5,6 +5,7 @@ import { type Reading, useReading } from '../../api/reading';
 import type { Write } from '../../api/useWrite';
 import { DataTable } from '../../components/DataTable';
 import { canSend, isBusy, SendButton, StepDialog, useStep } from '../../components/decisions';
+import { Email } from '../../components/Email';
 import { LeaveWarning, unsettled } from '../../components/LeaveWarning';
 import { PageTitle } from '../../components/PageTitle';
 import { RowAction } from '../../components/RowAction';
@@ -116,7 +117,7 @@ export function UsersPage() {
                         head: 'User',
                         cell: member => (
                             <>
-                                <p className="wrap-anywhere">{member.email}</p>
+                                <p className="wrap-anywhere"><Email address={member.email}/></p>
                                 {isOwn(member) && <p className="text-sm text-quiet">You</p>}
                                 <div className="mt-2 grid gap-3 sm:hidden">{state(member)}{buttons(member)}</div>
                             </>

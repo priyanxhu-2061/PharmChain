@@ -17,7 +17,7 @@ export function PackCodeForm({ button, startHere, onFound }: { button: string; s
                 onFound(code!);
             }
         }}>
-            <Field label="Pack code, or the text of its QR code" hint="Type the 26 letters and digits below the QR code, or use a hand scanner." error={errors.code}>
+            <Field label="Pack code, or the text of its QR code" hint="Type the 26 letters and digits beside the QR code, or use a hand scanner." error={errors.code}>
                 {props => (
                     <input {...props} className={`${props.className} font-mono text-[14.5px]`} autoComplete="off" autoCapitalize="characters" spellCheck={false} autoFocus={startHere}
                         value={text} onChange={event => setText(event.target.value)}/>

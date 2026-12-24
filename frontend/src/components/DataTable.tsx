@@ -46,7 +46,7 @@ export function DataTable<T>({ label, columns, rowKey, list, empty }: {
                         <thead>
                             <tr className="border-b border-line">
                                 {columns.map(({ head, headCell, notOnPhone }) => (
-                                    <th key={head} scope="col" className={`px-4 py-3 text-left text-sm font-medium whitespace-nowrap text-quiet ${notOnPhone ? 'max-sm:hidden' : ''}`}>
+                                    <th key={head} scope="col" className={`px-3 py-3 text-left text-sm font-medium whitespace-nowrap text-quiet sm:px-4 ${notOnPhone ? 'max-sm:hidden' : ''}`}>
                                         {headCell ?? head}
                                     </th>
                                 ))}
@@ -56,7 +56,7 @@ export function DataTable<T>({ label, columns, rowKey, list, empty }: {
                             {rows.map(row => (
                                 <tr key={rowKey(row)} className="border-b border-line-soft last:border-0">
                                     {columns.map(({ head, cell, mono, notOnPhone }) => (
-                                        <td key={head} className={`px-4 py-[15px] ${mono ? 'font-mono text-[14.5px]' : ''} ${notOnPhone ? 'max-sm:hidden' : ''}`}>{cell(row)}</td>
+                                        <td key={head} className={`px-3 py-[15px] sm:px-4 ${mono ? 'font-mono text-[14.5px]' : ''} ${notOnPhone ? 'max-sm:hidden' : ''}`}>{cell(row)}</td>
                                     ))}
                                 </tr>
                             ))}

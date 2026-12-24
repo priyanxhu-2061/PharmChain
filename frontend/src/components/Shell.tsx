@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 're
 import { NavLink, useNavigate } from 'react-router';
 import { pagesFor } from '../pages';
 import { ROLE_NAMES, useSession } from '../session/useSession';
+import { Email } from './Email';
 
 // Tailwind's "lg", where the drawer becomes a fixed column.
 const WIDE = 1024;
@@ -22,7 +23,7 @@ function MenuContent({ onChoice }: { onChoice?: () => void }) {
             </nav>
             <div className="mt-auto border-t border-line px-3 pt-3 text-sm text-quiet">
                 <p>{ROLE_NAMES[user.role]}</p>
-                <p className="break-words">{user.email}</p>
+                <p className="break-words"><Email address={user.email}/></p>
                 <button type="button" className="-ml-3 mt-1 flex min-h-11 cursor-pointer items-center gap-3 rounded-md px-3 text-base font-medium text-menu hover:bg-page"
                     onClick={() => {
                         onChoice?.();
