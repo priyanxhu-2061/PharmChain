@@ -208,7 +208,7 @@ def test_a_broken_constraint_gives_409_without_the_values(app, db, caplog, capfd
     response = TestClient(app, raise_server_exceptions=False).post("/test/duplicate")
     assert response.status_code == 409
     assert response.json() == {
-        "code": "CONFLICT",
+        "code": "ALREADY_USED",
         "message": "this conflicts with what is already stored",
     }
     assert "uq_users_email" in caplog.text

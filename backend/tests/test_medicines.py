@@ -63,7 +63,7 @@ def test_medicines_need_a_session(client):
 def test_the_same_code_twice_gives_409(maker, db):
     assert maker.post(MEDICINES, json=NEW).status_code == 201
     response = maker.post(MEDICINES, json=NEW | {"brandName": "Another"})
-    assert (response.status_code, response.json()["code"]) == (409, "CONFLICT")
+    assert (response.status_code, response.json()["code"]) == (409, "ALREADY_USED")
     assert db.scalars(select(Medicine.brand_name)).all() == ["Calmol"]
 
 

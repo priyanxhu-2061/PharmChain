@@ -57,11 +57,19 @@ def create_medicine(session: Session, actor: CurrentUser, new: MedicineCreate) -
 
 
 def shown_batch(
-    batch: MedicineBatch, status: str, tx_id: str | None, recall_status: str = "NONE"
+    batch: MedicineBatch,
+    medicine: Medicine,
+    manufacturer_msp: str,
+    status: str,
+    tx_id: str | None,
+    recall_status: str = "NONE",
 ) -> BatchOut:
     return BatchOut(
         id=batch.id,
         medicine_id=batch.medicine_id,
+        manufacturer_msp=manufacturer_msp,
+        medicine_code=medicine.code,
+        brand_name=medicine.brand_name,
         batch_no=batch.batch_no,
         manufacture_date=batch.manufacture_date,
         expiry_date=batch.expiry_date,
@@ -69,19 +77,24 @@ def shown_batch(
         status=status,
         tx_id=tx_id,
         recall_status=recall_status,
+        pending=batch.pending_tx_id is not None,
     )
 
 
-def own_batches(actor: CurrentUser):
-    """The manufacturer's batches, each with the state of its registration and of its recall."""
-    return (
+def readable_batches(actor: CurrentUser):
+    """The batches that exist for this user, with what is shown of each. The regulator reads
+    every batch, anyone else only those of their own organisation."""
+    query = (
         select(
             MedicineBatch,
+            Medicine,
+            Organisation.msp_id,
             BlockchainTransaction.status,
             BlockchainTransaction.tx_id,
             BATCH_RECALL_STATUS,
         )
         .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
+        .join(Organisation, Organisation.id == Medicine.manufacturer_id)
         .join(
             BlockchainTransaction,
             and_(
@@ -90,23 +103,28 @@ def own_batches(actor: CurrentUser):
                 BlockchainTransaction.function_name == REGISTER_BATCH,
             ),
         )
-        .where(Medicine.manufacturer_id == actor.organisation_id)
     )
+    if actor.role == "REGULATOR":
+        return query
+    return query.where(Medicine.manufacturer_id == actor.organisation_id)
 
 
-def list_batches(session: Session, actor: CurrentUser, limit: int, offset: int) -> list[BatchOut]:
+def list_batches(
+    session: Session, actor: CurrentUser, batch_no: str | None, limit: int, offset: int
+) -> list[BatchOut]:
+    query = readable_batches(actor)
+    if batch_no is not None:
+        # autoescape: "%" and "_" in the text stand for themselves.
+        query = query.where(MedicineBatch.batch_no.icontains(batch_no, autoescape=True))
     rows = session.execute(
-        own_batches(actor)
-        .order_by(MedicineBatch.batch_no, MedicineBatch.id)
-        .limit(limit)
-        .offset(offset)
+        query.order_by(MedicineBatch.batch_no, MedicineBatch.id).limit(limit).offset(offset)
     )
     return [shown_batch(*row) for row in rows]
 
 
 def get_batch(session: Session, actor: CurrentUser, batch_id: uuid.UUID) -> BatchOut:
-    row = session.execute(own_batches(actor).where(MedicineBatch.id == batch_id)).one_or_none()
-    # The same answer for no such batch and for another manufacturer's.
+    row = session.execute(readable_batches(actor).where(MedicineBatch.id == batch_id)).one_or_none()
+    # The same answer for no such batch and for one that this user may not see.
     if row is None:
         raise ApiError(404, "NOT_FOUND", "no such batch")
     return shown_batch(*row)
@@ -127,7 +145,7 @@ def create_batch(
         batch.data_hash = batch_hash(batch, medicine, actor.msp_id)
         session.add(batch)
         session.flush()  # a taken batch number is refused here
-        saved.append(shown_batch(batch, "PENDING", None))
+        saved.append(shown_batch(batch, medicine, actor.msp_id, "PENDING", None))
         return {
             "batchId": str(batch_id),
             "dataHash": batch.data_hash,
@@ -149,7 +167,9 @@ def create_batch(
     # The answer is made from what was saved, not read again: after a commit on Fabric, a
     # database that has stopped answering must not turn the answer into an error.
     if not outcome.replayed:
-        return saved[0].model_copy(update={"status": outcome.status, "tx_id": outcome.tx_id})
+        settled = {"status": outcome.status, "tx_id": outcome.tx_id}
+        # A settled registration holds the batch no longer.
+        return saved[0].model_copy(update=settled | {"pending": outcome.status == "PENDING"})
     # A repeated request.
     try:
         return get_batch(session, actor, uuid.UUID(outcome.entity_id))

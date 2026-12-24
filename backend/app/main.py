@@ -59,17 +59,24 @@ def check_pepper() -> None:
         log.warning("the pepper is not checked yet: the database does not answer")
 
 
+def new_app() -> FastAPI:
+    """The application with its title and routes, and nothing that needs a setting. app.openapi
+    describes this one."""
+    app = FastAPI(title="MediShield API")
+    routers = [auth, users, organisations, medicines, batches, units, shipments, sales, recalls]
+    for each in [router, *(module.router for module in routers)]:
+        app.include_router(each)
+    return app
+
+
 def create_app() -> FastAPI:
     # Read now, so that a missing setting stops the program at start and not at a request.
     get_engine()
     security.token_key()
     security.dummy_hash()  # made now, so that the first unknown email is not slower
     check_pepper()
-    app = FastAPI(title="MediShield API")
+    app = new_app()
     app.state.login_attempts = security.LoginAttempts()
     app.state.gateway = GatewayClient()
     add_error_handlers(app)
-    routers = [auth, users, organisations, medicines, batches, units, shipments, sales, recalls]
-    for each in [router, *(module.router for module in routers)]:
-        app.include_router(each)
     return app

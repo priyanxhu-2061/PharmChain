@@ -228,7 +228,8 @@ When you are done: `rm -rf "$work"`. That also deletes a label file you have mad
 | `GET, POST /users`, `PATCH /users/{id}` | an admin, for their own organisation |
 | `GET /organisations`; `POST /organisations/{id}/approve` or `/suspend` | everyone signed in; the regulator |
 | `GET, POST /medicines` | everyone reads; a manufacturer adds |
-| `GET, POST /batches`, `GET /batches/{id}` | a manufacturer, its own |
+| `GET /batches?batchNo=...`, `GET /batches/{id}` | a manufacturer its own; the regulator all |
+| `POST /batches` | a manufacturer |
 | `POST /batches/{id}/units` with `{"count": 1 to 100}` | a manufacturer, its own |
 | `POST /shipments` with `{"toMsp": "...", "unitCodes": [1 to 100], "note": optional}` | a manufacturer or distributor, from its own stock |
 | `POST /shipments/{id}/accept`; `/reject` with `{"reason": "1 to 500 characters"}` | the receiver |
@@ -311,9 +312,9 @@ is empty until the unit is on the ledger. Each row also has `batchId`, and
 `recalled`, which is `true` once an approval of a recall of that batch is settled.
 It says nothing of a recall that is only requested.
 
-To request a recall, a manufacturer takes the batch's ID from `GET /batches`. The
-regulator, who may not read that list, takes `batchId` from `GET /units`, so a batch
-without units is not listed for the regulator.
+To request a recall, the manufacturer or the regulator takes the batch's ID from
+`GET /batches`. `batchNo=...` keeps only the batches whose number contains that text, in
+any case.
 
 `GET /units/{code}/history` reads the ledger as your own organisation and lists
 every version of the unit, oldest first: transaction ID, time, owner, status and

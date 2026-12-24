@@ -25,7 +25,7 @@ from app.models import (
 )
 from app.schemas.units import HistoryEntryOut, HistoryOut, LabelOut, UnitGroupOut, UnitOut
 from app.services import ledger
-from app.services.catalogue import own_batches
+from app.services.catalogue import readable_batches
 from app.services.effects import ACCEPT, REGISTER_UNITS
 from app.services.gateway import GatewayClient, LedgerRefused, LedgerUnavailable
 from app.services.recalls import in_force
@@ -73,13 +73,11 @@ def checked_pepper(session: Session) -> bytes:
 def ready_batch(
     session: Session, actor: CurrentUser, batch_id: uuid.UUID
 ) -> tuple[MedicineBatch, Medicine]:
-    row = session.execute(
-        own_batches(actor).add_columns(Medicine).where(MedicineBatch.id == batch_id)
-    ).one_or_none()
+    row = session.execute(readable_batches(actor).where(MedicineBatch.id == batch_id)).one_or_none()
     # The same answer for no such batch and for another manufacturer's.
     if row is None:
         raise ApiError(404, "NOT_FOUND", "no such batch")
-    batch, status, _, _, medicine = row
+    batch, medicine, _, status, _, _ = row
     # Only its registration counts. Whether a recall forbids more units, the contract decides.
     if status != "COMMITTED":
         raise ApiError(409, "BATCH_NOT_READY", "the batch is not on the ledger yet")

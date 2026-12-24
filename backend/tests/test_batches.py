@@ -1,6 +1,7 @@
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 
 import httpx
 import jwt
@@ -88,6 +89,9 @@ def test_a_committed_batch_returns_201_and_the_ledger_got_the_hash_of_the_row(ma
     assert response.json() == {
         "id": str(batch.id),
         "medicineId": str(medicine.id),
+        "manufacturerMsp": "ManufacturerMSP",
+        "medicineCode": "PCM-500",
+        "brandName": "Calmol",
         "batchNo": "B-1",
         "manufactureDate": "2026-01-31",
         "expiryDate": "2028-01-31",
@@ -95,6 +99,7 @@ def test_a_committed_batch_returns_201_and_the_ledger_got_the_hash_of_the_row(ma
         "status": "COMMITTED",
         "txId": "tx-1",
         "recallStatus": "NONE",
+        "pending": False,
     }
     (call,) = ledger.calls
     assert (call.msp_id, call.operation) == ("ManufacturerMSP", "RegisterMedicineBatch")
@@ -195,6 +200,8 @@ def test_an_unknown_commit_returns_202_and_keeps_the_batch(maker, db, ledger, an
     response = register(maker)
     assert response.status_code == 202
     assert (response.json()["status"], response.json()["txId"]) == ("PENDING", tx_id)
+    assert response.json()["pending"] is True
+    assert maker.get(f"{BATCHES}/{response.json()['id']}").json() == response.json()
     (batch,), (row,) = rows(db)
     assert response.json()["id"] == str(batch.id)
     assert (row.status, row.tx_id, row.error_code) == ("PENDING", tx_id, None)
@@ -376,7 +383,7 @@ def test_a_batch_that_is_not_valid_is_refused(maker, db, ledger, change):
 def test_the_same_batch_number_twice_gives_409(maker, db, ledger):
     register(maker)
     response = register(maker)
-    assert (response.status_code, response.json()["code"]) == (409, "CONFLICT")
+    assert (response.status_code, response.json()["code"]) == (409, "ALREADY_USED")
     assert len(ledger.calls) == 1
     assert [len(each) for each in rows(db)] == [1, 1]
 
@@ -419,15 +426,118 @@ def test_the_batch_list_shows_the_ledger_state_and_comes_in_pages(maker, db, led
     assert maker.get(f"{BATCHES}?limit=101").status_code == 400
 
 
+@pytest.fixture
+def regulator(app, db):
+    make_user(db, "clerk@regulator.medishield.example", "RegulatorMSP", "REGULATOR")
+    client = browser(app)
+    log_in(client, "clerk@regulator.medishield.example")
+    return client
+
+
+def test_the_regulator_reads_every_manufacturers_batches(maker, rival, regulator, db):
+    own = register(maker, batchNo="A").json()
+    theirs = body(rival.medicine_id, "B")
+    # The rival has no gateway, so its batch is made by hand.
+    batch = MedicineBatch(
+        medicine_id=rival.medicine_id,
+        batch_no=theirs["batchNo"],
+        manufacture_date=date(2026, 1, 31),
+        expiry_date=date(2028, 1, 31),
+        data_hash="0" * 64,
+    )
+    db.add(batch)
+    db.flush()
+    db.add(
+        BlockchainTransaction(
+            function_name="RegisterMedicineBatch",
+            entity_type="medicine_batch",
+            entity_id=str(batch.id),
+            idempotency_key=uuid.uuid4(),
+            request_hash="0" * 64,
+            status="COMMITTED",
+        )
+    )
+    db.commit()
+    listed = regulator.get(BATCHES).json()
+    assert [
+        (each["batchNo"], each["manufacturerMsp"], each["medicineCode"]) for each in listed
+    ] == [
+        ("A", "ManufacturerMSP", "PCM-500"),
+        ("B", "RivalMSP", "RIVAL"),
+    ]
+    assert listed[0] == own
+    assert regulator.get(f"{BATCHES}/{own['id']}").json() == own
+    assert regulator.get(f"{BATCHES}/{batch.id}").json() == listed[1]
+    assert regulator.get(f"{BATCHES}/{uuid.uuid4()}").status_code == 404
+
+
+def test_the_regulator_makes_neither_batches_nor_units(maker, regulator, db, ledger):
+    batch_id = register(maker).json()["id"]
+    attempts = [
+        regulator.post(BATCHES, json=body(maker.medicine_id, "B-2"), headers=key()),
+        regulator.post(f"{BATCHES}/{batch_id}/units", json={"count": 1}, headers=key()),
+    ]
+    assert [(a.status_code, a.json()["code"]) for a in attempts] == [(403, "FORBIDDEN")] * 2
+    assert len(ledger.calls) == 1 and [len(each) for each in rows(db)] == [1, 1]
+
+
+@pytest.mark.parametrize(
+    "search, found",
+    [
+        ("_", ["AB_1"]),
+        ("%", ["AB%2"]),
+        ("/", ["AB/3"]),
+        ("ab", ["AB%2", "AB-4", "AB/3", "AB_1"]),
+        ("B-4", ["AB-4"]),
+        ("none", []),
+    ],
+)
+def test_batch_no_matches_a_part_in_any_case(maker, regulator, search, found):
+    for batch_no in ["AB_1", "AB%2", "AB/3", "AB-4"]:
+        register(maker, batchNo=batch_no)
+    for client in [maker, regulator]:
+        response = client.get(BATCHES, params={"batchNo": search})
+        assert response.status_code == 200
+        assert sorted(each["batchNo"] for each in response.json()) == found
+
+
+def test_batch_no_finds_no_other_manufacturers_batch(maker, rival):
+    register(maker)
+    assert rival.get(BATCHES, params={"batchNo": "B"}).json() == []
+
+
+def test_a_batch_no_that_no_batch_can_have_is_refused(maker):
+    # PostgreSQL cannot take a zero byte, and it must not count as our fault.
+    response = maker.get(BATCHES, params={"batchNo": "B\x00"})
+    assert (response.status_code, response.json()["code"]) == (400, "INVALID_INPUT")
+
+
+def test_a_batch_is_pending_while_a_recall_request_is_not_settled(maker, db, ledger):
+    batch_id = register(maker).json()["id"]
+    ledger.answer = refusal(504, "COMMIT_UNKNOWN")
+    asked = maker.post(
+        "/api/v1/recalls", json={"batchId": batch_id, "reason": "glass"}, headers=key()
+    )
+    assert asked.status_code == 202
+    batch = maker.get(f"{BATCHES}/{batch_id}").json()
+    # "status" is still that of the registration.
+    assert (batch["status"], batch["pending"]) == ("COMMITTED", True)
+    row = db.scalars(
+        select(BlockchainTransaction).where(BlockchainTransaction.status == "PENDING")
+    ).one()
+    assert service.settle(db, row.id, row.function_name, "COMMITTED")
+    batch = maker.get(f"{BATCHES}/{batch_id}").json()
+    assert (batch["recallStatus"], batch["pending"]) == ("REQUESTED", False)
+
+
 @pytest.mark.parametrize(
     "msp_id, role",
     [
-        ("RegulatorMSP", "REGULATOR"),
         ("DistributorMSP", "DISTRIBUTOR"),
         ("PharmacyMSP", "PHARMACY"),
     ],
 )
-def test_only_a_manufacturer_uses_batches(maker, app, db, ledger, msp_id, role):
+def test_distributors_and_pharmacies_use_no_batches(maker, app, db, ledger, msp_id, role):
     make_user(db, "other@medishield.example", msp_id, role)
     other = browser(app)
     log_in(other, "other@medishield.example")
