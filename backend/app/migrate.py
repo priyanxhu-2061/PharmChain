@@ -25,8 +25,9 @@ GRANTS = {
     "organisations": "SELECT, INSERT, UPDATE",
     "users": "SELECT, INSERT, UPDATE",
     "medicines": "SELECT, INSERT",
-    # DELETE: a batch that the ledger refused is removed.
-    "medicine_batches": "SELECT, INSERT, DELETE",
+    # DELETE: a batch that the ledger refused is removed. UPDATE: only the lock of
+    # services/ledger.py, never the record whose hash is on the ledger.
+    "medicine_batches": "SELECT, INSERT, DELETE, UPDATE (pending_tx_id)",
     "blockchain_transactions": "SELECT, INSERT, UPDATE",
     # Entries are added and read, never changed or removed.
     "audit_logs": "SELECT, INSERT",

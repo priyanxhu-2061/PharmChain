@@ -14,7 +14,7 @@ from app import migrate, reconcile, seed
 from app.core.config import get_settings
 from app.core.db import get_engine
 from app.main import create_app
-from app.models import AuditLog, Base, BlockchainTransaction, Medicine
+from app.models import AuditLog, Base, BlockchainTransaction, Medicine, MedicineBatch
 from app.services import ledger as service
 
 
@@ -77,6 +77,7 @@ def test_the_role_stores_no_plain_password_and_has_no_special_power(role_engine,
         "TRUNCATE audit_logs",
         "DELETE FROM users",
         "UPDATE medicines SET code = code",
+        "UPDATE medicine_batches SET data_hash = data_hash",
         "SELECT * FROM alembic_version",
     ],
 )
@@ -143,6 +144,12 @@ def test_the_role_can_do_everything_the_application_does(role_engine, engine):
         assert (row.status, row.error_code) == ("FAILED", "NOT_ON_LEDGER")
         service.mark_for_operator(session, row.id, "tx-found")
         assert row.error_code == "OPERATOR_CHECK_NEEDED"  # read again after the commit
+
+    # A batch locked for a change; every settled write above has released its own.
+    with Session(role_engine) as session:
+        batch_id = session.scalar(select(MedicineBatch.id))
+        row_id = session.scalar(select(BlockchainTransaction.id))
+        service.take(session, MedicineBatch, [batch_id], row_id)
 
     with Session(role_engine) as session:
         assert session.scalar(select(func.count()).select_from(AuditLog)) > 0

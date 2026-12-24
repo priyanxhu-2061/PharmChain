@@ -8,10 +8,10 @@ import hashlib
 import json
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.core import security
 from app.core.errors import ApiError
 from app.models import AuditLog, BlockchainTransaction, MedicineBatch
+from app.services.effects import EFFECTS
 from app.services.gateway import CommitUnknown, GatewayClient, LedgerRefused, LedgerUnavailable
 from app.services.users import CurrentUser
 
@@ -26,8 +27,8 @@ log = logging.getLogger(__name__)
 
 BATCH = "medicine_batch"
 ORGANISATION = "organisation"
-# The one operation whose business row goes when it fails.
-REGISTER_BATCH = "RegisterMedicineBatch"
+# Every table with a pending_tx_id. settle() releases the rows of a transaction in all of them.
+LOCKED = (MedicineBatch,)
 
 # The HTTP status of a failed write, worked out from its code alone, so that a repeated request
 # gets the same one as the first. The first four lines follow gateway/src/fabric.ts.
@@ -44,8 +45,10 @@ NOT_ON_LEDGER = "NOT_ON_LEDGER"
 # Fabric committed a transaction that our row, already FAILED, says did not happen.
 OPERATOR_CHECK_NEEDED = "OPERATOR_CHECK_NEEDED"
 MESSAGES = {
-    # The reconcile command's finding, not a refusal the request itself met.
-    NOT_ON_LEDGER: "the ledger did not hold this transaction when checked",
+    # The reconcile command's finding, not a refusal the request itself met. The ledger may hold
+    # it by now, and recording that may have failed (see submit), so no retry is suggested.
+    NOT_ON_LEDGER: "the ledger did not hold this transaction when checked; "
+    "ask an operator before sending it again",
     OPERATOR_CHECK_NEEDED: "the ledger holds this transaction but our record says it failed; "
     "an operator must check",
 }
@@ -67,6 +70,8 @@ class Outcome:
     entity_id: str
     status: str  # COMMITTED or PENDING; a failure is raised instead
     tx_id: str | None
+    # An earlier request with this key was first: this one saved nothing and sent nothing.
+    replayed: bool = False
 
 
 def by_key(session: Session, own_key: uuid.UUID) -> BlockchainTransaction | None:
@@ -86,21 +91,49 @@ def stored_key(actor: CurrentUser, key: uuid.UUID) -> uuid.UUID:
 
 def raise_if_failed(row: BlockchainTransaction) -> None:
     if row.status == "FAILED":
-        message = MESSAGES.get(row.error_code, FAILED_MESSAGE)
-        # Sending it again is for the operator to decide, so no retry is suggested.
-        if row.error_code != OPERATOR_CHECK_NEEDED:
-            message += NEW_KEY
-        raise failure(row.error_code, message)
+        # For the codes in MESSAGES, sending it again is for an operator to decide.
+        raise failure(row.error_code, MESSAGES.get(row.error_code, FAILED_MESSAGE + NEW_KEY))
 
 
-def recorded(row: BlockchainTransaction, request_hash: str) -> Outcome:
-    """What a repeated request is told."""
-    if row.request_hash != request_hash:
+def hash_of(operation: str, request: dict) -> str:
+    text = json.dumps([operation, request], sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def known(
+    session: Session, actor: CurrentUser, *, key: uuid.UUID, operation: str, request: dict
+) -> Outcome | None:
+    """What a repeated request is told, or None for a new key. Sends nothing. Raises, as submit()
+    does, if the first request failed or was another one."""
+    row = by_key(session, stored_key(actor, key))
+    if row is None:
+        return None
+    if row.request_hash != hash_of(operation, request):
         raise ApiError(
             409, "IDEMPOTENCY_MISMATCH", "this Idempotency-Key was used for another request"
         )
     raise_if_failed(row)
-    return Outcome(row.entity_id, row.status, row.tx_id)
+    return Outcome(row.entity_id, row.status, row.tx_id, replayed=True)
+
+
+def take(session: Session, table: type, ids: Collection[uuid.UUID], row_id: uuid.UUID) -> None:
+    """Locks these rows for one ledger write until settle() releases them. For use in prepare():
+    a refusal there undoes the whole request, so its key stays free. "table" is one of LOCKED.
+    """
+    # Waits for a request that is taking the same rows, then sees that they are gone. In ID
+    # order, so that two requests never wait for each other. key_share: a new row that only
+    # refers to one of these need not wait.
+    free = session.scalars(
+        select(table.id)
+        .where(table.id.in_(ids), table.pending_tx_id.is_(None))
+        .order_by(table.id)
+        .with_for_update(key_share=True)
+    ).all()
+    if len(free) != len(set(ids)):
+        raise ApiError(
+            409, "CHANGE_PENDING", "an earlier change is not settled yet; try again later"
+        )
+    session.execute(update(table).where(table.id.in_(free)).values(pending_tx_id=row_id))
 
 
 def settle(
@@ -112,27 +145,43 @@ def settle(
     tx_id: str | None = None,
     error_code: str | None = None,
 ) -> bool:
-    """Records an outcome and commits. False if the row was not PENDING any more: the request
-    and the reconcile command must not overwrite each other."""
+    """Records an outcome with its effect, releases what the write had locked, and commits. False
+    if the row was not PENDING any more: the request and the reconcile command must not
+    overwrite each other. With the status PENDING only a transaction ID is recorded."""
     values = {"status": status, "error_code": error_code}
     if tx_id:
         values["tx_id"] = tx_id
-    changed = session.scalar(
+    row = session.scalar(
         update(BlockchainTransaction)
         .where(BlockchainTransaction.id == row_id, BlockchainTransaction.status == "PENDING")
         .values(**values)
-        .returning(BlockchainTransaction.id)
+        .returning(BlockchainTransaction),
+        execution_options={"populate_existing": True},
     )
-    # A batch that is not on the ledger goes, so that its number can be used again. In the same
-    # database transaction: never a FAILED row with its batch still there.
-    if changed and status == "FAILED" and function_name == REGISTER_BATCH:
-        session.execute(delete(MedicineBatch).where(MedicineBatch.id == uuid.UUID(entity_id)))
+    if row is not None and status != "PENDING":
+        for table in LOCKED:
+            # In ID order, as in take(), before anything changes them.
+            session.execute(
+                select(table.id)
+                .where(table.pending_tx_id == row_id)
+                .order_by(table.id)
+                .with_for_update(key_share=True)
+            )
+        effect = EFFECTS.get(function_name)
+        if effect:
+            (effect.on_committed if status == "COMMITTED" else effect.on_failed)(session, row)
+        for table in LOCKED:
+            session.execute(
+                update(table).where(table.pending_tx_id == row_id).values(pending_tx_id=None)
+            )
     session.commit()
-    return changed is not None
+    return row is not None
 
 
 def mark_for_operator(session: Session, row_id: uuid.UUID, tx_id: str) -> None:
-    """The one correction of a settled row, so that a repeated request is warned too."""
+    """The one correction of a settled row, so that a repeated request is warned too. The effect
+    of a failure has run and its rows are released; that is not undone here, because they may
+    have changed since."""
     session.execute(
         update(BlockchainTransaction)
         .where(
@@ -156,20 +205,23 @@ def submit(
     entity_type: str,
     entity_id: str,
     action: str,
-    prepare: Callable[[], dict],
+    prepare: Callable[[uuid.UUID], dict],
 ) -> Outcome:
     """Sends one write to the ledger, once for each key.
 
-    prepare() adds the business row to the session, if there is one, and returns the arguments
-    of the contract function. It runs only for a new key.
+    prepare() gets the ID of the row in blockchain_transactions. It adds the business rows to the
+    session, takes what the write changes, and returns the arguments of the contract function.
+    It runs only for a new key.
     """
-    own_key = stored_key(actor, key)
-    text = json.dumps([operation, request], sort_keys=True, separators=(",", ":"))
-    request_hash = hashlib.sha256(text.encode()).hexdigest()
+    if operation not in EFFECTS:
+        raise LookupError(f"{operation} has no entry in EFFECTS")
 
-    row = by_key(session, own_key)
-    if row is not None:
-        return recorded(row, request_hash)
+    def repeated() -> Outcome | None:
+        return known(session, actor, key=key, operation=operation, request=request)
+
+    if outcome := repeated():
+        return outcome
+    own_key = stored_key(actor, key)
     # Another request may have saved the key since. Then this waits for it and inserts nothing.
     row_id = session.scalar(
         insert(BlockchainTransaction)
@@ -178,15 +230,15 @@ def submit(
             entity_type=entity_type,
             entity_id=entity_id,
             idempotency_key=own_key,
-            request_hash=request_hash,
+            request_hash=hash_of(operation, request),
             status="PENDING",
         )
         .on_conflict_do_nothing(index_elements=["idempotency_key"])
         .returning(BlockchainTransaction.id)
     )
     if row_id is None:
-        return recorded(by_key(session, own_key), request_hash)
-    args = prepare()
+        return repeated()
+    args = prepare(row_id)
     session.add(
         AuditLog(user_id=actor.id, action=action, entity_type=entity_type, entity_id=entity_id)
     )
@@ -224,10 +276,14 @@ def submit(
                     log.error("transaction %s not marked: %s", row_id, type(fault).__name__)
                     session.rollback()
                 raise failure(OPERATOR_CHECK_NEEDED, MESSAGES[OPERATOR_CHECK_NEEDED])
-            return recorded(row, request_hash)
-    except SQLAlchemyError as fault:
-        # The row stays PENDING for the reconcile command. After a commit on Fabric the caller
-        # must not hear of a failure, so the answer is "pending".
+            raise_if_failed(row)
+            return Outcome(row.entity_id, row.status, row.tx_id)
+    except ApiError:
+        raise
+    except Exception as fault:
+        # A lost database, or a bug in an effect. The row stays PENDING for the reconcile
+        # command. After a commit on Fabric the caller must not hear of a failure, so the
+        # answer is "pending".
         log.error("outcome of transaction %s not recorded: %s", row_id, type(fault).__name__)
         session.rollback()
         if status == "COMMITTED":

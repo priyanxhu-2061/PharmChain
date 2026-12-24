@@ -35,3 +35,7 @@ class MedicineBatch(UuidKey, Base):
     manufacture_date: Mapped[date]
     expiry_date: Mapped[date] = mapped_column(index=True)
     data_hash: Mapped[str] = mapped_column(CHAR(64))
+    # The ledger write that is changing this batch and is not settled yet (services/ledger.py).
+    pending_tx_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("blockchain_transactions.id"), index=True
+    )

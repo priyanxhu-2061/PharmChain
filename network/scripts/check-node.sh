@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stops with advice unless "node" and "npm" are Linux programs and Node is at least 22.12.
+# Stops with advice unless "node" and "npm" are Linux programs and Node is at least 22.13.
 # In WSL the Windows ones are on the PATH too, under /mnt/, and building with them
 # fails in confusing ways. Called by deploy.sh and chaincode/package.sh.
 set -euo pipefail
@@ -22,4 +22,4 @@ done
 read -r platform version <<<"$(node -p 'process.platform + " " + process.versions.node')"
 [[ $platform == linux ]] || stop "node is a Windows or other non-Linux build ($platform)."
 IFS=. read -r major minor _ <<<"$version"
-((major > 22 || (major == 22 && minor >= 12))) || stop "node $version is too old: 22.12 or newer is needed."
+((major > 22 || (major == 22 && minor >= 13))) || stop "node $version is too old: 22.13 or newer is needed."

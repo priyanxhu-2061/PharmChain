@@ -165,10 +165,11 @@ curl --noproxy '*' -sS -H @"$work/session.txt" http://127.0.0.1:8000/api/v1/orga
 A token lasts 15 minutes; log in again after that. Every change needs the
 `X-CSRF-Token` header, and a write to the ledger also needs a header
 `Idempotency-Key` with a new UUID. Send the same key again only when no answer
-arrived, or after a 202: the API then does not send the write a second time. After
-an error answer, use a new key, because a recorded failure is repeated for every
-later request with its key. The one exception is `OPERATOR_CHECK_NEEDED`: do not
-send that write again (see "Likely errors"). An admin
+arrived, after a 202, or after a 503 `DATABASE_UNAVAILABLE`: the API then does not
+send the write a second time. After any other error answer, use a new key, because a
+recorded failure is repeated for every later request with its key. Two errors are
+exceptions, `OPERATOR_CHECK_NEEDED` and `NOT_ON_LEDGER`: do not send that write again
+before you have read "Likely errors". An admin
 changes a password, their own included, with `PATCH /api/v1/users/{id}` and
 `{"password": "at least 12 characters"}`; their ID is in the answer to
 `/api/v1/auth/me`. When you are done: `rm -rf "$work"`.
@@ -327,10 +328,9 @@ Application:
   no row in the database.
 - A transaction has no expiry. After a long orderer outage, one that was given up
   on could still be committed.
-- `reconcile` removes a batch when two peers do not hold it: the regulator's, and
-  the manufacturer's or, if the manufacturer may not read, the distributor's or
-  pharmacy's. If both are behind, it can remove a batch that is committed on the
-  ledger.
+- `reconcile` asks all four peers. It removes a batch when the regulator's and at
+  least one other do not hold it, and none does. If every peer that answers is
+  behind, it can remove a batch that is committed on the ledger.
 - There is no password reset command. An admin can set new passwords for the
   users of their own organisation; if the only admin's password is lost, only
   `app.sh clean` helps.
@@ -401,6 +401,16 @@ send the write again with a new `Idempotency-Key`.
 minutes and run `bash app.sh reconcile`. A stopped orderer also gives this answer,
 not 503; `network.sh up` starts it.
 
+**503 `DATABASE_UNAVAILABLE`.** The API cannot reach PostgreSQL. Run
+`bash app.sh up`, then send the write again with the **same** `Idempotency-Key`: the
+first request may have been saved before the connection was lost, and a new key could
+write it twice.
+
+**409 `NOT_ON_LEDGER`** when a key is repeated. `reconcile` did not find the write on
+the ledger and recorded it as failed. Fabric may still have committed it afterwards,
+so look first for its transaction in the API's log, with the command below. If
+nothing is listed there, send the write again with a new key.
+
 **500 `OPERATOR_CHECK_NEEDED`.** `reconcile` recorded a write as failed, and Fabric
 committed it afterwards. **Do not send it again:** with a new key, a second batch
 or status change would be written.
@@ -416,7 +426,7 @@ number and manufacture date are not on the ledger, and take both IDs from the AP
 log to whoever maintains the database:
 `docker logs medishield-app-api-1 2>&1 | grep 'FAILED here'`. If the log also says
 `not marked`, the database still shows `NOT_ON_LEDGER` for this transaction; the
-log is then right.
+log is then right, and a repeated key gives 409 `NOT_ON_LEDGER`.
 
 **`network.sh clean` leaves the network `medishield` behind** (`Resource is still
 in use`), because the gateways are attached. Run `bash app.sh down` first.

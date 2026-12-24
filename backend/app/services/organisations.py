@@ -72,7 +72,7 @@ def change_status(
         entity_id=str(organisation_id),
         action=f"organisation.{action}",
         # No business row: the status lives only on the ledger.
-        prepare=lambda: {"mspId": msp_id},
+        prepare=lambda row_id: {"mspId": msp_id},
     )
     return StatusChangeOut(
         organisation_id=organisation_id, status=outcome.status, tx_id=outcome.tx_id

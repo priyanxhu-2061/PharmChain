@@ -184,12 +184,63 @@ def test_every_foreign_key_has_an_index(engine):
     """)
     with engine.connect() as connection:
         keys = dict(connection.execute(query).all())
-    assert len(keys) == 5  # so that the check cannot pass by finding nothing
+    assert len(keys) == 6  # so that the check cannot pass by finding nothing
     assert [name for name, indexed in keys.items() if not indexed] == []
+
+
+def test_a_batch_names_only_a_transaction_that_exists(db):
+    of = add(db, medicine(db, organisation(db)))
+    row = add(db, transaction())
+    add(db, batch(of, pending_tx_id=row.id))
+    refused(
+        db,
+        batch(of, batch_no="B2", pending_tx_id=uuid.uuid4()),
+        "fk_medicine_batches_pending_tx_id",
+    )
+
+
+def test_transactions_are_found_by_entity(engine):
+    indexes = inspect(engine).get_indexes("blockchain_transactions")
+    assert ["entity_id"] in [each["column_names"] for each in indexes]
 
 
 def test_models_and_migration_agree(engine, alembic_config):
     command.check(alembic_config)  # raises if "alembic revision" would find a difference
+
+
+def test_the_migration_keeps_the_batches_that_are_there(engine, alembic_config):
+    """From the Phase 3 schema, with rows in it, up and down again."""
+    names = "id, medicine_id, batch_no, manufacture_date, expiry_date, data_hash"
+    query = text(f"SELECT {names} FROM medicine_batches")
+    command.downgrade(alembic_config, "0001")
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text(f"""
+                WITH org AS (
+                    INSERT INTO organisations
+                        (id, name, role_id, msp_id, licence_no, address, contact_email)
+                    VALUES (gen_random_uuid(), 'n', 2, 'KeptMSP', 'l', 'a', 'c') RETURNING id
+                ), made AS (
+                    INSERT INTO medicines
+                    SELECT gen_random_uuid(), id, 'c', 'b', 'g', 's', 'd' FROM org RETURNING id
+                )
+                INSERT INTO medicine_batches ({names})
+                SELECT gen_random_uuid(), id, 'B', '2026-01-01', '2028-01-01', repeat('0', 64)
+                FROM made""")
+            )
+            before = connection.execute(query).all()
+        command.upgrade(alembic_config, "head")
+        with engine.connect() as connection:
+            assert len(before) == 1 and connection.execute(query).all() == before
+            assert connection.scalar(text("SELECT pending_tx_id FROM medicine_batches")) is None
+        command.downgrade(alembic_config, "0001")
+        with engine.connect() as connection:
+            assert connection.execute(query).all() == before
+    finally:
+        command.upgrade(alembic_config, "head")
+        with engine.begin() as connection:
+            connection.execute(text("TRUNCATE organisations CASCADE"))
 
 
 def test_downgrade_removes_everything_and_upgrade_restores_it(engine, alembic_config):

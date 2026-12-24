@@ -43,7 +43,6 @@ edited_medicine=""
 # The distributor's ID while it may be suspended, and a row made PENDING on purpose.
 suspended=""
 pending_row=""
-run_start=""
 test_users=()
 brand="API test brand"
 
@@ -55,13 +54,17 @@ restore_brand() {
 }
 
 # Approves the distributor again after a failed check. A change left PENDING within 5 minutes
-# of another can never be settled by reconcile, so this run's own such rows are removed.
+# of another can never be settled by reconcile, so this run's own such rows are removed: those
+# whose audit entry, saved in the same database transaction, names this run's regulator.
 approve_again() {
   call reg POST "/organisations/$suspended/approve" >/dev/null || true
   [[ $(status_of DistributorMSP) == APPROVED ]] ||
     { echo "FAIL: the distributor is not approved again: approve it as the regulator" >&2; return 1; }
-  sql "DELETE FROM blockchain_transactions WHERE status = 'PENDING' AND entity_id = '$suspended'
-    AND created_at >= '$run_start' RETURNING 'removed the unsettled test transaction ' || id" >&2
+  sql "DELETE FROM blockchain_transactions t USING audit_logs a, users u
+    WHERE t.status = 'PENDING' AND t.entity_id = '$suspended'
+      AND a.entity_id = t.entity_id AND a.created_at = t.created_at
+      AND u.id = a.user_id AND u.email = '$reg_email'
+    RETURNING 'removed the unsettled test transaction ' || t.id" >&2
 }
 
 # Through the application's own code. Test users cannot be deleted: the audit log names them.
@@ -497,7 +500,6 @@ mfr_password=$(openssl rand -hex 16)
 pha_password=$(openssl rand -hex 16)
 # Noted before they are made, so that an interruption cannot leave an active admin behind.
 test_users=("$mfr_email" "$pha_email" "$reg_email")
-run_start=$(sql "SELECT now()")
 printf '%s\n' "$mfr_password" "$pha_password" "$reg_password" | docker exec -i "$api" python -c '
 import sys
 from sqlalchemy import select

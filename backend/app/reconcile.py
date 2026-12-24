@@ -10,6 +10,8 @@ as any organisation.
 """
 
 import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import timedelta
 
 from sqlalchemy import Row, func, select
@@ -18,8 +20,9 @@ from sqlalchemy.orm import Session
 
 from app.core import security
 from app.core.db import get_engine
-from app.models import BlockchainTransaction, Medicine, MedicineBatch, Organisation, Role
+from app.models import BlockchainTransaction, MedicineBatch, Organisation, Role
 from app.services import ledger
+from app.services.effects import REGISTER_BATCH
 from app.services.gateway import GatewayClient, LedgerRefused, LedgerUnavailable
 
 # Younger rows may belong to requests that are still waiting for the gateway (at most 2 minutes).
@@ -54,43 +57,77 @@ def answer_of(gateway: GatewayClient, account: Row, operation: str, args: dict) 
         return "UNREACHABLE"
 
 
-def check_batch(session: Session, gateway: GatewayClient, row: Row) -> str | None:
+@dataclass(frozen=True)
+class Evidence:
+    """What to ask every gateway about one write, and how to judge each answer.
+
+    An answer is a dict, the record that this gateway's peer holds, or a str, the reason it gave
+    none: the code of a refusal, such as "NOT_FOUND", or "UNREACHABLE".
+    happened(answer): it shows the change. absent(answer): it shows that there was no change.
+    A dict that is neither contradicts our record. A str that is neither says nothing.
+    """
+
+    operation: str
+    args: dict
+    happened: Callable[[dict | str], bool]
+    absent: Callable[[dict | str], bool]
+
+
+def batch_registered(session: Session, row: Row) -> Evidence | None:
+    data_hash = session.scalar(
+        select(MedicineBatch.data_hash).where(MedicineBatch.id == uuid.UUID(row.entity_id))
+    )
+    if data_hash is None:
+        return None
+    return Evidence(
+        "GetBatch",
+        {"batchId": row.entity_id},
+        happened=lambda said: isinstance(said, dict) and said["dataHash"] == data_hash,
+        absent=lambda said: said == "NOT_FOUND",
+    )
+
+
+# For each function (session, row) -> Evidence, or None if its business row is gone: then the
+# request has recorded a failure. The evidence must hold plain values, because no database
+# transaction is open while the gateways are asked. Approve and suspend: check_organisation.
+PROOFS: dict[str, Callable[..., Evidence | None]] = {REGISTER_BATCH: batch_registered}
+
+
+def check_proof(session: Session, gateway: GatewayClient, row: Row) -> str | None:
     """Returns COMMITTED or FAILED, or None if there is nothing left to settle."""
-    batch = session.execute(
-        select(MedicineBatch.data_hash, Medicine.manufacturer_id)
-        .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
-        .where(MedicineBatch.id == uuid.UUID(row.entity_id))
-    ).one_or_none()
-    if batch is None:
-        return None  # the request has recorded a failure and removed it
-    maker = session.execute(accounts().where(Organisation.id == batch.manufacturer_id)).one()
-    regulator = session.execute(accounts().where(Role.name == "REGULATOR")).one()
-    witnesses = session.execute(
-        accounts().where(Role.name.in_(("DISTRIBUTOR", "PHARMACY"))).order_by(Role.name)
+    evidence = PROOFS[row.function_name](session, row)
+    if evidence is None:
+        return None
+    # The manufacturer's first, then in the order of the roles.
+    everyone = session.execute(
+        accounts().order_by(Role.name != "MANUFACTURER", Role.id, Organisation.msp_id)
     ).all()
     session.rollback()  # no transaction while the gateways are asked
 
-    # Both are asked: one peer may be behind, and a batch removed wrongly cannot be brought back.
-    args = {"batchId": row.entity_id}
-    said_maker = answer_of(gateway, maker, "GetBatch", args)
-    said_regulator = answer_of(gateway, regulator, "GetBatch", args)
-    # A suspended manufacturer may not read, so the distributor and the pharmacy are asked too.
-    others = []
-    if said_maker == "ORG_NOT_APPROVED":
-        others = [answer_of(gateway, account, "GetBatch", args) for account in witnesses]
-    answers = [said_maker, said_regulator, *others]
-    found = [said for said in answers if isinstance(said, dict)]
-    if any(said["dataHash"] != batch.data_hash for said in found):
-        raise Unsettled("MISMATCH, the ledger holds another hash. Nothing was changed.")
-    if found:
+    # All are asked before any answer is judged: one peer may be behind, one may not be allowed
+    # to read, and what is removed wrongly cannot be brought back.
+    answers = [
+        (account, answer_of(gateway, account, evidence.operation, evidence.args))
+        for account in everyone
+    ]
+    happened = [said for _, said in answers if evidence.happened(said)]
+    absent = [account.role for account, said in answers if evidence.absent(said)]
+    if any(
+        isinstance(said, dict) and not evidence.happened(said) and not evidence.absent(said)
+        for _, said in answers
+    ):
+        raise Unsettled("MISMATCH, the ledger holds other data. Nothing was changed.")
+    if happened:
         return "COMMITTED"
-    # Two peers must miss it: the regulator's alone may be behind.
-    if said_regulator == "NOT_FOUND" and (said_maker == "NOT_FOUND" or "NOT_FOUND" in others):
+    # Two peers must agree: the regulator's alone may be behind.
+    if "REGULATOR" in absent and len(absent) > 1:
         return "FAILED"
-    reason = f"the manufacturer's gateway: {said_maker}, the regulator's: {said_regulator}"
-    if others:
-        reason += f", the distributor's and pharmacy's: {', '.join(others)}"
-    raise Unsettled(reason)
+    raise Unsettled(
+        "; ".join(
+            f"{account.msp_id}: {said if isinstance(said, str) else 'no change'}"
+            for account, said in answers
+        )
+    )
 
 
 def check_organisation(session: Session, gateway: GatewayClient, row: Row) -> str:
@@ -119,6 +156,7 @@ def check_organisation(session: Session, gateway: GatewayClient, row: Row) -> st
         select(
             BlockchainTransaction.function_name,
             BlockchainTransaction.status,
+            BlockchainTransaction.error_code,
             BlockchainTransaction.created_at,
         )
         .where(
@@ -129,8 +167,12 @@ def check_organisation(session: Session, gateway: GatewayClient, row: Row) -> st
         )
         .order_by(BlockchainTransaction.created_at)
     ).all()
-    if any(other.status == "PENDING" for other in others):
-        raise Unsettled("another change for this organisation is pending too")
+    # The ledger holds a change marked for an operator, and nobody knows since when.
+    if any(
+        other.status == "PENDING" or other.error_code == ledger.OPERATOR_CHECK_NEEDED
+        for other in others
+    ):
+        raise Unsettled("another change for this organisation is not settled either")
     committed = [other for other in others if other.status == "COMMITTED"]
     # Requests made close together may have overlapped, and "created_at" is the order of the
     # requests, not of the ledger.
@@ -185,8 +227,8 @@ def old_pending(session: Session) -> list[Row]:
 
 def settle_row(session: Session, gateway: GatewayClient, row: Row) -> str:
     """Returns what was done."""
-    if row.function_name == ledger.REGISTER_BATCH:
-        outcome = check_batch(session, gateway, row)
+    if row.function_name in PROOFS:
+        outcome = check_proof(session, gateway, row)
     elif row.function_name in EXPECTED:
         outcome = check_organisation(session, gateway, row)
     else:
