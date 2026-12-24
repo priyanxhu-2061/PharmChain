@@ -241,7 +241,7 @@ When you are done: `rm -rf "$work"`. That also deletes a label file you have mad
 | `POST /shipments/{id}/cancel` with `{"reason": "..."}` | the sender |
 | `GET /shipments?direction=in\|out&status=OPEN`, `GET /shipments/{id}` | sender and receiver; the regulator all |
 | `POST /sales` with `{"unitCode": "..."}`, `GET /sales` | a pharmacy, its own stock and sales |
-| `GET /units?batch_id=...&status=SOLD` | a manufacturer, distributor or pharmacy its own stock; the regulator all |
+| `GET /units?batch_id=...&status=SOLD`, `GET /units?unit_code=...` | a manufacturer, distributor or pharmacy its own stock; the regulator all |
 | `GET /units/{code}/history` | who holds the unit; the regulator |
 | `POST /recalls` with `{"batchId": "...", "reason": "1 to 500 characters"}` | the batch's manufacturer; the regulator |
 | `POST /recalls/{id}/approve` (no body); `/reject` with `{"reason": "..."}` | the regulator |
@@ -310,9 +310,10 @@ unit has at most one sale. A second one is refused by the contract with 409
 
 `GET /units` answers from the API's copies, so it works while the ledger does not.
 Each row names the owner (`ownerMsp`), since the regulator sees every organisation's.
-`status` takes one of the states above, and `limit` and `offset` page the list,
-which is ordered by unit code. `"pending": true` means that a write about the unit
-is not settled; `syncedAt` is when its status last followed a committed change, and
+`status` takes one of the states above. `unit_code` finds one unit by its whole code,
+and gives an empty list if your organisation does not hold it. `limit` and `offset`
+page the list, which is ordered by unit code. `"pending": true` means that a write
+about the unit is not settled; `syncedAt` is when its status last followed a committed change, and
 is empty until the unit is on the ledger. Each row also has `batchId`, and
 `recalled`, which is `true` once an approval of a recall of that batch is settled.
 It says nothing of a recall that is only requested.

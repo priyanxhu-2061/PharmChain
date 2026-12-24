@@ -38,10 +38,11 @@ def list_units(
     session: DbSession,
     batch_id: uuid.UUID | None = None,
     status: UnitStatus | None = None,
+    unit_code: Code | None = None,
     limit: Limit = 50,
     offset: Offset = 0,
 ) -> list[UnitOut]:
-    return units.list_units(session, user, batch_id, status, limit, offset)
+    return units.list_units(session, user, batch_id, status, unit_code, limit, offset)
 
 
 @router.get("/units/{code}/history")

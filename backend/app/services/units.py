@@ -275,6 +275,7 @@ def list_units(
     actor: CurrentUser,
     batch_id: uuid.UUID | None,
     status: str | None,
+    unit_code: str | None,
     limit: int,
     offset: int,
 ) -> list[UnitOut]:
@@ -302,6 +303,8 @@ def list_units(
         query = query.where(MedicineUnit.batch_id == batch_id)
     if status:
         query = query.where(MedicineUnit.status_cache == status)
+    if unit_code:
+        query = query.where(MedicineUnit.unit_code == unit_code)
     rows = session.execute(query.order_by(MedicineUnit.unit_code).limit(limit).offset(offset))
     return [UnitOut(**row._mapping) for row in rows]
 

@@ -1884,6 +1884,7 @@ export interface operations {
             query?: {
                 batch_id?: string | null;
                 status?: ("REGISTERED" | "IN_TRANSIT" | "AT_DISTRIBUTOR" | "AT_PHARMACY" | "SOLD" | "REDEEMED") | null;
+                unit_code?: string | null;
                 limit?: number;
                 offset?: number;
             };
