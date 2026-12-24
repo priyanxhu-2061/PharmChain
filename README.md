@@ -232,6 +232,7 @@ unit has at most one sale. A second one is refused by the contract with 409
 | `REDEEMED` | its scratch code was used; no route does this yet |
 
 `GET /units` answers from the API's copies, so it works while the ledger does not.
+Each row names the owner (`ownerMsp`), since the regulator sees every organisation's.
 `status` takes one of the states above, and `limit` and `offset` page the list,
 which is ordered by unit code. `"pending": true` means that a write about the unit
 is not settled; `syncedAt` is when its status last followed a committed change, and
@@ -407,6 +408,10 @@ Application:
   answers `INVALID_STATE`, and the database keeps the shipment `OPEN` with its packs
   in transit. A sale is dropped in the same way, when those two show the unit not
   sold; a retry then gets 409 `ALREADY_SOLD`, and no sale is in the database.
+- After a sale made outside the API, or one dropped by `reconcile` and committed
+  late, a new request for that unit is refused. If its answer is lost instead,
+  `reconcile` finds the unit sold and records that request as the sale, with its
+  user and time.
 - Who owns a unit and whether a shipment is decided are checked against the API's
   copies before the ledger is asked, so that nobody can hold another's units with a
   request that would be refused. The copies authorise nothing, but they can refuse:
@@ -487,7 +492,9 @@ by `reconcile` (see "Limitations").
 organisation is not running. `GET /units` still works.
 
 **404 `NOT_FOUND`** for the history of a unit that is in your stock. The ledger does
-not have it: its registration is not settled (see `CHANGE_PENDING`).
+not have it. If the unit is `pending`, its registration is not settled (see
+`CHANGE_PENDING`). If it is not, the database and the ledger disagree, and an operator
+must check: rows were edited or inserted in the database, or the ledger was erased.
 
 **409 `NO_LABEL_KEY`** when registering units. The manufacturer's gateway has no key to
 sign labels with, which is so until a later step of this phase. Nothing was recorded.

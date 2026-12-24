@@ -8,8 +8,8 @@ from functools import partial
 
 import httpx
 import pytest
-from conftest import browser, log_in, make_user, refusal
-from sqlalchemy import event, func, select, update
+from conftest import browser, log_in, make_user, refusal, statements_run
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 from test_batches import BATCHES, MAKER, body, key, make_medicine, stopped
 from test_units import LOST
@@ -810,26 +810,14 @@ def test_shipments_of_one_moment_are_paged_each_once(system):
 
 
 def test_a_list_asks_the_database_no_more_for_more_shipments(system):
-    statements = []
-
-    def count(*args):
-        statements.append(args[2])
-
-    def asked() -> int:
-        statements.clear()
-        engine = system.session.get_bind()
-        event.listen(engine, "before_cursor_execute", count)
-        try:
-            assert system.client["maker"].get(SHIPMENTS).status_code == 200
-        finally:
-            event.remove(engine, "before_cursor_execute", count)
-        return len(statements)
+    def read():
+        assert system.client["maker"].get(SHIPMENTS).status_code == 200
 
     system.shipped(codes=system.codes[:1])
-    one = asked()
+    one = statements_run(system.session, read)
     system.shipped(codes=system.codes[1:2])
     system.shipped(codes=system.codes[2:3])
-    assert asked() == one
+    assert statements_run(system.session, read) == one
 
 
 # --- At the same moment ---

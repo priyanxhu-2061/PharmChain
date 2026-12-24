@@ -14,7 +14,7 @@ from argon2 import PasswordHasher
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select, text
+from sqlalchemy import create_engine, event, select, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -173,6 +173,22 @@ def log_in(client: TestClient, email: str, password: str = PASSWORD):
     if response.status_code == 200:
         client.headers["X-CSRF-Token"] = response.json()["csrfToken"]
     return response
+
+
+def statements_run(db, action: Callable[[], object]) -> int:
+    """How many statements the database is asked while action runs."""
+    statements = []
+
+    def count(*args):
+        statements.append(args[2])
+
+    engine = db.get_bind()
+    event.listen(engine, "before_cursor_execute", count)
+    try:
+        action()
+    finally:
+        event.remove(engine, "before_cursor_execute", count)
+    return len(statements)
 
 
 # How a Call names a request for signed labels.

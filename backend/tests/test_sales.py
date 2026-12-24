@@ -5,8 +5,7 @@ from functools import partial
 import httpx
 import pytest
 import test_shipments
-from conftest import browser, log_in, make_user, refusal
-from sqlalchemy import event
+from conftest import browser, log_in, make_user, refusal, statements_run
 from test_batches import key, stopped
 from test_shipments import MISSING, code_of, one_loses, together
 from test_units import LOST
@@ -119,23 +118,10 @@ def test_another_pharmacy_sees_none_of_them(shop):
 
 
 def test_the_list_asks_the_database_no_more_for_more_sales(shop):
-    statements = []
-
-    def asked() -> int:
-        statements.clear()
-        count = lambda *args: statements.append(args[2])  # noqa: E731
-        engine = shop.session.get_bind()
-        event.listen(engine, "before_cursor_execute", count)
-        try:
-            listed(shop)
-        finally:
-            event.remove(engine, "before_cursor_execute", count)
-        return len(statements)
-
     sell(shop)
-    one = asked()
+    one = statements_run(shop.session, partial(listed, shop))
     sell(shop, shop.codes[1])
-    assert asked() == one
+    assert statements_run(shop.session, partial(listed, shop)) == one
 
 
 @pytest.mark.parametrize("who", ["maker", "distributor", "regulator"])

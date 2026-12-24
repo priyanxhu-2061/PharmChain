@@ -49,6 +49,8 @@ class UnitOut(Output):
     brand_name: str
     batch_no: str
     expiry_date: date
+    # Who holds it. The regulator sees the packs of every organisation.
+    owner_msp: str
     status: str
     # A ledger write about this pack is not settled yet.
     pending: bool

@@ -278,12 +278,14 @@ def list_units(
             Medicine.brand_name,
             MedicineBatch.batch_no,
             MedicineBatch.expiry_date,
+            Organisation.msp_id.label("owner_msp"),
             MedicineUnit.status_cache.label("status"),
             MedicineUnit.pending_tx_id.is_not(None).label("pending"),
             MedicineUnit.synced_at,
         )
         .join(MedicineBatch, MedicineBatch.id == MedicineUnit.batch_id)
         .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
+        .join(Organisation, Organisation.id == MedicineUnit.owner_id_cache)
     )
     if actor.role != "REGULATOR":
         query = query.where(MedicineUnit.owner_id_cache == actor.organisation_id)
@@ -329,25 +331,15 @@ def unit_history(
     def read(operation: str, args: dict):
         return gateway.call(actor.msp_id, token, operation, args).result
 
+    unreadable = ledger.failure("LEDGER_UNAVAILABLE", "the ledger could not be read")
     try:
         history = read("GetMedicineHistory", {"unitId": unit_code})
     except LedgerRefused as refused:
         raise ledger.failure(refused.code, refused.message) from None
     except LedgerUnavailable:
-        raise ledger.failure("LEDGER_UNAVAILABLE", "the ledger could not be read") from None
-
-    now = history[-1]["unit"]
-    # The unit's hash does not cover which batch it is in, so that is compared too.
-    matches = now["dataHash"] == of_unit and now["batchId"] == batch_id
-    if matches:
-        try:
-            matches = read("GetBatch", {"batchId": batch_id})["dataHash"] == of_batch
-        except (LedgerRefused, LedgerUnavailable):
-            matches = None
-    return HistoryOut(
-        unit_code=unit_code,
-        record_matches=matches,
-        entries=[
+        raise unreadable from None
+    try:
+        entries = [
             HistoryEntryOut(
                 tx_id=entry["txId"],
                 timestamp=entry["timestamp"],
@@ -356,5 +348,20 @@ def unit_history(
                 shipment_id=entry["unit"]["currentShipmentId"] or None,
             )
             for entry in history
-        ],
-    )
+        ]
+        now = history[-1]["unit"]
+        data_hash, on_batch = now["dataHash"], now["batchId"]
+    except (KeyError, IndexError, TypeError, ValueError):
+        # Not the history of a unit. "from None": the error could quote the answer.
+        log.warning("unusable history from the gateway of %s", actor.msp_id)
+        raise unreadable from None
+
+    # The unit's hash does not cover which batch it is in, so that is compared too.
+    matches = data_hash == of_unit and on_batch == batch_id
+    if matches:
+        try:
+            recorded = read("GetBatch", {"batchId": batch_id})["dataHash"]
+            matches = recorded == of_batch if isinstance(recorded, str) else None
+        except (LedgerRefused, LedgerUnavailable, KeyError, TypeError):
+            matches = None
+    return HistoryOut(unit_code=unit_code, record_matches=matches, entries=entries)

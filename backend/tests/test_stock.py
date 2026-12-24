@@ -7,8 +7,8 @@ from datetime import date
 import httpx
 import pytest
 import test_sales
-from conftest import refusal
-from sqlalchemy import event, select, update
+from conftest import refusal, statements_run
+from sqlalchemy import select, update
 from test_batches import BATCHES, body, key, stopped
 from test_sales import sell, unit
 from test_shipments import MSP, code_of
@@ -44,11 +44,19 @@ def test_each_organisation_sees_its_own_stock_and_the_regulator_all(shop, who, h
     assert codes_of(stock(shop, who)) == sorted(shop.codes[held])
 
 
+def test_the_regulator_sees_who_owns_each_pack(shop):
+    owners = {row["unitCode"]: row["ownerMsp"] for row in stock(shop, "regulator")}
+    assert owners == {code: "PharmacyMSP" for code in shop.codes[:2]} | {
+        code: "ManufacturerMSP" for code in shop.codes[2:]
+    }
+
+
 def test_a_stock_row_holds_what_a_table_needs(shop):
     row = stock(shop, "pharmacy")[0]
     assert row.pop("syncedAt") is not None
     assert row == {
         "unitCode": min(shop.codes[:2]),
+        "ownerMsp": "PharmacyMSP",
         "medicineCode": "PCM-500",
         "brandName": "Calmol",
         "batchNo": "B-1",
@@ -98,18 +106,11 @@ def test_a_wrong_stock_filter_is_refused(shop, params):
 
 
 def test_stock_asks_the_database_no_more_for_more_units(shop):
-    statements = []
-
     def asked(limit) -> int:
-        statements.clear()
-        count = lambda *args: statements.append(args[2])  # noqa: E731
-        engine = shop.session.get_bind()
-        event.listen(engine, "before_cursor_execute", count)
-        try:
+        def read():
             assert len(stock(shop, "regulator", limit=limit)) == limit
-        finally:
-            event.remove(engine, "before_cursor_execute", count)
-        return len(statements)
+
+        return statements_run(shop.session, read)
 
     assert asked(1) == asked(6)
 
@@ -317,6 +318,45 @@ def test_without_a_history_there_is_an_error_and_stock_still_works(shop, answer,
     shop.ledger.answer = answer
     assert code_of(history(shop)) == (status, code)
     assert len(stock(shop, "pharmacy")) == 2
+
+
+def answering(result):
+    return lambda call: httpx.Response(200, json={"result": result, "txId": None})
+
+
+def spoiled(entries: list, part: str | None, field: str) -> list:
+    """The history with one field of its last entry gone."""
+    last = dict(entries[-1])
+    if part:
+        last[part] = {name: value for name, value in last[part].items() if name != field}
+    else:
+        del last[field]
+    return [*entries[:-1], last]
+
+
+@pytest.mark.parametrize("result", [None, [], {}, "history", [None], [{"unit": None}]])
+def test_an_unusable_history_is_no_history(shop, result):
+    shop.ledger.answer = answering(result)
+    assert code_of(history(shop)) == (503, "LEDGER_UNAVAILABLE")
+
+
+@pytest.mark.parametrize(
+    "part, field",
+    [(None, "txId"), (None, "timestamp"), (None, "unit"), ("unit", "ownerMsp"),
+     ("unit", "status"), ("unit", "currentShipmentId"), ("unit", "dataHash"),
+     ("unit", "batchId")],
+)  # fmt: skip
+def test_a_history_with_a_missing_field_is_no_history(shop, peer, part, field):
+    peer.entries = spoiled(peer.entries, part, field)
+    assert code_of(history(shop)) == (503, "LEDGER_UNAVAILABLE")
+
+
+@pytest.mark.parametrize("result", [None, [], "batch", {}, {"dataHash": None}])
+def test_with_an_unusable_batch_the_comparison_is_unknown(shop, peer, result):
+    peer.batch = answering(result)
+    response = history(shop)
+    assert response.status_code == 200
+    assert response.json()["recordMatches"] is None
 
 
 def test_no_connection_is_held_while_the_ledger_is_read(shop, peer):
