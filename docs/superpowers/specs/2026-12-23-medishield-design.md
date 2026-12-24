@@ -4,7 +4,7 @@ Blockchain-Based Medicine Traceability System with Clone Detection
 
 | | |
 |---|---|
-| Status | Approved 2026-12-23. **Implemented:** Phase 2, the Fabric network and the contract; Phase 3, the gateways, the FastAPI service and PostgreSQL for login, users, organisation status, medicines and batches; and Phase 4a, units with signed labels and scratch codes, shipments, sales, recalls, stock and unit history, through the API. Each has its tests. **Proposed, not implemented:** web apps and printable label sheets (Phase 4b, next), consumer verification and redemption, clone detection and evaluation. |
+| Status | Approved 2026-12-23. **Implemented:** Phase 2, the Fabric network and the contract; Phase 3, the gateways, the FastAPI service and PostgreSQL for login, users, organisation status, medicines and batches; Phase 4a, units with signed labels and scratch codes, shipments, sales, recalls, stock and unit history, through the API; and Phase 4b, the web application of the four organisations with printable label sheets. Each has its tests. **Proposed, not implemented:** consumer verification and redemption (Phase 5, next), clone detection and evaluation. |
 | Source | The project master prompt. The two project reports were not available, so this document must be reconciled with them (section 16). |
 | Versions checked | 2026-12-23, against npm, PyPI and the Hyperledger repositories |
 
@@ -112,7 +112,13 @@ Fabric **2.5.17** is chosen over 3.1.6. MediShield needs none of the version 3 a
 | Python | 3.12 | scikit-learn 1.10 needs 3.12 or later |
 | FastAPI / SQLAlchemy / Alembic | 0.168 / 2.1 / 1.20 | |
 | scikit-learn / pandas / NumPy | 1.10 / 3.1 / 2.5 | |
-| React / Vite / Tailwind CSS | 19.3 / 8.4 / 4.3 | |
+| React / Vite / Tailwind CSS | 19.3.1 / 8.4.6 / 4.3.5 | |
+| react-router / TanStack Query | 8.5.5 / 5.108.9 | |
+| qrcode-generator / lucide-react / Fira Sans (`@fontsource/fira-sans`) | 2.0.4 / 1.96.0 / 5.3.1 | |
+| TypeScript (frontend) / openapi-typescript | 5.9.3 / 7.13.0 | |
+| nginx | 1.30.9 (`nginx:1.30.9-alpine`, fixed by digest) | |
+| Vitest / Testing Library / jsdom | 5.1.2 / 16.3.3 / 31.3.0 | Component tests |
+| Playwright / axe / PDF.js / jsQR | 1.63.0 / 4.14.1 / 6.5.438 / 1.4.0 | Browser tests only, in Chromium |
 
 Exact versions will be locked in `package-lock.json` and `uv.lock`. The TypeScript compiler version for chaincode will be fixed in Phase 2 after a real build, because contract decorators depend on compiler settings.
 
@@ -122,8 +128,10 @@ Exact versions will be locked in `package-lock.json` and `uv.lock`. The TypeScri
 
 ```text
 Presentation   React app: regulator | manufacturer | distributor | pharmacy
-               React PWA: consumer verification (no account)
-                               | HTTPS / REST
+               React PWA: consumer verification (no account), proposed
+                               | HTTPS, one origin
+Web server     nginx: the built pages, and /api passed on to FastAPI
+                               | HTTP / REST, internal
 Application    FastAPI: auth, catalogue, shipments, verification,
                rules, Isolation Forest, investigations
                  |                         | internal REST + gateway token
@@ -147,6 +155,8 @@ Data           PostgreSQL          Fabric channel "medichannel"
 | Distributor | `DistributorMSP` |
 | Pharmacy | `PharmacyMSP` |
 | Ordering | `OrdererMSP` |
+
+**Web server (implemented).** nginx serves the built pages at `https://localhost:5173` with a self-signed certificate that `app.sh up` makes, and passes `/api` on to FastAPI. Pages and API therefore share one origin, so the session cookie can be `Secure` and `SameSite` and needs no CORS. A Content Security Policy allows scripts, styles and connections from this origin only. The pages decide nothing: they show what the API returns, and the API and the contract enforce every rule.
 
 One orderer is enough for a demonstration but gives no fault tolerance. This must be stated.
 
@@ -356,7 +366,7 @@ All paths begin with `/api/v1`.
 | Organisations | `GET /organisations`, `POST /organisations/{id}/approve`, `POST /organisations/{id}/suspend` | Read: signed in; approve and suspend: regulator |
 | Users | `GET, POST /users`, `PATCH /users/{id}` | Within own organisation |
 | Medicines | `GET, POST /medicines` | Read all; write manufacturer |
-| Batches | `GET, POST /batches`, `GET /batches/{id}`, `POST /batches/{id}/units` | Manufacturer |
+| Batches | `GET, POST /batches`, `GET /batches/{id}`, `POST /batches/{id}/units` | Read: manufacturer its own, regulator all; write: manufacturer |
 | Stock and history | `GET /units`, `GET /units/{code}/history` | Own stock; regulator all |
 | Shipments | `GET, POST /shipments`, `GET /shipments/{id}`, `POST /shipments/{id}/accept`, `POST /shipments/{id}/reject`, `POST /shipments/{id}/cancel` | Read: sender, receiver and regulator; create and cancel: sender; accept and reject: receiver |
 | Sales | `GET, POST /sales` | Pharmacy |
@@ -367,6 +377,8 @@ All paths begin with `/api/v1`.
 Label generation and unit registration are one operation: labels are returned in the same response that creates the units, because plaintext codes are not stored. One request makes 1 to 100 units. A lost label file therefore requires new units.
 
 A batch is returned with `recall_status`. A unit in stock is returned with `batch_id`, `owner_msp` and `recalled`, because the regulator reads the units of every organisation and because a holder must see that a pack may no longer move. The history of a unit states in `record_matches` whether the PostgreSQL record still matches the ledger.
+
+**Since Phase 4b.** `GET /batches?batchNo=...` keeps the batches whose number contains that text. A batch is also returned with `manufacturer_msp`, `medicine_code`, `brand_name` and `pending`. `GET /units?unit_code=...` finds one unit in the caller's stock by its whole code. A value that is already taken gives 409 `ALREADY_USED`; `CONFLICT` keeps only its ledger meaning. 503 `LABELS_UNAVAILABLE` means that the manufacturer's gateway did not sign the labels and that nothing was recorded; the same key is used again. The types of the pages are generated from the API's OpenAPI description.
 
 **Security controls.** Argon2id password hashes; short-lived JWTs signed with an asymmetric key and held in an `HttpOnly`, `Secure`, `SameSite` cookie, with CSRF protection; Pydantic validation; SQLAlchemy bound parameters; request limits per address and per unit; secrets from environment files excluded by `.gitignore`; audit log entries without secret values. Logout clears the cookie; a copied token remains valid until its short expiry.
 
@@ -444,6 +456,8 @@ The offline result is always "Limited check, not current", with the date of the 
 |---|---|
 | Chaincode unit tests | Every function: allowed caller, wrong role, wrong owner, wrong state, suspended organisation |
 | API tests (pytest) | Permissions, validation, hashing, verifier, rules, result precedence |
+| Component tests (Vitest) | Each page with invented answers: loading, empty, refused, waiting, outcome not known, session ended |
+| Browser tests (Playwright, on the running system) | The path from a medicine to a sale by mouse and by keyboard alone; the printed sheet and its QR codes; a recall; the pages of each role; axe and page width at 375, 768, 1024 and 1440 px |
 | Integration on real Fabric | Full path from registration to redemption; rejection; recall |
 | Security | Wrong organisation's token at a gateway; bypassing the API with another organisation's certificate; edited PostgreSQL row; duplicate sale; two redemptions at once; code replay; rate limits |
 
@@ -465,19 +479,22 @@ Measure registration latency by group size, transfer latency, verification respo
 
 ## 13. User interface
 
-- **Dashboards:** one application shell with a role-specific sidebar, filter bar, data table and detail panel.
+- **Application (implemented):** one shell with a menu for the role, lists with pages, one page for each batch, shipment, recall and pack, and windows for forms and questions. Below 1024 px the menu is a drawer.
 - **Visual style:** plain light surfaces, navy text, blue `#0369A1` actions, Fira Sans, and restrained motion.
 - **Status:** always icon plus text, never colour alone.
-- **Consumer page:** one task per screen: scan, enter code, read result.
-- **Phones:** camera access requires HTTPS outside `localhost`, so the demonstration needs a trusted local certificate or an HTTPS tunnel.
+- **Unsettled writes:** a 202 or `pending` is shown as "Waiting for ledger", never as success or failure. A lost answer is shown as "Outcome not known", with a button that repeats the same idempotency key. The application never repeats a write by itself.
+- **Label sheet:** A4, ten labels of 95 by 55 mm on a page, drawn in the browser from the one answer that holds the scratch codes. The codes stay in the memory of the open page. A second question comes before the labels go.
+- **Consumer page (proposed):** one task per screen: scan, enter code, read result. Until Phase 5 the address of the QR code opens a page that says that checking is not available yet.
+- **Phones:** camera access requires HTTPS outside `localhost`, so the demonstration needs a trusted local certificate or an HTTPS tunnel. The implemented pages are reachable from the same computer only.
 
-| Role | Pages |
+| Role | Pages implemented |
 |---|---|
-| Regulator | Organisations, recalls, alerts, investigations, pack history |
-| Manufacturer | Medicines, batches and labels, shipments, recalls |
-| Distributor | Stock, incoming, outgoing |
-| Pharmacy | Stock, incoming, record sale |
-| Consumer | Verify |
+| Regulator | Batches, stock, shipments, recalls (request, approve, reject), pack history, organisations (approve, suspend), users |
+| Manufacturer | Medicines, batches with packs and labels, stock, shipments, recalls (request), pack history, organisations, users |
+| Distributor | Stock, shipments, approved recalls, pack history, organisations, users |
+| Pharmacy | Stock, shipments, sales, approved recalls, pack history, organisations, users |
+
+Users is for admins, and shows their own organisation. Proposed: alerts and investigations for the regulator (Phase 6), Verify for the consumer (Phase 5).
 
 ## 14. Folder structure
 
@@ -509,11 +526,15 @@ medishield/
   docs/               design, plans, hash test vectors
   ml/                 proposed: simulator, training, evaluation
     results/          generated output with seed and configuration
-  frontend/           proposed: React application and consumer PWA
+  frontend/           React application, served by nginx (consumer PWA: proposed)
     src/
-      features/       one folder per role or task
-      components/
-  compose.yaml        database, API and gateways (Fabric has network/compose.yaml)
+      api/            client, generated types, sentences for errors, writes
+      session/        signing in, and again when the session ends
+      components/     shell, lists, windows, fields, notices
+      features/       one folder per task
+    e2e/              browser tests on the running system
+    nginx.conf        web server
+  compose.yaml        database, API, gateways and web server (Fabric has network/compose.yaml)
   app.sh              starts and stops the application
   .env.example        names only, no values
 ```
@@ -529,8 +550,8 @@ No dates are given, because the deadline, team size and available hours are not 
 | 2b. Chaincode | Contract and unit tests | Wrong-role and wrong-owner calls fail on the real network |
 | 3. Backend | Database, authentication, one gateway, then four | A user registers a batch through the API; another organisation's token is refused |
 | 4a. Traceability services (implemented) | Units, labels, shipments, sale, recall, stock and history, through the API | One pack moves from manufacturer to sold, through the API, on the real network |
-| 4b. Dashboards (next) | React dashboards and the printable label sheet | The same path on screen |
-| 5. Consumer | PWA, scanning, redemption, offline check | A phone redeems a printed label once; the second attempt is flagged |
+| 4b. Dashboards (implemented) | React application and the printable label sheet | The same path on screen |
+| 5. Consumer (next) | PWA, scanning, redemption, offline check | A phone redeems a printed label once; the second attempt is flagged |
 | 6. Detection | Simulator, rules, model, review dashboard | An alert can be investigated and closed |
 | 7. Evaluation | Functional, security, detection and performance runs | Results regenerate from the recorded seeds |
 | 8. Finalisation | Report, diagrams, demonstration, viva preparation | Full rehearsal on the demonstration machine |
@@ -603,5 +624,26 @@ In addition, `recalls` has `decided_at` in place of `approved_at`, because a rej
 **Reconciliation since Phase 4a.** The rule for batches described above for Phase 3 is replaced by one rule for every function except approval and suspension of an organisation. All four gateways are asked. An answer that shows the change gives `COMMITTED`. An answer that contradicts the stored record is reported, and nothing is changed. The row becomes `FAILED`, and what the request had stored is undone, only if the regulator's peer and at least one other show that the change did not take place and none shows that it did. Otherwise the row stays `PENDING`.
 
 **Key files.** `app.sh up` makes the pepper and the label key once and records the public half of the label key on the ledger. If one of these files is missing although the database or the ledger was used with it, `up` stops before it makes a new one.
+
+**Changes made in Phase 4b (implementation).** They differ from the approved design. The Phase 4b plan lists the first seven.
+
+1. The regulator can read batches, with the filter `batchNo`. A recall names a batch, and the regulator had no list to choose from.
+2. A batch is returned with `manufacturer_msp`, `medicine_code`, `brand_name` and `pending`. A page would otherwise need a second request for each row, and could not show an unsettled change.
+3. A value that is already taken gives 409 `ALREADY_USED`, and `CONFLICT` keeps only its ledger meaning. One code with two meanings cannot be explained to a user.
+4. nginx serves the application at `https://localhost:5173` with a self-signed certificate from `app.sh`. The labels already name this address, and the session cookie is `Secure`.
+5. When a session ends after 15 minutes, a window for signing in opens over the page. The short lifetime stays, and no typed text or unprinted label is lost.
+6. A Users page was added. Admins could already manage users through the API.
+7. The types of the pages are generated from the API's OpenAPI description, so that a difference between pages and API is found by the type check.
+
+Further points were settled during the implementation:
+
+- `GET /units` takes `unit_code`, so that the pharmacy sees a pack before it is sold. "Sell" in the pharmacy's stock leads to the same question.
+- The stock has "Select all on this page", because a shipment holds up to 100 packs.
+- 503 `LABELS_UNAVAILABLE` was added for a manufacturer's gateway that cannot sign. Nothing is recorded then.
+- Labels from a 202 are shown with the mark "NOT CONFIRMED, DO NOT USE". "Ask again" on that page repeats the request with the same key, and only tells what the server knows. A row that is not settled changes only when `app.sh reconcile` settles it, for rows older than five minutes. If the packs are on the ledger, the marks go; if not, the labels go.
+- A question must be answered before the labels leave the page, because the scratch codes are never shown again.
+- Passwords, idempotency keys, the CSRF token and scratch codes are held in the memory of the page only. No browser storage and no service worker is used.
+
+A start from nothing (no containers, volumes, ledger or database) was last tried in Phase 4a. In Phase 4b the exit test ran on an existing installation. Nothing was tried on Windows or WSL2, with a real printer, or with a phone.
 
 **Contribution statement.** MediShield combines established techniques: permissioned ledgers, serialisation, scratch-code authentication and anomaly detection. Its contribution is their integration and a measured comparison of the detection layers. No claim of being first is made.

@@ -5,15 +5,16 @@ Design: `docs/superpowers/specs/2026-12-23-medishield-design.md`.
 
 | | |
 |---|---|
-| **Implemented** | The Fabric network and contract (Phase 2). Four gateways, the HTTP API with login and users, PostgreSQL, organisation approval and suspension, medicines and batches (Phase 3). The services that follow a pack (Phase 4a): units with signed labels and scratch codes, shipments that are accepted, rejected or cancelled, sales, recalls, stock, and the ledger history of a unit. |
-| **Proposed, not implemented** | Dashboards and printable label sheets (Phase 4b, next), consumer checks and redemption (Phase 5), clone detection (Phase 6) and its evaluation (Phase 7). There is no web page yet: the API is used with `curl` or its `/docs` page. |
+| **Implemented** | The Fabric network and contract (Phase 2). Four gateways, the HTTP API with login and users, PostgreSQL, organisation approval and suspension, medicines and batches (Phase 3). The services that follow a pack (Phase 4a): units with signed labels and scratch codes, shipments that are accepted, rejected or cancelled, sales, recalls, stock, and the ledger history of a unit. The web application (Phase 4b): pages for the four organisations, printable label sheets, and browser tests. |
+| **Proposed, not implemented** | Consumer checks and redemption (Phase 5, next), clone detection (Phase 6) and its evaluation (Phase 7). A QR code on a label already opens a page, which says that checking is not available yet. |
 | **Future** | Outside the current plan, for example one API and database for each organisation, TLS between all services and more than one orderer. |
 
 What the ledger can show is whether a record still matches what was written,
 and which organisation wrote it. It cannot show that a physical medicine
 is genuine or safe.
 
-**Not yet run on Windows or WSL2.** Everything below was run on Linux only.
+**Not yet run on Windows or WSL2.** Everything below was run on Linux only, and the
+pages in Chromium only. No label was printed on a real printer or read with a phone.
 
 ## The network
 
@@ -44,7 +45,7 @@ There is one orderer, so the network has no fault tolerance for ordering.
    cd medishield
    ```
 
-4. Install Node.js 22 (22.13 or newer) inside Ubuntu, for example with
+4. Install Node.js 22 (22.22 or newer) inside Ubuntu, for example with
    [nvm](https://github.com/nvm-sh/nvm): follow its install instructions, open a
    new window, then run `nvm install 22`. `deploy` and the tests need it.
 5. Inside Ubuntu, install the other tools and
@@ -66,6 +67,7 @@ bash network/network.sh deploy      # put the contract on the network
 bash network/network.sh status      # containers and ledger heights
 (cd chaincode && npm ci && npm test)  # contract unit tests, no network needed
 (cd gateway && npm ci && npm test)    # gateway tests, no network needed
+(cd frontend && npm ci && npm run check && npm test)  # the pages: types, build and tests, no network needed
 (cd e2e && npm test)                # contract tests on the running network
 bash network/test/network.test.sh   # checks the network (stops and restarts parts of it)
 bash network/network.sh down        # stop; all data is kept
@@ -92,8 +94,8 @@ peer channel getinfo -c medichannel
 
 ## The application
 
-The API, its database and the four gateways run on top of the network, in their
-own Compose file, `compose.yaml`. Use `app.sh`, not `docker compose`, and no
+The web server, the API, its database and the four gateways run on top of the
+network, in their own Compose file, `compose.yaml`. Use `app.sh`, not `docker compose`, and no
 `sudo`.
 
 ```bash
@@ -104,12 +106,13 @@ bash app.sh seed        # once: the four organisations and their admins
 bash app.sh reconcile   # settle writes whose outcome nobody learned
 bash app.sh test        # backend tests, on a throwaway database
 bash test/app.test.sh   # checks the running system; needs up and seed
+bash app.sh test-ui     # browser tests on the running system; needs up and seed
 bash app.sh down        # stop and remove the containers; the database is kept
 bash app.sh clean       # delete the containers and the database; asks first
 ```
 
-`up` ends with the address of the web application, `https://localhost:5173`. Its
-certificate is self-signed, so the browser warns first.
+`up` ends with the address of the web application, `https://localhost:5173` (see
+"Open the application").
 
 `up` returns when every container is healthy and the ledger has the public key that
 labels are checked with. It creates what is missing in `secrets/` (mode 600, ignored
@@ -139,7 +142,7 @@ been tried on a computer that was disconnected.
 the distributor and approves it again. It leaves behind four deactivated users and one
 medicine in the database, and in the database and on the ledger four batches with nine
 units, their shipments, two sales, one rejected recall and one approved one. It approves
-a recall of its own batch only.
+a recall of its own batch only. Run nothing else beside it.
 
 On a network that inspects HTTPS, the image build cannot verify the download
 servers. Give it that network's certificate file, without turning verification
@@ -153,79 +156,171 @@ BUILD_CA_CERT=/path/to/certificate.crt bash app.sh up
 
 `seed` creates `admin@<organisation>.medishield.example` for `regulator`,
 `manufacturer`, `distributor` and `pharmacy`, and prints their passwords **once**.
-Write them down. There is no command that shows or resets one, and a second `seed`
+Write them down, and pass them on yourself. There is no command that shows or resets one, and a second `seed`
 changes nothing. Only `clean` starts again. It deletes the database (every user,
 medicine, batch and audit entry) and keeps the ledger and `secrets/`, so batches
 registered before then stay on the ledger without a database record.
 
-The login cookie is marked `Secure` and the API speaks plain HTTP on this
-computer only, so `curl` does not send the cookie back by itself. These functions
-pass it as a header from a file, which also keeps it out of the process list. Paste
-them into the Ubuntu window. They are Bash, for WSL2 and Linux; they do not work in
-PowerShell.
+### Open the application
 
-```bash
-work=$(mktemp -d)   # only you can read a folder that mktemp makes
-api=http://127.0.0.1:8000/api/v1
-# login NAME EMAIL : asks for the password and keeps the session as NAME
-login() {
-  local p
-  read -rsp "Password of $2: " p; echo
-  printf '%s' "$p" |
-    python3 -c 'import json, sys; print(json.dumps({"email": sys.argv[1], "password": sys.stdin.read()}))' "$2" |
-    curl --noproxy '*' -sS -D "$work/headers.txt" -o "$work/session.json" \
-      -H 'Content-Type: application/json' --data @- "$api/auth/login"
-  printf 'Cookie: %s\nX-CSRF-Token: %s\n' \
-    "$(sed -n 's/^set-cookie: \(medishield_session=[^;]*\).*/\1/Ip' "$work/headers.txt")" \
-    "$(pick csrfToken < "$work/session.json")" > "$work/$1"
-}
-# ask NAME METHOD PATH [BODY] [KEY] : one request; without KEY it gets a new Idempotency-Key
-ask() {
-  local body=()
-  [[ -z ${4-} ]] || body=(--data @-)   # from stdin, so that no body is in the process list
-  printf '%s' "${4-}" |
-    curl --noproxy '*' -sS -X "$2" -H @"$work/$1" -H 'Content-Type: application/json' \
-      -H "Idempotency-Key: ${5:-$(cat /proc/sys/kernel/random/uuid)}" "${body[@]}" "$api$3"
-}
-# pick FIELD : that field of the answer it reads, or the error; "unitCodes.0" is the first of a list
-pick() {
-  python3 -c 'import json, sys
-value = answer = json.load(sys.stdin)
-try:
-    for name in sys.argv[1].split("."):
-        value = value[int(name)] if isinstance(value, list) else value[name]
-except KeyError:
-    sys.exit("{code}: {message}".format(**{"code": "no such field", "message": name} | answer))
-print(value if isinstance(value, str) else json.dumps(value))' "$1"
-}
-login maker admin@manufacturer.medishield.example
-ask maker GET /organisations; echo
+1. In Ubuntu, run `bash app.sh up`, and once `bash app.sh seed`.
+2. In a browser on the same computer, in Windows for example Edge or Chrome, open
+   `https://localhost:5173`.
+3. The browser warns, because the certificate is self-signed: `app.sh` made it, and no
+   authority knows it. For a demonstration you can accept the warning (in Edge and
+   Chrome: Advanced, then Continue or Proceed to localhost). Do this only for this
+   address on your own computer.
+4. Sign in, for example as `admin@manufacturer.medishield.example`, with the password
+   that `seed` printed.
+
+A session lasts 15 minutes. After that a window asks you to sign in again. The page
+behind it stays, with what was typed and with labels that are not yet printed. If another
+person signs in there, the page is closed.
+
+To see two organisations side by side, use two browser profiles, or a normal and a
+private window. All tabs of one window share one sign-in.
+
+**To avoid the warning on Windows** you can trust the certificate for your own Windows
+user. These steps were **not tested on Windows**.
+
+1. In Ubuntu, in the project folder, print the certificate's thumbprint and keep it:
+
+   ```bash
+   openssl x509 -in secrets/web-cert.pem -noout -fingerprint -sha1 | cut -d= -f2 | tr -d :
+   ```
+
+2. In PowerShell, without administrator rights, put your Linux user name in place of
+   `<user>`. Windows asks whether to install the certificate. Its thumbprint must be the
+   one from step 1.
+
+   ```powershell
+   certutil -user -addstore Root "\\wsl.localhost\Ubuntu-22.04\home\<user>\medishield\secrets\web-cert.pem"
+   ```
+
+   Older versions of Windows use `\\wsl$` in place of `\\wsl.localhost`.
+3. Close all windows of the browser and open it again. Edge and Chrome use the
+   certificates of Windows; other browsers may not.
+
+To take it back, in PowerShell, with the thumbprint from step 1:
+
+```powershell
+certutil -user -delstore Root <thumbprint>
 ```
 
-`--noproxy` keeps the password away from a web proxy, if your shell has one set.
+Add only `web-cert.pem`, and never copy a file with `private` in its name out of
+`secrets/`. The certificate is valid for `localhost` and `127.0.0.1` for 397 days. When
+`up` makes a new one, the warning comes back: remove the old one and add the new one.
 
-A token lasts 15 minutes; log in again after that. Every change needs the
-`X-CSRF-Token` header, and a write to the ledger also needs a header
-`Idempotency-Key` with a new UUID. Send the same key again only when no answer
-arrived, after a 202, or after a 503 `DATABASE_UNAVAILABLE`: the API then does not
-send the write a second time. After any other error answer, use a new key, because a
-recorded failure is repeated for every later request with its key. Two errors are
-exceptions, `OPERATOR_CHECK_NEEDED` and `NOT_ON_LEDGER`: do not send that write again
-before you have read "Likely errors".
+### The pages
 
-An admin changes a password, their own included, with `PATCH /api/v1/users/{id}`. The
-new one has at least 12 characters. This changes your own, without showing it on the
-screen, in the shell's history or in the process list. Log in again afterwards:
+| Page | Manufacturer | Distributor | Pharmacy | Regulator |
+|---|---|---|---|---|
+| Medicines | sees all, adds its own | - | - | - |
+| Batches | its own: registers, makes packs and labels | - | - | reads all |
+| Stock | its own: ships packs | its own: ships packs | its own: sells packs | reads all |
+| Shipments | its own: cancels | its own: accepts, rejects, cancels | its own: accepts, rejects | reads all |
+| Sales | - | - | sells a pack, sees its sales | - |
+| Recalls | those of its batches: asks for one | approved ones | approved ones | all: asks, approves, rejects |
+| Pack history | packs it holds | packs it holds | packs it holds | every pack |
+| Organisations | names and status | names and status | names and status | also approves and suspends |
+| Users (admins only) | its own | its own | its own | its own |
+
+The pages only hide what a role may not do. The API and the contract refuse it.
+
+**"Waiting for ledger"** means that the outcome of a change is not known yet. It is neither
+done nor failed. After five minutes, `bash app.sh reconcile` settles it if the ledger can
+show what happened. No page does this. **"Outcome not known"** means that no usable answer
+came. Its button sends the same request again, and the server does not do it twice.
+
+### One pack on screen
+
+This follows three packs from the manufacturer to a sale. Sign in as the admin of the
+organisation that each step names, for example each in its own browser profile.
+
+1. **Manufacturer.** Medicines > "Add medicine". A code such as `WALK-1` can be used only
+   once.
+2. Batches > "Register batch". Choose the medicine, and give a batch number and the two
+   dates. The list is in the order of the batch numbers: search for yours and open it.
+3. "Make packs", number of packs 3. The label sheet opens. Its scratch codes are **shown
+   once**. Press "Print sheet" (see "Print labels"), then "I have printed them" and "Yes,
+   all are printed".
+4. On the batch, "Show the packs of this batch in the stock". Tick "Select all on this
+   page", "Ship selected", receiver `distributor`, "Ship".
+5. **Distributor.** Shipments > Incoming, open the shipment, "Accept", and accept the packs
+   in the window. Stock, choose the batch number in the list, tick the packs and ship them
+   to `pharmacy`.
+6. **Pharmacy.** Accept the shipment. Sales: type the 26 characters beside the QR code of a
+   label, or read the QR code with a hand scanner that types like a keyboard, then "Show
+   pack" and "Sell this pack". "Sell" beside a pack in the stock leads to the same place.
+7. Pack history: the same code. It shows six steps, from Registered to Sold, and "Our
+   record of this pack matches the ledger". If you show the sold pack again on the Sales
+   page, there is no button to sell it.
+8. **Regulator.** Recalls > "Ask for a recall". Search for the batch number, choose the
+   batch and give a reason. Open the recall, "Approve recall", and type the batch number to
+   confirm. **An approved recall cannot be taken back**, so do this only with a batch made
+   for it.
+9. **Pharmacy.** The packs that are left say "Recalled" in the stock and have no "Sell"
+   any more. The ledger refuses to sell them.
+
+The same path with `curl` is at the end of this file.
+
+### Print labels
+
+- The sheet is made for A4, with ten labels of 95 by 55 mm on a page. In the print window
+  choose A4, "Actual size" or 100 %, and no headers and footers.
+- The labels are for plain paper, and the scratch code on them can be read by anyone.
+  Covering it is a step by hand, or needs special label paper.
+- Check that every label is on paper and can be read before you press "Yes, all are
+  printed". The codes are stored nowhere. If the page is closed first, the packs stay
+  registered without labels, and you must make new ones.
+- **A PDF of the sheet holds the scratch codes in plain text.** Do not save one, or delete
+  it once it is printed.
+- If the ledger has not confirmed the packs, every label says "NOT CONFIRMED, DO NOT USE".
+  Keep the page open. After five minutes run `bash app.sh reconcile` in Ubuntu, then press
+  "Ask again" on the page. If the ledger has the packs, the marks go: print the sheet then,
+  and destroy any sheet with the mark. If it does not, the page says that the labels must
+  not be used.
+
+What was measured, in a PDF made by Chromium and turned into pictures: the QR code is 34 mm
+wide with its white border, 100 labels fill 10 pages, and every code could be read back at
+300 dpi. Paper from a real printer and the camera of a phone were not tested.
+
+### Browser tests
+
+`bash app.sh test-ui` opens the running application in Chromium and follows packs on the
+real ledger: the whole path with the mouse and again with the keyboard alone, the printed
+sheet, a recall, the pages of each role, and every page at 375, 768, 1024 and 1440 px with
+the checks for accessibility that the tool axe can make by itself. Install once, in
+Ubuntu; the second command asks for your Linux password:
 
 ```bash
-user=$(ask maker GET /auth/me | pick user.id)
-read -rsp 'New password: ' p; echo
-ask maker PATCH "/users/$user" \
-  "$(printf '%s' "$p" | python3 -c 'import json, sys; print(json.dumps({"password": sys.stdin.read()}))')"; echo
-unset p
+(cd frontend && npm ci)
+(cd frontend && npx playwright install --with-deps chromium)
 ```
 
-When you are done: `rm -rf "$work"`. That also deletes a label file you have made there.
+Then `bash app.sh test-ui` asks for the passwords of the four first admins, without
+showing them. Other settings come from the environment:
+
+| Variable | Use |
+|---|---|
+| `UI_EMAIL_REGULATOR`, `UI_EMAIL_MANUFACTURER`, `UI_EMAIL_DISTRIBUTOR`, `UI_EMAIL_PHARMACY` | another admin of that organisation than the first one |
+| `UI_PASSWORD_REGULATOR` and so on | the password, if it is not to be asked for. Do not type it into a command: it would stay in the shell's history |
+| `CHROMIUM_PATH` | a Chromium that is already on the computer |
+
+- Each test makes its own medicine and batch, named `UI-...`, with packs, shipments, sales
+  and recalls. They **stay** in the database and on the ledger. No organisation is suspended
+  and no user is changed.
+- The tests accept the self-signed certificate. This holds only for the browser that they
+  start.
+- They record no pictures, video or trace, because these would hold passwords and scratch
+  codes.
+- A wrong password counts as a failed login. Five for one email in 15 minutes block it.
+
+### The API
+
+The pages use only this API. Every change needs the `X-CSRF-Token` header, and a write to
+the ledger also needs a header `Idempotency-Key`. "The API with curl" at the end of this
+file shows how to use both.
 
 | Path under `/api/v1` | Who |
 |---|---|
@@ -261,7 +356,8 @@ For the labels that `POST /batches/{id}/units` returns:
 - Units whose labels were lost stay registered and in the manufacturer's stock, and
   cannot be labelled later. Make new units.
 - `qrText` is an address with the pack's data and the manufacturer's signature behind
-  the `#`. No page answers at that address yet (Phase 5).
+  the `#`. The page at that address says that checking is not available yet (Phase 5). It
+  sends nothing about the label to the server.
 
 A shipment is `OPEN` until it is `ACCEPTED`, `REJECTED` or `CANCELLED`. The
 contract decides who may receive it and whether it may still be answered. The units
@@ -335,67 +431,6 @@ shipment. **The time is what the submitting client claimed.** No peer checks it.
 
 The owner, status, sales and shipments in the database are not part of this check.
 It shows that records agree, not that a physical medicine is genuine.
-
-### One pack from the manufacturer to its sale
-
-This needs a running, seeded system and the functions `login`, `ask` and `pick` from
-"First login". Log in as the four admins. A login lasts 15 minutes.
-
-```bash
-login maker admin@manufacturer.medishield.example
-login carrier admin@distributor.medishield.example
-login seller admin@pharmacy.medishield.example
-login regulator admin@regulator.medishield.example
-```
-
-The manufacturer adds a medicine and a batch, and makes three packs. The answer with the
-labels goes to a file: it is **shown once**, so do not close the window before you
-have used it, and show it to nobody.
-
-```bash
-medicine=$(ask maker POST /medicines '{"code":"WALK-1","brandName":"Example","genericName":"paracetamol","strength":"500 mg","dosageForm":"tablet"}' | pick id)
-batch=$(ask maker POST /batches '{"medicineId":"'"$medicine"'","batchNo":"W-001","manufactureDate":"2026-01-01","expiryDate":"2028-01-01"}' | pick id)
-key=$(cat /proc/sys/kernel/random/uuid)   # kept, to ask again if the answer is PENDING
-ask maker POST "/batches/$batch/units" '{"count":3}' "$key" > "$work/labels.json"
-pick status < "$work/labels.json"         # COMMITTED
-units=$(pick unitCodes < "$work/labels.json")
-```
-
-If the status is `PENDING`, repeat that request with the same `"$key"` into **another**
-file after `bash app.sh reconcile`, so that the labels are not overwritten.
-
-The packs go to the distributor and on to the pharmacy. Each receiver accepts them.
-
-```bash
-shipment=$(ask maker POST /shipments '{"toMsp":"DistributorMSP","unitCodes":'"$units"'}' | pick id)
-ask carrier POST "/shipments/$shipment/accept" | pick status    # ACCEPTED
-shipment=$(ask carrier POST /shipments '{"toMsp":"PharmacyMSP","unitCodes":'"$units"'}' | pick id)
-ask seller POST "/shipments/$shipment/accept" | pick status     # ACCEPTED
-```
-
-The pharmacy sells one pack. A second sale of it is refused. The history then has six
-entries, from `REGISTERED` to `SOLD`, and `recordMatches` is `true`.
-
-```bash
-unit=$(pick unitCodes.0 < "$work/labels.json")
-ask seller POST /sales '{"unitCode":"'"$unit"'"}' | pick txId
-ask seller POST /sales '{"unitCode":"'"$unit"'"}' | pick txId   # ALREADY_SOLD
-ask seller GET "/units/$unit/history" | python3 -m json.tool
-```
-
-A recall stops the packs that are left. It cannot be taken back, so try it only on a
-batch made for it.
-
-```bash
-recall=$(ask regulator POST /recalls '{"batchId":"'"$batch"'","reason":"demonstration"}' | pick id)
-ask regulator POST "/recalls/$recall/approve" | pick status     # APPROVED
-other=$(pick unitCodes.1 < "$work/labels.json")
-ask seller POST /sales '{"unitCode":"'"$other"'"}' | pick txId  # RECALLED
-ask seller GET "/units?batch_id=$batch" | python3 -m json.tool  # "recalled": true
-```
-
-A code like `WALK-1` can be used once for each manufacturer: take another one to do
-this again.
 
 ### What each container may read
 
@@ -542,6 +577,48 @@ one `docker stats --no-stream` reading at 07:21 UTC, just after a `test/app.test
 
 The test database used another 204 MiB.
 
+### The web application (Phase 4b)
+
+One run of the exit test on 2026-12-24, on the same kind of machine. Unlike the runs above
+it did **not** start from nothing: the network was running, the contract was unchanged and
+not deployed again, and the ledger and the database were kept. The times for `up` are
+therefore not those of a first start. Not measured on Windows or WSL2.
+
+| Step | Time |
+|---|---|
+| `network.sh up` (already running) | 3 s |
+| gateway `npm ci` and tests (56) | 23 s |
+| frontend `npm ci`, `npm run check` and tests (415) | 51 s |
+| `app.sh test` (891 backend tests) | 239 s |
+| `app.sh up` (images already built) | 9 s |
+| `app.sh seed` (changes nothing the second time) | 2 s |
+| `test/app.test.sh` | 171 s |
+| `app.sh test-ui` (11 browser tests, four at a time) | 70 s |
+
+One `docker stats --no-stream` reading at 16:19 UTC, just after that run, on a system that
+had been in use for four hours:
+
+| Containers | Memory |
+|---|---|
+| 4 peers | 80 to 87 MiB each |
+| 4 contract services | 31 to 36 MiB each |
+| orderer | 30 MiB |
+| 5 certificate authorities | 8 to 10 MiB each |
+| 4 gateways | 35, 53, 61 and 316 MiB |
+| API | 78 MiB |
+| web server | 6 MiB |
+| PostgreSQL | 65 MiB |
+| total, 21 containers | about 1160 MiB |
+
+The 316 MiB belong to the regulator's gateway. Its process held 86 MiB, as much as that of
+the distributor's gateway (89 MiB). Where the rest comes from was not examined; files that the
+system keeps in memory for the container are the likely reason. The test database used
+another 138 MiB.
+
+"NOT CONFIRMED" labels were tried twice by pausing the orderer for a short time. When the
+transaction had reached it, `reconcile` found the packs on the ledger after five minutes and
+the marks went from the page. When it had not, the page said that the labels must not be used.
+
 ## Limitations
 
 Application:
@@ -587,8 +664,8 @@ Application:
 - Failed logins are counted in the API's memory, so a restart forgets them. The
   API sees every program on this computer as one address, so five wrong passwords
   for an email block that email for everyone for up to 15 minutes.
-- Traffic between the browser, API, gateways and database is plain HTTP or
-  unencrypted PostgreSQL, on one computer. The API is not meant to be reachable
+- The browser reaches the web server over HTTPS. Traffic between the web server, API,
+  gateways and database is plain HTTP or unencrypted PostgreSQL, on one computer. The API is not meant to be reachable
   from another computer.
 - The API cannot open connections to the peers or, as tested on Linux, to the
   outside. Packets to the outside are not dropped, though; only replies cannot
@@ -634,6 +711,25 @@ Application:
 - `network.sh clean` erases the ledger but not the database, so the two then
   disagree. Run `app.sh clean` too.
 
+Web application:
+
+- The certificate is self-signed. Browsers warn until you trust it. The address works on
+  this computer only, so a phone cannot open it yet (Phase 5).
+- Nothing on a page says that a medicine is genuine. The QR code can be photocopied, and
+  nothing detects copies yet (Phase 6).
+- Whoever sees the label sheet, or a PDF of it, sees the scratch codes. They are kept only in the
+  memory of the open page, but the browser and its extensions can read that.
+- Lists show the database's copy of the ledger. Only the pack history asks the ledger
+  itself.
+- A pack or batch that waits for the ledger is settled by `app.sh reconcile`, not from a
+  page.
+- Lists of batches and medicines are in the order of their numbers or codes, 50 on a page,
+  so a new one need not be on the first page. On a narrow screen a wide list scrolls
+  sideways inside its frame.
+- The pages were tried in Chromium only, at the widths of phones but not on a phone. axe finds
+  only part of all faults of accessibility, and no person who uses a screen reader has tried
+  the pages.
+
 Network and contract:
 
 - The link between a peer and its contract container is plain gRPC, without TLS,
@@ -665,6 +761,19 @@ Network and contract:
 **The image build cannot download** (`certificate verify failed`,
 `SELF_SIGNED_CERT_IN_CHAIN`). The network inspects HTTPS: set `BUILD_CA_CERT`, as
 above.
+
+**The browser warns about the certificate** of `https://localhost:5173`. That is expected: see
+"Open the application". If it warns again after you trusted the certificate, `up` has made a
+new one. If the address does not open at all, run `bash app.sh up`.
+
+**`Chromium is missing`** or **`The packages of the pages are missing`** from `test-ui`. Run the
+command in the message once (see "Browser tests").
+
+**`test-ui` cannot sign in.** The message names the email address. Check the password, or name
+another admin with `UI_EMAIL_...`. After five wrong ones wait 15 minutes.
+
+**A test of `test-ui` gets 202 where it expects 201.** The ledger did not answer in time. Check
+`network.sh status`, wait five minutes, run `bash app.sh reconcile`, then the tests again.
 
 **`up` fails with a message about `start_interval`.** Docker Engine is older than
 25. Update Docker Desktop.
@@ -708,8 +817,8 @@ exist`). PostgreSQL stopped while creating the
 database, but already counts it as created. There is nothing in it yet: run
 `bash app.sh clean`, then `up`.
 
-**Port 8000 or 5433 is taken** (`port is already allocated`). Stop the program
-that holds it (`sudo ss -ltnp | grep -E ':(8000|5433) '`).
+**Port 8000, 5173 or 5433 is taken** (`port is already allocated`). Stop the program
+that holds it (`sudo ss -ltnp | grep -E ':(8000|5173|5433) '`).
 
 **`missing or invalid settings: PEPPER_PATH (not the pepper of this database)`** in the
 API's log, or 500 `WRONG_PEPPER`. `secrets/pepper` is not the file that this database
@@ -767,7 +876,7 @@ send the write again with a new `Idempotency-Key`.
 
 **202 with `"status": "PENDING"`** (or `"pending": true`). The outcome is not known yet.
 Wait five minutes, run `bash app.sh reconcile`, then repeat the request with the same
-key. Keep labels that came with it (see "First login"). A stopped orderer also gives this answer,
+key. Keep labels that came with it (see "The API"). A stopped orderer also gives this answer,
 not 503; `network.sh up` starts it.
 
 **503 `DATABASE_UNAVAILABLE`.** The API cannot reach PostgreSQL. Run
@@ -818,7 +927,7 @@ found` inside Ubuntu). Start Docker Desktop, check that WSL integration is on fo
 Ubuntu-22.04, then close and reopen the Ubuntu window.
 
 **Wrong or Windows Node.js** (`node was not found`, `node ... is too old`, or `a
-path under /mnt/ is a Windows installation`). Use a Linux Node.js 22.13
+path under /mnt/ is a Windows installation`). Use a Linux Node.js 22.22
 or newer inside Ubuntu; the Windows one does not work. Do step 4 of the setup,
 open a new window and check that `command -v node npm` shows no `/mnt/` path.
 
@@ -837,3 +946,140 @@ cloned or edited from Windows. Clone it again inside `~` using Ubuntu.
 **`up` gives up on a CA or a peer** after Docker was reset, or after an earlier
 copy of the project ran on this computer. The saved volumes no longer match the
 keys in this folder. Run `clean`, then `up`. This erases the ledger.
+
+## The API with curl
+
+An alternative to the pages, for scripts and for looking at single answers. The API also
+describes itself at `http://127.0.0.1:8000/docs`.
+
+### Log in
+
+The login cookie is marked `Secure` and the API speaks plain HTTP on this
+computer only, so `curl` does not send the cookie back by itself. These functions
+pass it as a header from a file, which also keeps it out of the process list. Paste
+them into the Ubuntu window. They are Bash, for WSL2 and Linux; they do not work in
+PowerShell.
+
+```bash
+work=$(mktemp -d)   # only you can read a folder that mktemp makes
+api=http://127.0.0.1:8000/api/v1
+# login NAME EMAIL : asks for the password and keeps the session as NAME
+login() {
+  local p
+  read -rsp "Password of $2: " p; echo
+  printf '%s' "$p" |
+    python3 -c 'import json, sys; print(json.dumps({"email": sys.argv[1], "password": sys.stdin.read()}))' "$2" |
+    curl --noproxy '*' -sS -D "$work/headers.txt" -o "$work/session.json" \
+      -H 'Content-Type: application/json' --data @- "$api/auth/login"
+  printf 'Cookie: %s\nX-CSRF-Token: %s\n' \
+    "$(sed -n 's/^set-cookie: \(medishield_session=[^;]*\).*/\1/Ip' "$work/headers.txt")" \
+    "$(pick csrfToken < "$work/session.json")" > "$work/$1"
+}
+# ask NAME METHOD PATH [BODY] [KEY] : one request; without KEY it gets a new Idempotency-Key
+ask() {
+  local body=()
+  [[ -z ${4-} ]] || body=(--data @-)   # from stdin, so that no body is in the process list
+  printf '%s' "${4-}" |
+    curl --noproxy '*' -sS -X "$2" -H @"$work/$1" -H 'Content-Type: application/json' \
+      -H "Idempotency-Key: ${5:-$(cat /proc/sys/kernel/random/uuid)}" "${body[@]}" "$api$3"
+}
+# pick FIELD : that field of the answer it reads, or the error; "unitCodes.0" is the first of a list
+pick() {
+  python3 -c 'import json, sys
+value = answer = json.load(sys.stdin)
+try:
+    for name in sys.argv[1].split("."):
+        value = value[int(name)] if isinstance(value, list) else value[name]
+except KeyError:
+    sys.exit("{code}: {message}".format(**{"code": "no such field", "message": name} | answer))
+print(value if isinstance(value, str) else json.dumps(value))' "$1"
+}
+login maker admin@manufacturer.medishield.example
+ask maker GET /organisations; echo
+```
+
+`--noproxy` keeps the password away from a web proxy, if your shell has one set.
+
+A token lasts 15 minutes; log in again after that. Every change needs the
+`X-CSRF-Token` header, and a write to the ledger also needs a header
+`Idempotency-Key` with a new UUID. Send the same key again only when no answer
+arrived, after a 202, or after a 503 `DATABASE_UNAVAILABLE`: the API then does not
+send the write a second time. After any other error answer, use a new key, because a
+recorded failure is repeated for every later request with its key. Two errors are
+exceptions, `OPERATOR_CHECK_NEEDED` and `NOT_ON_LEDGER`: do not send that write again
+before you have read "Likely errors".
+
+An admin changes a password, their own included, with `PATCH /api/v1/users/{id}`. The
+new one has at least 12 characters. This changes your own, without showing it on the
+screen, in the shell's history or in the process list. Log in again afterwards:
+
+```bash
+user=$(ask maker GET /auth/me | pick user.id)
+read -rsp 'New password: ' p; echo
+ask maker PATCH "/users/$user" \
+  "$(printf '%s' "$p" | python3 -c 'import json, sys; print(json.dumps({"password": sys.stdin.read()}))')"; echo
+unset p
+```
+
+When you are done: `rm -rf "$work"`. That also deletes a label file you have made there.
+
+### One pack with curl
+
+This needs a running, seeded system and the functions `login`, `ask` and `pick` from
+"Log in". Log in as the four admins. A login lasts 15 minutes.
+
+```bash
+login maker admin@manufacturer.medishield.example
+login carrier admin@distributor.medishield.example
+login seller admin@pharmacy.medishield.example
+login regulator admin@regulator.medishield.example
+```
+
+The manufacturer adds a medicine and a batch, and makes three packs. The answer with the
+labels goes to a file: it is **shown once**, so do not close the window before you
+have used it, and show it to nobody.
+
+```bash
+medicine=$(ask maker POST /medicines '{"code":"WALK-1","brandName":"Example","genericName":"paracetamol","strength":"500 mg","dosageForm":"tablet"}' | pick id)
+batch=$(ask maker POST /batches '{"medicineId":"'"$medicine"'","batchNo":"W-001","manufactureDate":"2026-01-01","expiryDate":"2028-01-01"}' | pick id)
+key=$(cat /proc/sys/kernel/random/uuid)   # kept, to ask again if the answer is PENDING
+ask maker POST "/batches/$batch/units" '{"count":3}' "$key" > "$work/labels.json"
+pick status < "$work/labels.json"         # COMMITTED
+units=$(pick unitCodes < "$work/labels.json")
+```
+
+If the status is `PENDING`, repeat that request with the same `"$key"` into **another**
+file after `bash app.sh reconcile`, so that the labels are not overwritten.
+
+The packs go to the distributor and on to the pharmacy. Each receiver accepts them.
+
+```bash
+shipment=$(ask maker POST /shipments '{"toMsp":"DistributorMSP","unitCodes":'"$units"'}' | pick id)
+ask carrier POST "/shipments/$shipment/accept" | pick status    # ACCEPTED
+shipment=$(ask carrier POST /shipments '{"toMsp":"PharmacyMSP","unitCodes":'"$units"'}' | pick id)
+ask seller POST "/shipments/$shipment/accept" | pick status     # ACCEPTED
+```
+
+The pharmacy sells one pack. A second sale of it is refused. The history then has six
+entries, from `REGISTERED` to `SOLD`, and `recordMatches` is `true`.
+
+```bash
+unit=$(pick unitCodes.0 < "$work/labels.json")
+ask seller POST /sales '{"unitCode":"'"$unit"'"}' | pick txId
+ask seller POST /sales '{"unitCode":"'"$unit"'"}' | pick txId   # ALREADY_SOLD
+ask seller GET "/units/$unit/history" | python3 -m json.tool
+```
+
+A recall stops the packs that are left. It cannot be taken back, so try it only on a
+batch made for it.
+
+```bash
+recall=$(ask regulator POST /recalls '{"batchId":"'"$batch"'","reason":"demonstration"}' | pick id)
+ask regulator POST "/recalls/$recall/approve" | pick status     # APPROVED
+other=$(pick unitCodes.1 < "$work/labels.json")
+ask seller POST /sales '{"unitCode":"'"$other"'"}' | pick txId  # RECALLED
+ask seller GET "/units?batch_id=$batch" | python3 -m json.tool  # "recalled": true
+```
+
+A code like `WALK-1` can be used once for each manufacturer: take another one to do
+this again.
