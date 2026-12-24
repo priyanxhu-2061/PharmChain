@@ -1,6 +1,7 @@
 @import "tailwindcss";
 
-/* The colours of the approved drawings, by what they are for. No other file names a colour. */
+/* The colours of the approved drawings, by what they are for. No other file names a colour. "edge" is
+   darker than drawn, because the border of a field needs a contrast of 3:1. */
 @theme {
     --color-*: initial;
     --color-white: #ffffff;
@@ -10,7 +11,7 @@
     --color-menu: #3d536c;
     --color-line: #d5dee8;
     --color-line-soft: #e6ecf2;
-    --color-edge: #8fa4b8;
+    --color-edge: #768ba1;
     --color-edge-soft: #9db4c9;
     --color-off: #eef2f6;
     --color-action: #0369a1;
@@ -52,7 +53,8 @@
         @apply border border-edge-soft bg-white text-action-dark hover:bg-chosen;
     }
 
-    .btn:disabled {
+    .btn:disabled,
+    .btn[aria-disabled="true"] {
         @apply cursor-not-allowed border border-line bg-off text-quiet;
     }
 

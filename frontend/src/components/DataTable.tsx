@@ -11,12 +11,12 @@ export interface Column<T> {
     mono?: boolean;
 }
 
-// The four states of a list. "list" is what usePage gives.
+// The four states of a list. "list" is what usePage gives; a list without pages leaves out the last two.
 export function DataTable<T>({ label, columns, rowKey, list, empty }: {
     label: string; columns: Column<T>[]; rowKey: (row: T) => string | number;
-    list: Pick<List<T>, 'rows' | 'loading' | 'error' | 'reload'>; empty: string;
+    list: Pick<List<T>, 'rows' | 'loading' | 'error' | 'reload'> & Partial<Pick<List<T>, 'page' | 'goTo'>>; empty: string;
 }) {
-    const { rows, loading, error, reload } = list;
+    const { rows, loading, error, reload, page = 1, goTo } = list;
     return (
         <>
             {error && (
@@ -27,7 +27,14 @@ export function DataTable<T>({ label, columns, rowKey, list, empty }: {
                 </div>
             )}
             {loading && <Loading/>}
-            {rows?.length === 0 && <p className="border border-line bg-white px-4 py-8 text-center text-quiet">{empty}</p>}
+            {rows?.length === 0 && (
+                <div className="border border-line bg-white px-4 py-8 text-center text-quiet">
+                    <p>{page > 1 ? 'This page is empty.' : empty}</p>
+                    {page > 1 && goTo && (
+                        <button type="button" className="btn btn-secondary mt-3" onClick={() => goTo(1)}>Go to page 1</button>
+                    )}
+                </div>
+            )}
             {!!rows?.length && (
                 // Wide tables scroll in here, not the page. tabIndex lets the keyboard scroll it.
                 <div role="region" aria-label={label} tabIndex={0} className="overflow-x-auto border border-line bg-white">

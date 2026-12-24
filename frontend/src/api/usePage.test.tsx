@@ -50,7 +50,36 @@ test('filters are read from the URL and written to it, and a new filter starts a
     expect(new URLSearchParams(window.location.search).toString()).toBe('status=+OPEN+');
 });
 
-test.each(['0', '-1', '1.5', 'x', '99999999999999999999'])('page=%s in the URL is page 1', async page => {
+test('several filters can change at once, together or one after the other', async () => {
+    const server = fakeApi({ 'GET /shipments': rows(3) });
+    open('/shipments?page=2');
+    await screen.findByText('3 rows');
+    await act(async () => list.setFilters({ direction: 'outgoing', status: 'OPEN' }));
+    expect(server.calls.at(-1)!.path).toBe('/shipments?direction=outgoing&status=OPEN&limit=51&offset=0');
+    await act(async () => {
+        list.setFilter('direction', 'incoming');
+        list.setFilter('status', 'CANCELLED');
+    });
+    expect(server.calls.at(-1)!.path).toBe('/shipments?direction=incoming&status=CANCELLED&limit=51&offset=0');
+    // The browser's back button is followed, not what was set last.
+    await act(async () => list.goTo(2));
+    await act(async () => {
+        window.history.back();
+        await new Promise(done => window.addEventListener('popstate', done, { once: true }));
+    });
+    await act(async () => list.setFilter('direction', 'outgoing'));
+    expect(new URLSearchParams(window.location.search).toString()).toBe('status=CANCELLED&direction=outgoing');
+});
+
+test('the last page that the API can give is still asked for', async () => {
+    const server = fakeApi({ 'GET /shipments': rows(0) });
+    open('/shipments?page=20001');
+    await screen.findByText('0 rows');
+    expect(server.calls[0].path).toContain('offset=1000000');
+});
+
+// The API refuses an offset above 1,000,000.
+test.each(['0', '-1', '1.5', 'x', '20002', '99999999999999999999'])('page=%s in the URL is page 1', async page => {
     fakeApi({ 'GET /shipments': rows(0) });
     open(`/shipments?page=${page}`);
     await screen.findByText('0 rows');

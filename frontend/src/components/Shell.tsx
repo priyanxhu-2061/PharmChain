@@ -1,5 +1,5 @@
 import { LogOut, Menu, X } from 'lucide-react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { NavLink, useNavigate } from 'react-router';
 import { pagesFor } from '../pages';
 import { type Role, useSession } from '../session/useSession';
@@ -40,7 +40,9 @@ function MenuContent({ onChoice }: { onChoice?: () => void }) {
 
 function Drawer({ onClose }: { onClose: () => void }) {
     const ref = useRef<HTMLDialogElement>(null);
-    useEffect(() => {
+    // Not useEffect: it cleans up after React has removed the dialog, too late for the browser to
+    // give the focus back to where it was.
+    useLayoutEffect(() => {
         const dialog = ref.current!;
         dialog.showModal();
         return () => dialog.close();

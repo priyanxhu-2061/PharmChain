@@ -1,8 +1,9 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { App } from './App';
 import { createQueryClient } from './api/queryClient';
+import { PAGES } from './pages';
 import { fakeApi, person } from './test/fakeApi';
 
 function open(url: string, role = 'PHARMACY', more?: object) {
@@ -57,6 +58,20 @@ test.each([['/batches/1', 'Batches'], ['/shipments/1', 'Shipments'], ['/packs/AB
         await waitFor(() => expect(screen.getByRole('link', { name: label }).getAttribute('aria-current')).toBe('page'));
         expect(screen.getByText('This page comes in a later step.')).toBeDefined();
     });
+
+test('a page that breaks shows a plain page without the cause, and a way back', async () => {
+    // React reports the error to the console by itself.
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const Broken = () => {
+        throw new Error('internal detail');
+    };
+    window.history.replaceState(null, '', '/stock');
+    fakeApi({ 'GET /auth/me': person('PHARMACY') });
+    render(<App client={createQueryClient()} pages={PAGES.map(page => ({ ...page, view: <Broken/> }))}/>);
+    await screen.findByRole('heading', { name: 'This page could not be shown' });
+    expect(document.body.textContent).not.toMatch(/internal detail| at |App\.test/);
+    expect(screen.getByRole('link', { name: 'Start again' }).getAttribute('href')).toBe('/');
+});
 
 test('an unknown address says so', async () => {
     open('/no-such-page');

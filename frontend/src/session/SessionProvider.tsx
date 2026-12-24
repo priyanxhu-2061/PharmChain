@@ -29,12 +29,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const [signOutUnconfirmed, setSignOutUnconfirmed] = useState(false);
     // The present user, for answers that arrive later.
     const current = useRef<SessionUser | null>(null);
+    const windowOpen = useRef(false);
+    const checking = useRef(false);
 
     const adopt = useCallback((session: Schemas['SessionOut']) => {
         const user = session.user as SessionUser;
         const before = current.current;
         setCsrfToken(session.csrfToken);
         current.current = user;
+        windowOpen.current = false;
         setSignOutUnconfirmed(false);
         const next: State = { status: 'in', user, ended: false };
         if (before && before.id !== user.id) {
@@ -52,7 +55,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             adopt(await readSession());
         } catch (error) {
             const nobody = error instanceof ApiError && error.status === 401;
-            setState(nobody ? { status: 'out' } : { status: 'failed', error });
+            if (!nobody) {
+                setState({ status: 'failed', error });
+            } else if (window.location.pathname === '/sign-out') {
+                // Whoever signs in here must not be signed out at once.
+                setState({ status: 'leaving', next: { status: 'out' } });
+            } else {
+                setState({ status: 'out' });
+            }
         }
     }, [adopt]);
 
@@ -89,8 +99,44 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             }
             return;
         }
+        windowOpen.current = true;
         setState(now => now.status === 'in' ? { ...now, ended: true } : now);
     }), [adopt]);
+
+    // Another tab may have signed in someone else. Until this one knows, it would show their data
+    // under the first person's name. So it asks when the user comes back to it.
+    useEffect(() => {
+        async function check() {
+            const user = current.current;
+            if (!user || windowOpen.current || checking.current || document.visibilityState !== 'visible') {
+                return;
+            }
+            checking.current = true;
+            try {
+                const session = await readSession();
+                // Unless someone signed in or out here in the meantime.
+                if (current.current !== user) {
+                    return;
+                }
+                if (session.user.id === user.id) {
+                    // Only this, so that a write in flight and the page stay as they are.
+                    setCsrfToken(session.csrfToken);
+                } else {
+                    adopt(session);
+                }
+            } catch {
+                // An ended session was reported on its own. Anything else says nothing about it.
+            } finally {
+                checking.current = false;
+            }
+        }
+        window.addEventListener('focus', check);
+        document.addEventListener('visibilitychange', check);
+        return () => {
+            window.removeEventListener('focus', check);
+            document.removeEventListener('visibilitychange', check);
+        };
+    }, [adopt]);
 
     const signIn = useCallback(async (email: string, password: string) => {
         adopt((await api<Schemas['SessionOut']>('POST', '/auth/login', { body: { email, password } })).data);
@@ -101,6 +147,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         // At once, not after the answer: a slow server must not keep the data on screen.
         setCsrfToken('');
         current.current = null;
+        windowOpen.current = false;
         setState({ status: 'leaving', next: { status: 'out' } });
         answer.catch((error: unknown) => {
             if (!(error instanceof ApiError && error.status === 401) && !current.current) {

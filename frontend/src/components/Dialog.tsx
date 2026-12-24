@@ -1,12 +1,14 @@
 import { X } from 'lucide-react';
-import { type ReactNode, useEffect, useId, useRef } from 'react';
+import { type ReactNode, useId, useLayoutEffect, useRef } from 'react';
 
 // A window over the page, open as long as it is rendered. The browser keeps the keyboard inside
 // and returns the focus afterwards. Without onClose the user cannot dismiss it.
 export function Dialog({ title, onClose, children }: { title: string; onClose?: () => void; children: ReactNode }) {
     const ref = useRef<HTMLDialogElement>(null);
     const titleId = useId();
-    useEffect(() => {
+    // Not useEffect: it cleans up after React has removed the dialog, too late for the browser to
+    // give the focus back to where it was.
+    useLayoutEffect(() => {
         const dialog = ref.current!;
         dialog.showModal();
         return () => dialog.close();

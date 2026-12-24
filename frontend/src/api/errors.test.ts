@@ -15,8 +15,15 @@ const PYTHON = [
     /(?<!class )\b(?:failure|LedgerRefused)\(\s*([^,)]+)[,)]/g,
 ];
 const TYPESCRIPT = [/\bnew ApiError\(\s*[^,]+,\s*([^,]+),/g, /\bfail\(\s*([^,)]+),/g];
-// Places that only pass on a code raised elsewhere.
-const PASSED_ON = ['code', 'refused.code', 'row.error_code', 'code: str', 'code: string'];
+// Places that only pass on a code raised elsewhere, or define the function that does.
+const PASSED_ON: Record<string, string[]> = {
+    'backend/app/services/ledger.py': ['code', 'code: str', 'refused.code', 'row.error_code'],
+    'backend/app/services/gateway.py': ['code'],
+    'backend/app/services/units.py': ['refused.code'],
+    'backend/app/services/organisations.py': ['refused.code'],
+    'gateway/src/fabric.ts': ['code'],
+    'chaincode/src/support.ts': ['code: string'],
+};
 
 function raised(files: Record<string, string>, patterns: RegExp[]) {
     const codes = new Set<string>();
@@ -33,7 +40,7 @@ function raised(files: Record<string, string>, patterns: RegExp[]) {
             const written = /^["']([A-Z_]+)["']$/.exec(code)?.[1] ?? constants.get(code);
             if (written) {
                 codes.add(written);
-            } else if (!PASSED_ON.includes(code)) {
+            } else if (!PASSED_ON[file.replace(/^[./]+/, '')]?.includes(code)) {
                 unclear.push(`${file}: ${code}`);
             }
         }

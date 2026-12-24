@@ -1,6 +1,7 @@
 import { type QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
 import { createBrowserRouter, Navigate, Outlet, type RouteObject, RouterProvider } from 'react-router';
+import { BrokenPage } from './components/BrokenPage';
 import { NotAPage } from './components/NotAPage';
 import { Shell } from './components/Shell';
 import { type Page, PAGES, pagesFor } from './pages';
@@ -17,6 +18,7 @@ function FirstPage() {
 
 const routesOf = (pages: Page[]): RouteObject[] => [{
     element: <SessionProvider><Shell><Outlet/></Shell></SessionProvider>,
+    errorElement: <BrokenPage/>,
     children: [
         { path: '/', element: <FirstPage/> },
         { path: '/sign-out', element: <SignOut/> },

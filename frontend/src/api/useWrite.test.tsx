@@ -132,7 +132,54 @@ test('a session that ends after a lost answer leaves the outcome unknown', async
     expect(new Set(form.keys()).size).toBe(1);
 });
 
-test('reset clears the result, but not the key of an unknown outcome', async () => {
+test('an unknown outcome keeps its key while other content is sent in between', async () => {
+    const form = start(noConnection as () => Answer);
+    await form.send('A');
+    form.next(refusal(400, 'INVALID_INPUT'));
+    await form.send('B');
+    expect(form.result.current.state).toBe('refused');
+    form.next(DONE);
+    await form.send('A');
+    const [first, other, again] = form.keys();
+    expect(other).not.toBe(first);
+    expect(again).toBe(first);
+    // Settled now, so the same content is a new request.
+    await form.send('A');
+    expect(form.keys()[3]).not.toBe(first);
+});
+
+test('two unknown outcomes keep their own keys, and retry repeats the latest', async () => {
+    const form = start(noConnection as () => Answer);
+    await form.send('A');
+    await form.send('B');
+    await form.retry();
+    await form.send('A');
+    const [a, b, retried, again] = form.keys();
+    expect([retried, again]).toEqual([b, a]);
+    expect(form.bodies()).toEqual(['A', 'B', 'B', 'A']);
+});
+
+test('a write without content has a key too', async () => {
+    const server = fakeApi({ 'POST /sales': noConnection });
+    const { result } = renderHook(() => useWrite(key => api('POST', '/sales', { key })));
+    await act(async () => result.current.submit(undefined));
+    await act(async () => result.current.submit(undefined));
+    const [first, second] = server.calls.map(({ headers }) => headers.get('Idempotency-Key'));
+    expect(first).toMatch(/^[0-9a-f-]{36}$/);
+    expect(second).toBe(first);
+});
+
+test('a ledger that cannot be reached settles nothing about an earlier unclear attempt', async () => {
+    const form = start(noConnection as () => Answer);
+    await form.send();
+    form.next(refusal(503, 'LEDGER_UNAVAILABLE'));
+    await form.retry();
+    expect(form.result.current.state).toBe('unknown');
+    await form.retry();
+    expect(new Set(form.keys()).size).toBe(1);
+});
+
+test('reset clears the result, but not the key of an unsettled write', async () => {
     const form = start(noConnection as () => Answer);
     await form.send();
     act(() => form.result.current.reset());
@@ -142,7 +189,5 @@ test('reset clears the result, but not the key of an unknown outcome', async () 
     await form.send();
     act(() => form.result.current.reset());
     await form.send();
-    const [first, second, afterPending] = form.keys();
-    expect(second).toBe(first);
-    expect(afterPending).not.toBe(first);
+    expect(new Set(form.keys()).size).toBe(1);
 });

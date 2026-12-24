@@ -67,6 +67,7 @@ async function signIn(user: ReturnType<typeof userEvent.setup>, email: string) {
     await user.type(screen.getByLabelText('Password'), 'a password');
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
 }
+const comeBack = () => act(async () => void window.dispatchEvent(new Event('focus')));
 const signInWindow = () => screen.findByRole('dialog', { name: 'Your session has ended' });
 const noWindow = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
@@ -269,4 +270,88 @@ test('a page that warns before it is left also stops the sign-out', async () => 
     await user.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(screen.getByLabelText('Note')).toHaveProperty('value', 'do not leave');
     expect(server.to('POST /auth/logout')).toEqual([]);
+});
+
+test('signing in at the address /sign-out does not sign out again', async () => {
+    const { server, user } = await open({ 'GET /auth/me': signedOut, 'POST /auth/login': pharmacy }, '/sign-out');
+    await signIn(user, 'pharmacy@medishield.example');
+    await screen.findByText('packs of first');
+    expect(server.to('POST /auth/logout')).toEqual([]);
+});
+
+test('coming back to the tab takes over the token of the same person and leaves the page alone', async () => {
+    const answer = later<Answer>();
+    const { server, user } = await openSignedIn({ 'POST /sales': () => answer.promise });
+    await user.type(screen.getByLabelText('Note'), 'kept');
+    await user.click(screen.getByRole('button', { name: 'Sell' }));
+    server.answers['GET /auth/me'] = { status: 200, json: { ...pharmacy.json, csrfToken: 'newer token' } };
+    await comeBack();
+    expect(server.to('GET /auth/me')).toHaveLength(2);
+    // Nothing on the page is read again, and the write in flight is neither lost nor repeated.
+    expect(server.to('GET /units')).toHaveLength(1);
+    await act(async () => answer.settle({ status: 201, json: {} }));
+    await screen.findByText('Sold');
+    expect(server.to('POST /sales')).toHaveLength(1);
+    expect(screen.getByLabelText('Note')).toHaveProperty('value', 'kept');
+    expect(mounted).toBe(1);
+
+    await user.click(screen.getByRole('button', { name: 'Sell' }));
+    expect(server.to('POST /sales')[1].headers.get('X-CSRF-Token')).toBe('newer token');
+});
+
+test('a write that is refused while the token is taken over can be sent again', async () => {
+    const answer = later<Answer>();
+    const { server, user } = await openSignedIn({ 'POST /sales': () => answer.promise });
+    await user.click(screen.getByRole('button', { name: 'Sell' }));
+    server.answers['GET /auth/me'] = { status: 200, json: { ...pharmacy.json, csrfToken: 'newer token' } };
+    await comeBack();
+    await act(async () => answer.settle(refusal(403, 'CSRF_FAILED')));
+    server.answers['POST /sales'] = { status: 201, json: {} };
+    await user.click(screen.getByRole('button', { name: 'Send again' }));
+    await screen.findByText('Sold');
+    const [first, second] = server.to('POST /sales').map(({ headers }) => headers);
+    expect(second.get('X-CSRF-Token')).toBe('newer token');
+    expect(second.get('Idempotency-Key')).toBe(first.get('Idempotency-Key'));
+});
+
+test('coming back after another person signed in elsewhere clears everything of the first', async () => {
+    const { server, client, user } = await openSignedIn();
+    await user.type(screen.getByLabelText('Note'), 'do not leave');
+    server.answers['GET /auth/me'] = person('MANUFACTURER');
+    await comeBack();
+    await screen.findByRole('heading', { name: 'Medicines' });
+    expect(client.getQueryCache().getAll()).toEqual([]);
+    expect(mounted).toBe(0);
+});
+
+test('coming back to an ended session opens the window, and no more is asked while it is open', async () => {
+    const { server } = await openSignedIn();
+    server.answers['GET /auth/me'] = signedOut;
+    await comeBack();
+    await signInWindow();
+    await comeBack();
+    expect(server.to('GET /auth/me')).toHaveLength(2);
+    expect(mounted).toBe(1);
+});
+
+test('coming back asks once at a time, and an unclear answer changes nothing', async () => {
+    const answer = later<Answer>();
+    const { server } = await openSignedIn();
+    server.answers['GET /auth/me'] = () => answer.promise;
+    await comeBack();
+    await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+    expect(server.to('GET /auth/me')).toHaveLength(2);
+    await act(async () => answer.settle(refusal(503, 'DATABASE_UNAVAILABLE')));
+    server.answers['GET /auth/me'] = noConnection;
+    await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+    expect(server.to('GET /auth/me')).toHaveLength(3);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText('packs of first')).toBeDefined();
+});
+
+test('nobody is asked about when nobody is signed in', async () => {
+    const { server } = await open({ 'GET /auth/me': signedOut });
+    await screen.findByLabelText('Password');
+    await comeBack();
+    expect(server.to('GET /auth/me')).toHaveLength(1);
 });

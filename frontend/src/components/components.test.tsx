@@ -38,19 +38,37 @@ test('rows already read stay when reading them again fails, below the error', ()
     expect(screen.getByText('B-1')).toBeDefined();
 });
 
+test('a page past the end is not called an empty list, and leads back to page 1', async () => {
+    const goTo = vi.fn();
+    render(table({ rows: [], page: 3, goTo }));
+    expect(screen.queryByText('No batches yet.')).toBeNull();
+    expect(screen.getByText('This page is empty.')).toBeDefined();
+    await userEvent.click(screen.getByRole('button', { name: 'Go to page 1' }));
+    expect(goTo).toHaveBeenCalledWith(1);
+});
+
 test('the pager moves one page and stops at both ends', async () => {
     const goTo = vi.fn();
     const { rerender } = render(<Pager list={{ page: 1, hasNext: true, goTo }}/>);
-    expect(screen.getByRole('button', { name: 'Previous' })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('button', { name: 'Previous' })).toHaveProperty('ariaDisabled', 'true');
+    await userEvent.click(screen.getByRole('button', { name: 'Previous' }));
+    expect(goTo).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(goTo).toHaveBeenLastCalledWith(2);
     rerender(<Pager list={{ page: 2, hasNext: false, goTo }}/>);
     expect(screen.getByText('Page 2')).toBeDefined();
-    expect(screen.getByRole('button', { name: 'Next' })).toHaveProperty('disabled', true);
-    await userEvent.click(screen.getByRole('button', { name: 'Previous' }));
+    expect(screen.getByRole('button', { name: 'Next' })).toHaveProperty('ariaDisabled', 'true');
+    const previous = screen.getByRole('button', { name: 'Previous' });
+    await userEvent.click(previous);
     expect(goTo).toHaveBeenLastCalledWith(1);
+    // While page 1 is read, nothing is known of a next page. The keyboard must not lose its place.
     rerender(<Pager list={{ page: 1, hasNext: false, goTo }}/>);
-    expect(screen.queryByRole('button')).toBeNull();
+    expect(document.activeElement).toBe(previous);
+});
+
+test('a list of one page needs no buttons', () => {
+    const { container } = render(<Pager list={{ page: 1, hasNext: false, goTo: vi.fn() }}/>);
+    expect(container.textContent).toBe('Page 1');
 });
 
 test('a dialog has the name of its title and closes with Escape and with its button', async () => {
@@ -100,4 +118,19 @@ test('a write shows its outcome in words', async () => {
     expect(container.textContent).toMatch(/^Outcome not known/);
     await userEvent.click(screen.getByRole('button', { name: 'Ask again' }));
     expect(retry).toHaveBeenCalledOnce();
+});
+
+test.each([['NOT_ON_LEDGER', 409], ['OPERATOR_CHECK_NEEDED', 500]])(
+    '%s names whom to ask and offers no question that has the same answer every time', (code, status) => {
+        const { container } = render(<WriteResult write={write({ state: 'unknown', error: new ApiError(status, code, '') })} done=""/>);
+        expect(container.textContent).toMatch(/^Outcome not known.*tell the operator/);
+        expect(container.textContent).not.toMatch(/ask again/i);
+        expect(screen.queryByRole('button')).toBeNull();
+    });
+
+test('an unknown outcome after a new sign-in does not ask for another sign-in', () => {
+    const error = new ApiError(401, 'NOT_AUTHENTICATED', '');
+    const { container } = render(<WriteResult write={write({ state: 'unknown', error })} done=""/>);
+    expect(container.textContent).not.toContain('Sign in to go on');
+    expect(screen.getByRole('button', { name: 'Ask again' })).toBeDefined();
 });
