@@ -513,9 +513,7 @@ def test_a_repeat_whose_batch_has_just_been_removed_gets_the_failure(
     def reconciled_just_after(*args, **kwargs):
         outcome = submit(*args, **kwargs)
         row = db.scalars(select(BlockchainTransaction)).one()
-        service.settle(
-            db, row.id, row.function_name, row.entity_id, "FAILED", error_code="NOT_ON_LEDGER"
-        )
+        service.settle(db, row.id, row.function_name, "FAILED", error_code="NOT_ON_LEDGER")
         return outcome
 
     monkeypatch.setattr(service, "submit", reconciled_just_after)
@@ -546,9 +544,9 @@ def test_a_batch_that_cannot_be_removed_leaves_its_row_pending(maker, db, ledger
 
 def test_only_a_batch_registration_removes_its_batch(maker, db):
     batch_id = register(maker).json()["id"]
-    # As a later phase might: another operation on the same batch.
+    # Another function's failure, with the same ID.
     row = BlockchainTransaction(
-        function_name="RegisterMedicineUnits",
+        function_name="SuspendOrganisation",
         entity_type="medicine_batch",
         entity_id=batch_id,
         idempotency_key=uuid.uuid4(),
@@ -557,5 +555,5 @@ def test_only_a_batch_registration_removes_its_batch(maker, db):
     )
     db.add(row)
     db.commit()
-    assert service.settle(db, row.id, row.function_name, batch_id, "FAILED", error_code="X")
+    assert service.settle(db, row.id, row.function_name, "FAILED", error_code="X")
     assert db.scalar(select(func.count(MedicineBatch.id))) == 1

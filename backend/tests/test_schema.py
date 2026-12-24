@@ -209,9 +209,10 @@ def test_models_and_migration_agree(engine, alembic_config):
 
 
 def test_the_migration_keeps_the_batches_that_are_there(engine, alembic_config):
-    """From the Phase 3 schema, with rows in it, up and down again."""
+    """From the Phase 3 schema, with rows in it, up and down again. A batch whose registration is
+    not settled is locked by it."""
     names = "id, medicine_id, batch_no, manufacture_date, expiry_date, data_hash"
-    query = text(f"SELECT {names} FROM medicine_batches")
+    query = text(f"SELECT {names} FROM medicine_batches ORDER BY id")
     command.downgrade(alembic_config, "0001")
     try:
         with engine.begin() as connection:
@@ -226,21 +227,36 @@ def test_the_migration_keeps_the_batches_that_are_there(engine, alembic_config):
                     SELECT gen_random_uuid(), id, 'c', 'b', 'g', 's', 'd' FROM org RETURNING id
                 )
                 INSERT INTO medicine_batches ({names})
-                SELECT gen_random_uuid(), id, 'B', '2026-01-01', '2028-01-01', repeat('0', 64)
-                FROM made""")
+                SELECT gen_random_uuid(), id, status, '2026-01-01', '2028-01-01', repeat('0', 64)
+                FROM made, (VALUES ('PENDING'), ('COMMITTED')) AS wanted (status)""")
+            )
+            connection.execute(
+                text("""
+                INSERT INTO blockchain_transactions
+                    (id, function_name, entity_type, entity_id, idempotency_key, request_hash,
+                     status)
+                SELECT gen_random_uuid(), 'RegisterMedicineBatch', 'medicine_batch', id::text,
+                       gen_random_uuid(), repeat('0', 64), batch_no
+                FROM medicine_batches""")
             )
             before = connection.execute(query).all()
         command.upgrade(alembic_config, "head")
         with engine.connect() as connection:
-            assert len(before) == 1 and connection.execute(query).all() == before
-            assert connection.scalar(text("SELECT pending_tx_id FROM medicine_batches")) is None
+            assert len(before) == 2 and connection.execute(query).all() == before
+            locks = connection.execute(
+                text(
+                    "SELECT b.batch_no, t.entity_id = b.id::text FROM medicine_batches b"
+                    " LEFT JOIN blockchain_transactions t ON t.id = b.pending_tx_id"
+                )
+            ).all()
+            assert sorted(locks) == [("COMMITTED", None), ("PENDING", True)]
         command.downgrade(alembic_config, "0001")
         with engine.connect() as connection:
             assert connection.execute(query).all() == before
     finally:
         command.upgrade(alembic_config, "head")
         with engine.begin() as connection:
-            connection.execute(text("TRUNCATE organisations CASCADE"))
+            connection.execute(text("TRUNCATE organisations, blockchain_transactions CASCADE"))
 
 
 def test_downgrade_removes_everything_and_upgrade_restores_it(engine, alembic_config):

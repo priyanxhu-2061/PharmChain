@@ -407,9 +407,10 @@ first request may have been saved before the connection was lost, and a new key 
 write it twice.
 
 **409 `NOT_ON_LEDGER`** when a key is repeated. `reconcile` did not find the write on
-the ledger and recorded it as failed. Fabric may still have committed it afterwards,
-so look first for its transaction in the API's log, with the command below. If
-nothing is listed there, send the write again with a new key.
+the ledger and recorded it as failed. Fabric may still have committed it afterwards.
+Do not send it again until an operator has looked on the ledger and it is not there;
+then use a new key. The API's log (command below) can show that it was written, but
+an empty log does not prove that it was not.
 
 **500 `OPERATOR_CHECK_NEEDED`.** `reconcile` recorded a write as failed, and Fabric
 committed it afterwards. **Do not send it again:** with a new key, a second batch

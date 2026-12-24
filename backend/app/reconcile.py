@@ -235,7 +235,7 @@ def settle_row(session: Session, gateway: GatewayClient, row: Row) -> str:
         raise Unsettled(f"this command does not know {row.function_name}")
     error_code = ledger.NOT_ON_LEDGER if outcome == "FAILED" else None
     if outcome and ledger.settle(
-        session, row.id, row.function_name, row.entity_id, outcome, error_code=error_code
+        session, row.id, row.function_name, outcome, error_code=error_code
     ):
         return outcome
     return "already settled"

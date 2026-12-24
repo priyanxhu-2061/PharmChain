@@ -1,5 +1,6 @@
 """What a settled write changes, and the lock on rows whose change is not settled."""
 
+import re
 import threading
 import time
 import uuid
@@ -247,13 +248,18 @@ def test_the_request_and_reconcile_together_run_the_effect_once(
 
 @pytest.mark.parametrize("by", ["request", "reconcile"])
 @pytest.mark.parametrize("found, status", [(True, 202), (False, 409)])
-def test_an_exception_in_an_effect_changes_nothing(system, monkeypatch, by, found, status):
+@pytest.mark.parametrize(
+    "fault", [RuntimeError("a bug"), ApiError(409, "CHANGE_PENDING", "a bug")], ids=["bug", "api"]
+)
+def test_an_exception_in_an_effect_changes_nothing(
+    system, monkeypatch, caplog, by, found, status, fault
+):
     real = EFFECTS[REGISTER_BATCH]
 
     def broken(session, row):
         # After a change of its own, which must go too.
         session.execute(update(MedicineBatch).values(batch_no="changed"))
-        raise RuntimeError("a bug")
+        raise fault
 
     system.ledger.answer = LOST
     if by == "reconcile":
@@ -262,7 +268,14 @@ def test_an_exception_in_an_effect_changes_nothing(system, monkeypatch, by, foun
     if by == "request":
         system.ledger.answer = system.ledger.succeed if found else refusal(409, "ALREADY_EXISTS")
         # Never "failed" after a commit on Fabric.
-        assert system.register().status_code == status
+        response = system.register()
+        assert response.status_code == status
+        assert found or response.json()["code"] == "ALREADY_EXISTS"
+        # Where it happened, and never the message.
+        (record,) = [each for each in caplog.records if each.levelname == "ERROR"]
+        said = record.getMessage()
+        assert REGISTER_BATCH in said and type(fault).__name__ in said and "a bug" not in said
+        assert re.search(r"test_effects\.py:\d+", said)
     system.age()
     system.ledger.answer = system.on_ledger() if found else refusal(404, "NOT_FOUND")
     if by == "reconcile":
@@ -286,6 +299,14 @@ def test_a_function_without_an_effect_is_neither_stored_nor_sent(system):
             request={}, entity_type="x", entity_id="x", action="x", prepare=prepared.append,
         )  # fmt: skip
     assert prepared == [] and system.ledger.calls == [] and system.rows() == []
+
+
+def test_a_function_without_an_effect_is_not_settled(system):
+    row_id = system.pending()
+    with Session(system.session.get_bind()) as session, pytest.raises(KeyError):
+        service.settle(session, row_id, "Unknown", "COMMITTED")
+    (row,) = system.rows()
+    assert (row.id, row.status) == (row_id, "PENDING")
 
 
 # --- The lock ---
@@ -337,7 +358,7 @@ def test_a_refused_take_records_nothing_and_its_key_stays_free(system):
     )
     assert system.locks() == {ids[0]: None, ids[1]: other}
 
-    service.settle(system.session, other, "SuspendOrganisation", "", "COMMITTED")
+    service.settle(system.session, other, "SuspendOrganisation", "COMMITTED")
     outcome = system.submit(ids, same_key)
     assert (outcome.status, outcome.replayed) == ("COMMITTED", False)
 
@@ -373,7 +394,7 @@ def test_overlapping_changes_at_once_give_one_success(system):
         assert len(system.rows()) == before + 1
         for row in system.rows():
             if row.status == "PENDING":
-                service.settle(system.session, row.id, row.function_name, "", "COMMITTED")
+                service.settle(system.session, row.id, row.function_name, "COMMITTED")
 
 
 @pytest.mark.parametrize("step", ["take", "settle"])
@@ -392,7 +413,7 @@ def test_locks_are_taken_in_id_order(system, step):
                 service.take(session, MedicineBatch, list(reversed(ids)), row_id)
                 session.commit()
             else:
-                service.settle(session, row_id, "SuspendOrganisation", "", "COMMITTED")
+                service.settle(session, row_id, "SuspendOrganisation", "COMMITTED")
 
     lock = select(MedicineBatch.id).with_for_update(nowait=True)
     with ThreadPoolExecutor(1) as pool:
@@ -422,7 +443,7 @@ def test_a_request_that_reconcile_settled_first_is_not_a_replay(system):
     def settled_first(call):
         with Session(system.session.get_bind()) as other:
             row_id = other.scalar(select(BlockchainTransaction.id))
-            service.settle(other, row_id, "SuspendOrganisation", "", "COMMITTED")
+            service.settle(other, row_id, "SuspendOrganisation", "COMMITTED")
         return LOST(call)
 
     system.ledger.answer = settled_first
@@ -459,20 +480,23 @@ def test_known_answers_a_stored_key_and_sends_nothing(system):
     assert len(system.ledger.calls) == calls + 1
 
 
-def test_a_failed_warning_does_not_let_a_repeat_suggest_a_new_key(system, monkeypatch):
+@pytest.mark.parametrize(
+    "fault", [OperationalError("UPDATE", {}, Exception("gone")), RuntimeError("a bug")]
+)
+def test_a_failed_warning_does_not_let_a_repeat_suggest_a_new_key(system, monkeypatch, fault):
     """The ledger holds the write, the row says NOT_ON_LEDGER, and correcting it failed too."""
 
     def failed_meanwhile(call):
         with Session(system.session.get_bind()) as other:
             row = other.scalars(select(BlockchainTransaction)).one()
             service.settle(
-                other, row.id, row.function_name, row.entity_id, "FAILED",
+                other, row.id, row.function_name, "FAILED",
                 error_code=service.NOT_ON_LEDGER,
             )  # fmt: skip
         return system.ledger.succeed(call)
 
     def broken(*args):
-        raise OperationalError("UPDATE", {}, Exception("gone"))
+        raise fault
 
     system.ledger.answer = failed_meanwhile
     headers = key()

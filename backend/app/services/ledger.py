@@ -7,13 +7,14 @@ known. So a crash or a lost answer leaves a PENDING row for app/reconcile.py, ne
 import hashlib
 import json
 import logging
+import traceback
 import uuid
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
+from pathlib import Path
 
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core import security
@@ -24,6 +25,7 @@ from app.services.gateway import CommitUnknown, GatewayClient, LedgerRefused, Le
 from app.services.users import CurrentUser
 
 log = logging.getLogger(__name__)
+BACKEND = str(Path(__file__).parents[2])
 
 BATCH = "medicine_batch"
 ORGANISATION = "organisation"
@@ -119,6 +121,9 @@ def known(
 def take(session: Session, table: type, ids: Collection[uuid.UUID], row_id: uuid.UUID) -> None:
     """Locks these rows for one ledger write until settle() releases them. For use in prepare():
     a refusal there undoes the whole request, so its key stays free. "table" is one of LOCKED.
+
+    Call it once for each table, with all its IDs, and in the order of LOCKED. Otherwise two
+    requests can wait for each other, and PostgreSQL ends one of them with an error.
     """
     # Waits for a request that is taking the same rows, then sees that they are gone. In ID
     # order, so that two requests never wait for each other. key_share: a new row that only
@@ -140,7 +145,6 @@ def settle(
     session: Session,
     row_id: uuid.UUID,
     function_name: str,
-    entity_id: str,
     status: str,
     tx_id: str | None = None,
     error_code: str | None = None,
@@ -167,15 +171,26 @@ def settle(
                 .order_by(table.id)
                 .with_for_update(key_share=True)
             )
-        effect = EFFECTS.get(function_name)
-        if effect:
-            (effect.on_committed if status == "COMMITTED" else effect.on_failed)(session, row)
+        # A function that is not listed stops here, and its row stays PENDING.
+        effect = EFFECTS[function_name]
+        (effect.on_committed if status == "COMMITTED" else effect.on_failed)(session, row)
         for table in LOCKED:
             session.execute(
                 update(table).where(table.pending_tx_id == row_id).values(pending_tx_id=None)
             )
     session.commit()
     return row is not None
+
+
+def place_of(fault: Exception, operation: str) -> str:
+    """For the log: what failed and the last line of our own code it passed. Never its message,
+    which could quote data."""
+    last = [
+        each
+        for each in traceback.extract_tb(fault.__traceback__)
+        if each.filename.startswith(BACKEND) and "site-packages" not in each.filename
+    ][-1]
+    return f"{type(fault).__name__} in {operation} at {last.filename}:{last.lineno}"
 
 
 def mark_for_operator(session: Session, row_id: uuid.UUID, tx_id: str) -> None:
@@ -259,35 +274,34 @@ def submit(
     except LedgerUnavailable:
         status, error = "FAILED", failure("LEDGER_UNAVAILABLE", UNAVAILABLE_MESSAGE + NEW_KEY)
 
+    # Nothing that fails in here may reach the caller, not even an ApiError of an effect: after a
+    # commit on Fabric the caller must not hear of a failure.
+    earlier = None
     try:
-        changed = settle(
-            session, row_id, operation, entity_id, status, tx_id, error.code if error else None
-        )
-        if not changed:
+        if not settle(session, row_id, operation, status, tx_id, error.code if error else None):
             # The reconcile command got there first.
-            row = by_key(session, own_key)
-            if status == "COMMITTED" and row.status == "FAILED":
-                # Our record is wrong: the caller must not hear that nothing was written.
-                log.error("transaction %s is on the ledger (%s) but FAILED here", row_id, tx_id)
-                try:
-                    mark_for_operator(session, row_id, tx_id)
-                except SQLAlchemyError as fault:
-                    # The caller must be warned all the same.
-                    log.error("transaction %s not marked: %s", row_id, type(fault).__name__)
-                    session.rollback()
-                raise failure(OPERATOR_CHECK_NEEDED, MESSAGES[OPERATOR_CHECK_NEEDED])
-            raise_if_failed(row)
-            return Outcome(row.entity_id, row.status, row.tx_id)
-    except ApiError:
-        raise
+            earlier = by_key(session, own_key)
     except Exception as fault:
         # A lost database, or a bug in an effect. The row stays PENDING for the reconcile
-        # command. After a commit on Fabric the caller must not hear of a failure, so the
-        # answer is "pending".
-        log.error("outcome of transaction %s not recorded: %s", row_id, type(fault).__name__)
+        # command, and a write that Fabric committed is answered as "pending".
+        log.error("outcome of transaction %s not recorded: %s", row_id, place_of(fault, operation))
         session.rollback()
         if status == "COMMITTED":
             status = "PENDING"
+
+    if earlier is not None:
+        if status == "COMMITTED" and earlier.status == "FAILED":
+            # Our record is wrong: the caller must not hear that nothing was written.
+            log.error("transaction %s is on the ledger (%s) but FAILED here", row_id, tx_id)
+            try:
+                mark_for_operator(session, row_id, tx_id)
+            except Exception as fault:
+                # The caller must be warned all the same.
+                log.error("transaction %s not marked: %s", row_id, type(fault).__name__)
+                session.rollback()
+            raise failure(OPERATOR_CHECK_NEEDED, MESSAGES[OPERATOR_CHECK_NEEDED])
+        raise_if_failed(earlier)
+        return Outcome(earlier.entity_id, earlier.status, earlier.tx_id)
     if error:
         raise error
     return Outcome(entity_id, status, tx_id)
