@@ -327,6 +327,24 @@ test('packs can be removed in the window; the focus stays near, and without pack
     expect(count()).toBe('0 of 100 selected');
 });
 
+test('a double click removes one pack, although the next one moves under the pointer', async () => {
+    const { user } = await open([pack(1), pack(2), pack(3)]);
+    for (const number of [1, 2, 3]) {
+        await user.click(box(number));
+    }
+    await user.click(shipButton());
+    await screen.findByLabelText('Receiver');
+    const first = () => screen.getAllByRole('button', { name: /^Remove pack/ })[0];
+    // The browser counts the clicks at one place in "detail".
+    fireEvent.click(first(), { detail: 1 });
+    fireEvent.click(first(), { detail: 2 });
+    expect(listed()).toEqual([code(2), code(3)]);
+    // The keyboard always gives 0.
+    first().focus();
+    await user.keyboard('{Enter}');
+    expect(listed()).toEqual([code(3)]);
+});
+
 test('no pack can be removed while the shipment is being sent', async () => {
     const { user } = await open([pack(1)], 'MANUFACTURER', { [SEND]: () => later<Answer>().promise });
     await user.click(box(1));
