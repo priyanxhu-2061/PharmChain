@@ -226,7 +226,7 @@ class FakeLedger:
         call = Call(
             msp_id=next(msp_id for msp_id, base in URLS.items() if base == url),
             operation=request.url.path.removeprefix("/operations/").removeprefix("/"),
-            args=json.loads(request.content),
+            args=json.loads(request.content or b"{}"),
             token=request.headers["authorization"].removeprefix("Bearer "),
             sent=f"{request.url}\n{list(request.headers.values())}\n{request.content.decode()}",
         )

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Checks the running application. Run it after "bash app.sh up" and "bash app.sh seed".
 # Nothing is skipped: every check below either passes or stops the script with FAIL.
-# It leaves behind three deactivated users, one medicine and its batches, one rejected recall,
-# and suspends the distributor for a moment (it is approved again).
+# It leaves behind four deactivated users and one medicine with four batches, nine units, their
+# shipments and sales, one rejected and one approved recall. It suspends the distributor for a
+# moment (it is approved again).
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -40,9 +41,9 @@ tmp=$(mktemp -d)
 client="medishield-app-test-$$"
 stopped_gateway=""
 edited_medicine=""
-# The distributor's ID while it may be suspended, and a row made PENDING on purpose.
+# The distributor's ID while it may be suspended, and whether writes were left PENDING on purpose.
 suspended=""
-pending_row=""
+lost=""
 test_users=()
 brand="API test brand"
 
@@ -65,6 +66,16 @@ approve_again() {
       AND a.entity_id = t.entity_id AND a.created_at = t.created_at
       AND u.id = a.user_id AND u.email = '$reg_email'
     RETURNING 'removed the unsettled test transaction ' || t.id" >&2
+}
+
+# Makes this run's own PENDING rows old enough for reconcile. The audit entry of each, saved in
+# the same database transaction, names a user of this run.
+age_pending() {
+  sql "UPDATE blockchain_transactions t SET created_at = now() - interval '6 minutes'
+    FROM audit_logs a, users u
+    WHERE t.status = 'PENDING' AND a.entity_id = t.entity_id AND a.created_at = t.created_at
+      AND u.id = a.user_id AND u.email LIKE 'apitest-%-$run@medishield.example'
+    RETURNING t.id"
 }
 
 # Through the application's own code. Test users cannot be deleted: the audit log names them.
@@ -91,9 +102,8 @@ cleanup() {
   fi
   [[ -z $edited_medicine ]] || restore_brand || echo "FAIL: restore medicines.brand_name by hand" >&2
   [[ -z $suspended ]] || approve_again || status=1
-  [[ -z $pending_row ]] ||
-    sql "UPDATE blockchain_transactions SET status = 'COMMITTED' WHERE id = '$pending_row' AND status = 'PENDING'" ||
-    echo "FAIL: set transaction $pending_row to COMMITTED by hand" >&2
+  [[ -z $lost ]] || { age_pending >/dev/null && bash app.sh reconcile >&2; } ||
+    { echo "FAIL: writes of this run are still PENDING: run app.sh reconcile later" >&2; status=1; }
   if ((${#test_users[@]})); then
     docker exec -i "$(service api)" python -c "$deactivate_users" "${test_users[@]}" ||
       { echo "FAIL: the test users are still active: ${test_users[*]}" >&2; status=1; }
@@ -103,11 +113,30 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# The last answer of the API. Checks that run at the same time have a file each.
+body="$tmp/body"
+# together COMMAND... : runs these at the same time (each is split at its spaces). All have ended
+# when it returns, so nothing runs on during the clean-up.
+together() {
+  local i job jobs=() failed=0
+  for ((i = 1; i <= $#; i++)); do
+    (
+      body="$tmp/body-$i"
+      ${!i}
+    ) &
+    jobs+=($!)
+  done
+  for job in "${jobs[@]}"; do
+    wait "$job" || failed=1
+  done
+  [[ $failed == 0 ]] || fail "one of these went wrong (see above): $*"
+}
+
 # inspect ORG TEMPLATE
 inspect() { docker inspect -f "$2" "$(gateway "$1")"; }
 
 for file in secrets/token-private.pem secrets/token-public.pem secrets/db-password \
-  secrets/db-app-password secrets/pepper; do
+  secrets/db-app-password secrets/pepper secrets/label-private.pem secrets/label-public.pem; do
   [[ -f $file ]] || fail "$file is missing: run app.sh up"
   [[ $(stat -c %a "$file") == 600 ]] || fail "$file must have mode 600"
   git check-ignore -q "$file" || fail "Git does not ignore $file"
@@ -126,18 +155,35 @@ for org in "${ORGS[@]}"; do
   [[ $(inspect "$org" '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.HostConfig.SecurityOpt}}') == \
     "true [ALL] [no-new-privileges:true]" ]] || fail "gateway-$org is not locked down"
 
-  # Exactly its organisation's three files and the token's public key, all read-only.
+  # Exactly its organisation's three files and the token's public key, all read-only. The
+  # manufacturer's has the label key too.
   dir="$PWD/network/organizations/$(org_domain "$org")"
   expected=$(printf '%s\n' \
     "$dir/msp/tlscacerts/ca.crt /run/medishield/tls-ca.crt false" \
     "$dir/users/gateway/msp/signcerts/cert.pem /run/medishield/cert.pem false" \
     "$dir/users/gateway/msp/keystore/key.pem /run/medishield/key.pem false" \
-    "$PWD/secrets/token-public.pem /run/medishield/token-public.pem false" | sort)
+    "$PWD/secrets/token-public.pem /run/medishield/token-public.pem false")
+  [[ $org != manufacturer ]] ||
+    expected+=$'\n'"$PWD/secrets/label-private.pem /run/medishield/label-private.pem false"
+  expected=$(sort <<<"$expected")
   # Source, place in the container, and whether it can be written.
   actual=$(inspect "$org" '{{range .Mounts}}{{println .Source .Destination .RW}}{{end}}' | sed '/^$/d' | sort)
   [[ $actual == "$expected" ]] || fail "gateway-$org has the wrong mounts:
 $actual"
 done
+
+# Of every container of both projects, running or not, which ones get the two files.
+for project in medishield medishield-app; do
+  docker ps -aq --filter "label=com.docker.compose.project=$project"
+done >"$tmp/containers"
+mapfile -t containers <"$tmp/containers"
+docker inspect -f '{{$name := .Name}}{{range .Mounts}}{{println $name .Source}}{{end}}' "${containers[@]}" >"$tmp/mounts"
+# mounted FILE : the containers that get this file of secrets/.
+mounted() { sed -n "s|^/\([^ ]*\) $PWD/secrets/$1\$|\1|p" "$tmp/mounts"; }
+[[ $(mounted label-private.pem) == medishield-app-gateway-manufacturer-1 ]] ||
+  fail "these containers get the label key: $(mounted label-private.pem)"
+[[ $(mounted pepper) == medishield-app-api-1 ]] || fail "these containers get the pepper: $(mounted pepper)"
+absent -E " ($PWD|$PWD/secrets)/?\$" "$tmp/mounts" || fail "a container gets the whole folder of secrets"
 echo "ok: four healthy gateways, no published port, locked down, only their own files mounted"
 
 db=$(service db)
@@ -159,26 +205,30 @@ echo "ok: a healthy database on medishield-app only, locked down, with the gener
 # The search takes its pattern from a file, so that no secret is in a process list.
 {
   cat secrets/db-password secrets/db-app-password secrets/pepper
-  grep -v '^-----' secrets/token-private.pem
+  grep -hv '^-----' secrets/token-private.pem secrets/label-private.pem
 } >"$tmp/file-secrets"
 absent -q '^$' "$tmp/file-secrets" || fail "an empty line among the secrets would match everything"
 mapfile -t containers < <(docker ps -aq --filter label=com.docker.compose.project=medishield-app)
 docker inspect "${containers[@]}" >"$tmp/inspect"
 absent -qF -f "$tmp/file-secrets" "$tmp/inspect" ||
-  fail "docker inspect shows a database password, the pepper or the token key"
-echo "ok: docker inspect shows no database password, no pepper and no token key"
+  fail "docker inspect shows a database password, the pepper, the token key or the label key"
+echo "ok: docker inspect shows no database password, no pepper, no token key and no label key"
 
 # Looks through every file the gateway's user can read, and the environment, for PEM private
-# keys, and prints a SHA-256 of each one's contents and where it is. So a renamed copy is found too, also inside
-# a larger file. Not found: a key that is encrypted, compressed or not in PEM form (such as DER),
+# keys, and prints a SHA-256 of each one's contents and where it is. The same for the pepper, whose
+# SHA-256 is the argument. So a renamed copy is found too, also inside a larger file. Not found: a key that is encrypted, compressed or not in PEM form (such as DER),
 # one in a file this user cannot read, and anything under /proc, /sys and /dev (so memory too).
 find_keys='
 const fs = require("fs"), crypto = require("crypto");
 // A header alone is not a key: libraries name it in their code. "\\n" is a line end inside JSON.
 const pem = /-----BEGIN [A-Z ]*PRIVATE KEY-----((?:[A-Za-z0-9+\/=\s]|\\[rn]){40,})-----END [A-Z ]*PRIVATE KEY-----/g;
+const sha256 = text => crypto.createHash("sha256").update(text).digest("hex");
 function report(text, place) {
+    for (const [found] of text.matchAll(/(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])/g)) {
+        if (sha256(found) === process.argv[2]) console.log(process.argv[2], place);
+    }
     for (const [, body] of text.matchAll(pem)) {
-        console.log(crypto.createHash("sha256").update(body.replace(/\\[rn]|\s/g, "")).digest("hex"), place);
+        console.log(sha256(body.replace(/\\[rn]|\s/g, "")), place);
     }
 }
 function walk(dir) {
@@ -201,13 +251,16 @@ Object.values(process.env).forEach(value => report(value, "environment"));
 key_hash() { grep -v '^-----' "$1" | tr -d '[:space:]' | sha256sum | cut -d' ' -f1; }
 declare -A keys
 keys[$(key_hash secrets/token-private.pem)]=token
+keys[$(key_hash secrets/label-private.pem)]=label
+pepper_hash=$(tr -d '[:space:]' <secrets/pepper | sha256sum | cut -d' ' -f1)
+keys[$pepper_hash]=pepper
 for org in "${ORGS[@]}"; do
   key=$(key_hash "network/organizations/$(org_domain "$org")/users/gateway/msp/keystore/key.pem")
   [[ -z ${keys[$key]-} ]] || fail "two keys are the same, so this check would prove nothing"
   keys[$key]=$org
 done
-# key_names : turns the lines "hash place" of a search into the names of the keys.
-# Passed over: a key found in the GnuTLS library file that is none of our five. The library
+# key_names : turns the lines "hash place" of a search into the names of the keys, sorted.
+# Passed over: a key found in the GnuTLS library file that is none of ours. The library
 # carries public self-test keys. So another, unknown key hidden in that file would be missed;
 # one of our own keys would still be reported.
 key_names() {
@@ -215,16 +268,19 @@ key_names() {
   while read -r key place; do
     [[ -z ${keys[$key]-} && $place == /usr/lib/*/libgnutls.so* ]] && continue
     echo "${keys[$key]-unknown}"
-  done
+  done | sort
 }
 for org in "${ORGS[@]}"; do
-  seen=$(docker exec -i "$(gateway "$org")" node - <<<"$find_keys") || fail "could not search gateway-$org"
+  seen=$(docker exec -i "$(gateway "$org")" node - "$pepper_hash" <<<"$find_keys") || fail "could not search gateway-$org"
   [[ -n $seen ]] || fail "the key search found no private key in gateway-$org, not even its own"
-  # Exactly its own key: one line, and the right one.
+  # Exactly its own key, and for the manufacturer the label key.
+  expected=$org
+  [[ $org != manufacturer ]] || expected=$'label\nmanufacturer'
   names=$(key_names <<<"$seen")
-  [[ $names == "$org" ]] || fail "gateway-$org can read these keys: ${names//$'\n'/, } (expected only $org)"
+  [[ $names == "$expected" ]] ||
+    fail "gateway-$org can read these: ${names//$'\n'/, } (expected only ${expected//$'\n'/, })"
 done
-echo "ok: each gateway can read only its own organisation's key, and not the token key"
+echo "ok: each gateway can read only its own organisation's key, the manufacturer's also the label key"
 
 # A temporary container on medishield-app, where the API will be. It alone gets the token
 # private key, and signs gateway tokens inside, so that no token is ever shown.
@@ -315,11 +371,15 @@ echo "ok: a healthy, locked-down API with three files, published on 127.0.0.1:80
 
 # The same search as in the gateways, in Python.
 find_keys_python='
-import hashlib, os, re
+import hashlib, os, re, sys
+sha256 = lambda text: hashlib.sha256(text.encode("latin1", "replace")).hexdigest()
 pem = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----((?:[A-Za-z0-9+/=\s]|\\[rn]){40,})-----END [A-Z ]*PRIVATE KEY-----")
 def report(text, place):
     for body in pem.findall(text):
-        print(hashlib.sha256(re.sub(r"\\[rn]|\s", "", body).encode()).hexdigest(), place)
+        print(sha256(re.sub(r"\\[rn]|\s", "", body)), place)
+    for found in re.findall(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])", text):
+        if sha256(found) == sys.argv[1]:
+            print(sys.argv[1], place)
 for folder, folders, files in os.walk("/"):
     folders[:] = [name for name in folders if os.path.join(folder, name) not in ("/proc", "/sys", "/dev")]
     for name in files:
@@ -333,16 +393,16 @@ for folder, folders, files in os.walk("/"):
 for value in os.environ.values():
     report(value, "environment")
 '
-seen=$(docker exec -i "$api" python - <<<"$find_keys_python") || fail "could not search api"
+seen=$(docker exec -i "$api" python - "$pepper_hash" <<<"$find_keys_python") || fail "could not search api"
 [[ -n $seen ]] || fail "the key search found no private key in api, not even the token key"
 names=$(key_names <<<"$seen")
-[[ $names == token ]] || fail "api can read these keys: ${names//$'\n'/, } (expected only token)"
+[[ $names == $'pepper\ntoken' ]] || fail "api can read these: ${names//$'\n'/, } (expected only pepper, token)"
 docker exec "$api" python -c '
 import importlib.util, os, sys
 found = [name for name in ("pytest", "ruff", "httpx2") if importlib.util.find_spec(name)]
 found += [path for path in ("/app/tests", "/app/.venv/bin/pytest", "/app/.env") if os.path.exists(path)]
 sys.exit(f"in the image: {found}" if found else 0)' || fail "the image holds tests or development packages"
-echo "ok: the API holds the token key and no Fabric key, and no tests or development packages"
+echo "ok: the API holds the token key and the pepper, no Fabric key and no label key, and no tests or development packages"
 
 # Nothing from the API reaches a peer, by name or by address.
 connect='
@@ -352,6 +412,13 @@ try:
 except OSError:
     sys.exit(3)
 '
+# unreachable HOST PORT
+unreachable() {
+  local status=0
+  docker exec "$api" python -c "$connect" "$1" "$2" || status=$?
+  [[ $status == 3 ]] || fail "api can open a connection to $1:$2 (or the check broke: $status)"
+}
+targets=()
 for org in "${ORGS[@]}"; do
   name="peer0.$(org_domain "$org")"
   port=$(org_peer_port "$org")
@@ -360,11 +427,7 @@ for org in "${ORGS[@]}"; do
   docker exec "$(gateway "$org")" node -e "
     require('net').connect($port, '$address').on('connect', () => process.exit(0)).on('error', () => process.exit(1))" ||
     fail "gateway-$org cannot reach $address:$port"
-  for target in "$name" "$address"; do
-    status=0
-    docker exec "$api" python -c "$connect" "$target" "$port" || status=$?
-    [[ $status == 3 ]] || fail "api can open a connection to $target:$port (or the check broke: $status)"
-  done
+  targets+=("unreachable $name $port" "unreachable $address $port")
 done
 # Nor to the world outside: no connection by address, and no outside name is looked up.
 # The two settings first, because on a computer without a network the tries below pass anyway.
@@ -372,12 +435,8 @@ done
   fail "medishield-web translates addresses, so connections from the API would leave this computer"
 [[ $(docker inspect -f '{{json .HostConfig.Dns}}' "$api") == '["127.0.0.1"]' ]] ||
   fail "api does not have the DNS setting that stops outside lookups"
-status=0
-docker exec "$api" python -c "$connect" 1.1.1.1 443 || status=$?
-[[ $status == 3 ]] || fail "api can open a connection to the outside (1.1.1.1:443), status $status"
-status=0
-docker exec "$api" python -c "$connect" example.com 443 || status=$?
-[[ $status == 3 ]] || fail "api can reach example.com, status $status"
+# Each waits up to 5 seconds for nothing, so all at once.
+together "${targets[@]}" "unreachable 1.1.1.1 443" "unreachable example.com 443"
 docker exec "$api" python -c '
 import socket, sys
 try:
@@ -448,16 +507,18 @@ secret_files() { sha256sum secrets/* && stat -c '%n %y %a' secrets/*; }
 before=$(secret_files)
 bash app.sh up >"$tmp/up.log" 2>&1 || { tail -30 "$tmp/up.log" >&2; fail "a second up failed"; }
 [[ $(secret_files) == "$before" ]] || fail "a second up changed a password or key file"
+grep -q "The label key is already on the ledger" "$tmp/up.log" || fail "a second up did not find the label key on the ledger"
 api=$(service api)
 db=$(service db)
 echo "ok: a second up leaves every password and key file unchanged"
 
 # Without internet the images cannot be built. A stand-in for docker refuses every build, and
-# can report one image as missing; the real images are not touched.
+# can report one image as missing, or refuse the migration; the real images are not touched.
 mkdir "$tmp/bin"
 cat >"$tmp/bin/docker" <<'EOF'
 #!/usr/bin/env bash
 [[ " $* " != *" build "* ]] || { echo "the stand-in refuses to build" >&2; exit 1; }
+[[ -z ${NO_MIGRATE-} || " $* " != *" migrate "* ]] || { echo "the stand-in refuses to migrate" >&2; exit 1; }
 [[ -z ${MISSING_IMAGE-} || "$*" != "image inspect $MISSING_IMAGE" ]] || exit 1
 exec "$REAL_DOCKER" "$@"
 EOF
@@ -467,8 +528,12 @@ real_docker=$(command -v docker)
 offline_up() {
   REAL_DOCKER="$real_docker" MISSING_IMAGE="${1-}" PATH="$tmp/bin:$PATH" bash app.sh up --no-build
 }
+# The public half of the label key is removed first: up derives it from the private one again.
+hashes_before=$(sha256sum secrets/*)
+rm secrets/label-public.pem
 offline_up >"$tmp/up.log" 2>&1 || { tail -30 "$tmp/up.log" >&2; fail "up --no-build failed"; }
-[[ $(secret_files) == "$before" ]] || fail "up --no-build changed a password or key file"
+[[ $(sha256sum secrets/*) == "$hashes_before" ]] || fail "up --no-build changed a file, or made another label-public.pem"
+[[ $(stat -c %a secrets/label-public.pem) == 600 ]] || fail "the new label-public.pem does not have mode 600"
 [[ $(service api) == "$api" && $(service db) == "$db" ]] || fail "up --no-build replaced a container"
 for image in medishield-api:1.0.0 medishield-gateway:1.0.0 postgres:17-alpine; do
   refused=0
@@ -479,7 +544,29 @@ done
 refused=0
 bash app.sh up --nobuild >/dev/null 2>&1 || refused=$?
 [[ $refused == 2 ]] || fail "up with an unknown option did not show the usage (status $refused)"
-echo "ok: up --no-build starts without building, and names a missing image"
+echo "ok: up --no-build starts without building, derives a lost public key again, and names a missing image"
+
+# A file that is lost must stop up before a new one is made. In a copy of the project, so that the
+# real files stay where they are. Should up go on all the same, the stand-in ends it before any
+# container is replaced.
+copy="$tmp/project"
+mkdir "$copy"
+cp app.sh compose.yaml "$copy"
+ln -s "$PWD/network" "$copy/network"
+for missing in db-password pepper label-private.pem; do
+  rm -rf "$copy/secrets"
+  cp -rp secrets "$copy/secrets"
+  rm "$copy/secrets/$missing"
+  before=$(cd "$copy/secrets" && sha256sum ./*)
+  refused=0
+  said=$(REAL_DOCKER="$real_docker" NO_MIGRATE=1 PATH="$tmp/bin:$PATH" bash "$copy/app.sh" up --no-build 2>&1) || refused=$?
+  [[ $refused != 0 && $said == *"secrets/$missing is missing"*"Restore the file"* ]] ||
+    fail "up without secrets/$missing did not ask for the file: $said"
+  [[ $(cd "$copy/secrets" && sha256sum ./*) == "$before" ]] || fail "up without $missing made or changed a file"
+done
+rm -rf "$copy"
+[[ $(service api) == "$api" && $(service db) == "$db" ]] || fail "up with a lost file replaced a container"
+echo "ok: up stops and names the file when the pepper, the label key or the database password is lost"
 
 refused=0
 said=$(bash app.sh clean </dev/null 2>&1) || refused=$?
@@ -491,7 +578,7 @@ said=$(printf 'no\n' | script -qec "bash app.sh clean" /dev/null) || refused=$?
 docker volume inspect medishield-app_db-data >/dev/null 2>&1 || fail "clean removed the database without yes"
 echo "ok: clean refuses without a terminal and without yes"
 
-# Two users of this run, made by the application's code, with random passwords.
+# Four users of this run, in the organisations that seed made, made by the application's code, with random passwords.
 run=$(openssl rand -hex 4)
 mfr_email="apitest-mfr-$run@medishield.example"
 reg_email="apitest-reg-$run@medishield.example"
@@ -499,9 +586,11 @@ reg_password=$(openssl rand -hex 16)
 pha_email="apitest-pha-$run@medishield.example"
 mfr_password=$(openssl rand -hex 16)
 pha_password=$(openssl rand -hex 16)
+dst_email="apitest-dst-$run@medishield.example"
+dst_password=$(openssl rand -hex 16)
 # Noted before they are made, so that an interruption cannot leave an active admin behind.
-test_users=("$mfr_email" "$pha_email" "$reg_email")
-printf '%s\n' "$mfr_password" "$pha_password" "$reg_password" | docker exec -i "$api" python -c '
+test_users=("$mfr_email" "$pha_email" "$reg_email" "$dst_email")
+printf '%s\n' "$mfr_password" "$pha_password" "$reg_password" "$dst_password" | docker exec -i "$api" python -c '
 import sys
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -511,7 +600,7 @@ from app.models import Organisation, User
 from app.seed import audit
 passwords = sys.stdin.read().split()
 users = [("ManufacturerMSP", sys.argv[1], True), ("PharmacyMSP", sys.argv[2], False),
-         ("RegulatorMSP", sys.argv[3], False)]
+         ("RegulatorMSP", sys.argv[3], False), ("DistributorMSP", sys.argv[4], False)]
 with Session(get_engine()) as session:
     for (msp_id, email, is_admin), password in zip(users, passwords, strict=True):
         organisation = session.scalar(select(Organisation.id).where(Organisation.msp_id == msp_id))
@@ -521,17 +610,30 @@ with Session(get_engine()) as session:
         session.flush()
         audit(session, "user", user.id)
     session.commit()
-' "$mfr_email" "$pha_email" "$reg_email" || fail "could not make the test users"
+' "${test_users[@]}" || fail "could not make the test users"
 
-# field NAME : that field of the last answer.
-field() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$tmp/body" "$1"; }
+# field NAME : that field of the last answer. "unitCodes.0" is the first of a list.
+field() {
+  python3 -c 'import json, sys
+value = json.load(open(sys.argv[1]))
+for name in sys.argv[2].split("."):
+    value = value[int(name)] if isinstance(value, list) else value[name]
+print(value)' "$body" "$1"
+}
+# problem : the code and message of the last answer, and nothing else of it: it may hold labels.
+problem() {
+  python3 -c 'import json, sys
+answer = json.load(open(sys.argv[1]))
+print(*(answer.get(name) for name in ("code", "message")) if isinstance(answer, dict) else "a list")' \
+    "$body" 2>/dev/null || echo "no JSON"
+}
 
 # log_in WHO EMAIL PASSWORD : the cookie is Secure and this is plain HTTP on 127.0.0.1, so
 # curl would not send it back. It is read from Set-Cookie and sent as a header from a file.
 log_in() {
   local status cookie csrf
   printf '{"email":"%s","password":"%s"}' "$2" "$3" >"$tmp/login.json"
-  status=$(request -D "$tmp/headers" -o "$tmp/body" -w '%{http_code}' \
+  status=$(request -D "$tmp/headers" -o "$body" -w '%{http_code}' \
     -H 'Content-Type: application/json' --data "@$tmp/login.json" "$API/auth/login")
   [[ $status == 200 ]] || fail "$1 cannot log in: $status"
   cookie=$(grep -i '^set-cookie: medishield_session=' "$tmp/headers") || fail "no session cookie"
@@ -545,9 +647,9 @@ log_in() {
   printf 'token %s\ncsrf %s\n' "$(<"$tmp/$1.token")" "$csrf" >>"$tmp/session-secrets"
 }
 
-# call WHO METHOD PATH [BODY] : prints the status; the answer is left in $tmp/body.
+# call WHO METHOD PATH [BODY] : prints the status; the answer is left in $body.
 call() {
-  local args=(-o "$tmp/body" -w '%{http_code}' -X "$2" -H "@$tmp/$1.headers")
+  local args=(-o "$body" -w '%{http_code}' -X "$2" -H "@$tmp/$1.headers")
   [[ $2 != POST ]] || args+=(-H "Idempotency-Key: $(</proc/sys/kernel/random/uuid)")
   [[ -z ${4-} ]] || args+=(-H 'Content-Type: application/json' --data "$4")
   request "${args[@]}" "$API$3"
@@ -557,12 +659,21 @@ expect() {
   local wanted="$1" what="$2" status
   shift 2
   status=$(call "$@")
-  [[ $status == "$wanted" ]] || fail "$what: $status instead of $wanted $(head -c 300 "$tmp/body")"
+  [[ $status == "$wanted" ]] || fail "$what: $status instead of $wanted ($(problem))"
+}
+# refuse CODE WHAT ARGS... : "call ARGS" must give 409 with this code.
+refuse() {
+  local wanted="$1" what="$2" code
+  shift
+  expect 409 "$@"
+  code=$(field code)
+  [[ $code == "$wanted" ]] || fail "$what gave $code instead of $wanted"
 }
 
 log_in mfr "$mfr_email" "$mfr_password"
 log_in pha "$pha_email" "$pha_password"
 log_in reg "$reg_email" "$reg_password"
+log_in dst "$dst_email" "$dst_password"
 expect 201 "creating a medicine" mfr POST /medicines \
   "{\"code\":\"APITEST-$run\",\"brandName\":\"$brand\",\"genericName\":\"paracetamol\",\"strength\":\"500 mg\",\"dosageForm\":\"tablet\"}"
 medicine=$(field id)
@@ -588,17 +699,152 @@ expect 200 "the batch after the rejection" mfr GET "/batches/$batch"
 [[ $(field recallStatus) == NONE ]] || fail "the batch says $(field recallStatus), not NONE"
 echo "ok: a recall is requested and rejected on the ledger"
 
-# No gateway has a label key yet, so the real one refuses to sign, and nothing may be left.
-unit_rows() {
-  sql "SELECT (SELECT count(*) FROM unit_groups), (SELECT count(*) FROM medicine_units),
-    (SELECT count(*) FROM scratch_verifiers), (SELECT count(*) FROM blockchain_transactions),
-    (SELECT count(*) FROM audit_logs)"
+# The key that the ledger holds for the manufacturer, read with the Fabric tools and not through
+# our own services.
+ledger_key() {
+  (use_org regulator && query '{"function":"OrganisationContract:GetOrganisation","Args":["ManufacturerMSP"]}') |
+    python3 -c 'import json, sys; print(json.load(sys.stdin)["labelPublicKey"].strip())'
 }
-before=$(unit_rows)
-expect 409 "registering units without a label key" mfr POST "/batches/$batch/units" '{"count":2}'
-[[ $(field code) == NO_LABEL_KEY ]] || fail "it gave $(field code)"
-[[ $(unit_rows) == "$before" ]] || fail "units without labels left something in the database"
-echo "ok: without a label key no units are registered and nothing is recorded"
+label_key=$(ledger_key) || fail "could not read the manufacturer's record on the ledger"
+[[ $label_key == "$(<secrets/label-public.pem)" ]] || fail "the ledger does not hold the key of secrets/label-public.pem"
+# The command that up runs, with another key in place of the gateway's.
+refused=0
+said=$(openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 | openssl pkey -pubout |
+  docker exec -i "$api" python -c '
+import sys
+from app import label_key
+from app.services.gateway import GatewayClient
+other = sys.stdin.read()
+GatewayClient.label_key = lambda *_: other
+sys.exit(label_key.main())') || refused=$?
+[[ $refused == 3 && $said == *"secrets/label-private.pem"* ]] || fail "another label key gave status $refused: $said"
+[[ $(ledger_key) == "$label_key" ]] || fail "the label key on the ledger was replaced"
+echo "ok: the ledger holds the label key of this installation, and another one is refused"
+
+# make_units BATCH COUNT FILE : registers units, keeps the answer in this file, and adds the
+# scratch codes, as printed and as typed, to what the logs are searched for at the end.
+make_units() {
+  expect 201 "registering $2 units" mfr POST "/batches/$1/units" "{\"count\":$2}"
+  cp "$body" "$3"
+  python3 -c 'import json, sys
+for label in json.load(open(sys.argv[1]))["labels"]:
+    print("code", label["scratchCode"])
+    print("code", label["scratchCode"].replace("-", ""))' "$3" >>"$tmp/session-secrets"
+}
+units_of_a() { make_units "$batch" 5 "$tmp/units-a"; }
+# A batch of its own for the recall, which can never be undone.
+units_of_r() {
+  expect 201 "registering the batch to recall" mfr POST /batches "$(batch_body R)"
+  field id >"$tmp/batch-r"
+  make_units "$(<"$tmp/batch-r")" 3 "$tmp/units-r"
+}
+together units_of_a units_of_r
+batch_r=$(<"$tmp/batch-r")
+unit_codes() { python3 -c 'import json, sys; print(*json.load(open(sys.argv[1]))["unitCodes"], sep="\n")' "$1"; }
+mapfile -t a < <(unit_codes "$tmp/units-a")
+mapfile -t r < <(unit_codes "$tmp/units-r")
+[[ ${#a[@]} == 5 && ${#r[@]} == 3 ]] || fail "the wrong number of units was made"
+
+# Only the texts of the QR codes go in, not the scratch codes. The gateway of the regulator lends
+# its Node.js; it has no part in signing. "ieee-p1363" is the r||s form that browsers verify.
+python3 -c 'import json, sys
+answer = json.load(open(sys.argv[1]))
+print(json.dumps({"key": sys.argv[2], "batchNo": sys.argv[3], "code": sys.argv[4],
+                  "labels": [[label["unitCode"], label["qrText"]] for label in answer["labels"]]}))' \
+  "$tmp/units-a" "$label_key" "A-$run" "APITEST-$run" >"$tmp/qr.json"
+docker exec -i "$(gateway regulator)" node -e '
+const { verify } = require("crypto");
+const { key, batchNo, code, labels } = JSON.parse(require("fs").readFileSync(0, "utf8"));
+const check = (good, what) => { if (!good) { console.error(what); process.exit(1); } };
+check(labels.length === 5, "not five labels");
+for (const [unit, text] of labels) {
+    const [address, signed] = text.split("#");
+    check(address.startsWith("https://"), "the address is not https");
+    const [payload, signature] = signed.split(".").map(part => Buffer.from(part, "base64url"));
+    const valid = (data, mark) => verify("sha256", data, { key, dsaEncoding: "ieee-p1363" }, mark);
+    const wanted = { b: batchNo, e: "2028-01-01", m: code, o: "ManufacturerMSP", u: unit, v: 1 };
+    check(payload.toString() === JSON.stringify(wanted), "the payload is not that of the unit");
+    check(signature.length === 64 && valid(payload, signature), "a genuine label does not verify");
+    check(!valid(Buffer.from(JSON.stringify({ ...wanted, e: "2029-01-01" })), signature), "a changed expiry verifies");
+    signature[40] ^= 1;
+    check(!valid(payload, signature), "a changed signature verifies");
+}' <"$tmp/qr.json" || fail "the QR texts are wrong"
+echo "ok: units get labels that verify with the key read from the ledger, and changed ones do not"
+
+# shipment_to MSP UNIT... : the body of a request to ship.
+shipment_to() {
+  local to="$1" list
+  shift
+  list=$(printf ',"%s"' "$@")
+  echo "{\"toMsp\":\"$to\",\"unitCodes\":[${list#,}]}"
+}
+# Three packs of batch A and one of R go from the manufacturer to the pharmacy, and one is sold.
+# Each step notes what the ledger's history must show: transaction, owner, status, shipment.
+packs_travel() {
+  local id
+  expect 201 "shipping to the distributor" mfr POST /shipments "$(shipment_to DistributorMSP "${a[@]:0:3}" "${r[0]}")"
+  id=$(field id)
+  echo "$(field txId) ManufacturerMSP IN_TRANSIT $id"
+  expect 200 "accepting as the distributor" dst POST "/shipments/$id/accept"
+  echo "$(field txId) DistributorMSP AT_DISTRIBUTOR None"
+  expect 201 "shipping to the pharmacy" dst POST /shipments "$(shipment_to PharmacyMSP "${a[@]:0:3}" "${r[0]}")"
+  id=$(field id)
+  echo "$(field txId) DistributorMSP IN_TRANSIT $id"
+  expect 200 "accepting as the pharmacy" pha POST "/shipments/$id/accept"
+  echo "$(field txId) PharmacyMSP AT_PHARMACY None"
+  expect 201 "selling a pack" pha POST /sales "{\"unitCode\":\"${a[0]}\"}"
+  echo "$(field txId) PharmacyMSP SOLD None"
+} >"$tmp/path"
+packs_return() {
+  expect 201 "shipping two packs" mfr POST /shipments "$(shipment_to DistributorMSP "${a[@]:3:2}")"
+  expect 200 "rejecting them" dst POST "/shipments/$(field id)/reject" '{"reason":"test: wrong packs"}'
+  [[ $(field status) == REJECTED ]] || fail "the rejected shipment is $(field status)"
+}
+# This one stays on its way until the recall is in force.
+pack_on_its_way() {
+  expect 201 "shipping a pack of the batch to recall" mfr POST /shipments "$(shipment_to DistributorMSP "${r[1]}")"
+  field id >"$tmp/open-shipment"
+}
+together packs_travel packs_return pack_on_its_way
+open_shipment=$(<"$tmp/open-shipment")
+
+# check_stock BATCH LINE... : exactly these units: code, owner, status, pending, recalled.
+check_stock() {
+  local seen expected
+  expect 200 "listing the units of a batch" reg GET "/units?batch_id=$1&limit=100"
+  shift
+  seen=$(python3 -c 'import json, sys
+for unit in json.load(open(sys.argv[1])):
+    print(*(unit[name] for name in ("unitCode", "ownerMsp", "status", "pending", "recalled")))' "$body" | sort)
+  expected=$(printf '%s\n' "$@" | sort)
+  [[ $seen == "$expected" ]] || fail "the stock list shows
+$seen
+instead of
+$expected"
+}
+check_stock "$batch" \
+  "${a[0]} PharmacyMSP SOLD False False" \
+  "${a[1]} PharmacyMSP AT_PHARMACY False False" \
+  "${a[2]} PharmacyMSP AT_PHARMACY False False" \
+  "${a[3]} ManufacturerMSP REGISTERED False False" \
+  "${a[4]} ManufacturerMSP REGISTERED False False"
+expect 200 "the history of the sold pack" pha GET "/units/${a[0]}/history"
+seen=$(python3 -c 'import json, sys
+answer = json.load(open(sys.argv[1]))
+print("recordMatches", answer["recordMatches"])
+for entry in answer["entries"]:
+    print(*(entry[name] for name in ("txId", "ownerMsp", "status", "shipmentId")))' "$body")
+registered=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["txId"])' "$tmp/units-a")
+expected="recordMatches True
+$registered ManufacturerMSP REGISTERED None
+$(<"$tmp/path")"
+[[ $seen == "$expected" ]] || fail "the history of the sold pack is
+$seen
+instead of
+$expected"
+echo "ok: a pack goes from the manufacturer over the distributor to the pharmacy and is sold, and the ledger's history shows each step"
+refuse ALREADY_SOLD "selling it again" pha POST /sales "{\"unitCode\":\"${a[0]}\"}"
+echo "ok: a second sale gives ALREADY_SOLD, and rejected packs are the manufacturer's again"
 
 # The two checks below ask a gateway from inside the API's container, with a gateway token made
 # there for the manufacturer, as the API makes one for each call. It is never shown.
@@ -631,9 +877,13 @@ sql "UPDATE medicines SET brand_name = brand_name || ' (edited)' WHERE id = '$me
 read -r on_ledger stored recalculated <<<"$(hashes)"
 [[ $on_ledger == "$data_hash" && $stored == "$data_hash" && $recalculated =~ ^[0-9a-f]{64}$ && $recalculated != "$on_ledger" ]] ||
   fail "an edited brand_name was not noticed"
+expect 200 "the history of a pack after the edit" pha GET "/units/${a[0]}/history"
+[[ $(field recordMatches) == False ]] || fail "after the edit, recordMatches is $(field recordMatches)"
 restore_brand || fail "could not restore brand_name"
 [[ $(hashes) == "$data_hash $data_hash $data_hash" ]] || fail "brand_name was not restored"
-echo "ok: an edit made directly in PostgreSQL no longer matches the ledger (and was undone)"
+expect 200 "the history of a pack after the edit was undone" pha GET "/units/${a[0]}/history"
+[[ $(field recordMatches) == True ]] || fail "with the edit undone, recordMatches is $(field recordMatches)"
+echo "ok: an edit made directly in PostgreSQL gives recordMatches false (and was undone)"
 
 answer=$(docker exec -i "$api" python -c "$gateway_token"'
 import httpx
@@ -643,6 +893,164 @@ print(response.status_code, response.json().get("code"))')
 [[ $answer == "403 WRONG_ORGANISATION" ]] || fail "the manufacturer's token at the regulator's gateway gave $answer"
 echo "ok: the manufacturer's token gives WRONG_ORGANISATION at the regulator's gateway"
 
+# Writes whose answer is lost, made by the application's own code with a gateway client that throws
+# each answer away. So the rows and locks are those of a real lost answer. Each kind once after
+# it was sent, and once instead of sending it. Prints: kind, transaction row, entity, and what
+# reconcile must find.
+lost=yes
+docker exec -i "$api" python - "$mfr_email" "$pha_email" "$medicine" "$run" "$batch" "$batch_r" "${a[@]:1:4}" \
+  >"$tmp/lost" <<'EOF' || fail "could not make the unsettled writes"
+import sys
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+
+from sqlalchemy.orm import Session
+
+from app.core.db import get_engine
+from app.models import User
+from app.schemas.catalogue import BatchCreate
+from app.schemas.recalls import RecallCreate
+from app.schemas.sales import SaleCreate
+from app.schemas.shipments import ShipmentCreate
+from app.services import catalogue, ledger, recalls, sales, shipments, units
+from app.services.gateway import CommitUnknown, GatewayClient
+from app.services.users import find_account, signed_in
+
+maker_email, seller_email, medicine, run, batch, batch_r, *packs = sys.argv[1:]
+sold, unsold, shipped, unshipped = packs
+with Session(get_engine()) as session:
+    maker, seller = [
+        signed_in(find_account(session, User.email == email), "")
+        for email in (maker_email, seller_email)
+    ]
+
+
+class LostAnswers(GatewayClient):
+    def __init__(self, sent):
+        super().__init__()
+        self.sent = sent
+
+    def call(self, *request):
+        if self.sent:
+            super().call(*request)
+        raise CommitUnknown
+
+
+def new_batch(session, gateway, key, number):
+    dates = {"manufactureDate": "2026-01-01", "expiryDate": "2028-01-01"}
+    new = BatchCreate.model_validate({"medicineId": medicine, "batchNo": f"{number}-{run}", **dates})
+    catalogue.create_batch(session, gateway, maker, key, new)
+
+
+def new_units(session, gateway, key, batch):
+    units.register_units(session, gateway, maker, key, uuid.UUID(batch), 1)
+
+
+def new_shipment(session, gateway, key, pack):
+    new = ShipmentCreate.model_validate({"toMsp": "DistributorMSP", "unitCodes": [pack]})
+    shipments.create_shipment(session, gateway, maker, key, new)
+
+
+def new_sale(session, gateway, key, pack):
+    sales.record_sale(session, gateway, seller, key, SaleCreate.model_validate({"unitCode": pack}))
+
+
+def new_recall(session, gateway, key, batch):
+    new = RecallCreate.model_validate({"batchId": batch, "reason": "test: an approved recall"})
+    recalls.request_recall(session, gateway, maker, key, new)
+
+
+def write(kind, make, actor, about, sent):
+    key = uuid.uuid4()
+    with Session(get_engine()) as session:
+        make(session, LostAnswers(sent), key, about)
+        row = ledger.by_key(session, ledger.stored_key(actor, key))
+        assert row.status == "PENDING", f"{kind} is {row.status}"
+        return f"{kind}-{sent} {row.id} {row.entity_id} {'COMMITTED' if sent else 'FAILED'}"
+
+
+writes = [
+    ("batch", new_batch, maker, "C", True), ("batch", new_batch, maker, "D", False),
+    ("units", new_units, maker, batch, True), ("units", new_units, maker, batch, False),
+    ("shipment", new_shipment, maker, shipped, True), ("shipment", new_shipment, maker, unshipped, False),
+    ("sale", new_sale, seller, sold, True), ("sale", new_sale, seller, unsold, False),
+    ("recall", new_recall, maker, batch_r, True), ("recall", new_recall, maker, batch, False),
+]
+with ThreadPoolExecutor(len(writes)) as pool:
+    for line in pool.map(lambda each: write(*each), writes):
+        print(line)
+EOF
+# lost_entity KIND : the ID of what that write is about.
+lost_entity() { sed -n "s/^$1 [^ ]* \([^ ]*\) .*/\1/p" "$tmp/lost"; }
+unit_g=$(sql "SELECT unit_code FROM medicine_units WHERE group_id = '$(lost_entity units-True)'")
+unit_h=$(sql "SELECT unit_code FROM medicine_units WHERE group_id = '$(lost_entity units-False)'")
+# On the ledger or not, nothing is shown as done, and nothing can be done with these packs yet.
+check_stock "$batch" \
+  "${a[0]} PharmacyMSP SOLD False False" \
+  "${a[1]} PharmacyMSP AT_PHARMACY True False" \
+  "${a[2]} PharmacyMSP AT_PHARMACY True False" \
+  "${a[3]} ManufacturerMSP REGISTERED True False" \
+  "${a[4]} ManufacturerMSP REGISTERED True False" \
+  "$unit_g ManufacturerMSP REGISTERED True False" \
+  "$unit_h ManufacturerMSP REGISTERED True False"
+refuse CHANGE_PENDING "selling a pack whose sale is not settled" pha POST /sales "{\"unitCode\":\"${a[1]}\"}"
+
+[[ $(age_pending | wc -l) == 10 ]] || fail "not ten writes were waiting for reconcile"
+said=$(bash app.sh reconcile) || fail "reconcile left something unsettled:
+$said"
+while read -r kind row entity outcome; do
+  grep -qE "^transaction $row \([a-z_]+ $entity\): $outcome\$" <<<"$said" ||
+    fail "reconcile did not find $kind to be $outcome: $said"
+done <"$tmp/lost"
+lost=""
+# What was sent has its effect now, and what was not sent is gone.
+check_stock "$batch" \
+  "${a[0]} PharmacyMSP SOLD False False" \
+  "${a[1]} PharmacyMSP SOLD False False" \
+  "${a[2]} PharmacyMSP AT_PHARMACY False False" \
+  "${a[3]} ManufacturerMSP IN_TRANSIT False False" \
+  "${a[4]} ManufacturerMSP REGISTERED False False" \
+  "$unit_g ManufacturerMSP REGISTERED False False"
+expect 200 "the sales" pha GET "/sales?limit=2"
+[[ $(field 0.unitCode) == "${a[1]}" && $(field 1.unitCode) == "${a[0]}" ]] || fail "the sales are not the two that were made"
+expect 200 "the shipment that was settled" dst GET "/shipments/$(lost_entity shipment-True)"
+expect 404 "the shipment that was never sent" mfr GET "/shipments/$(lost_entity shipment-False)"
+expect 200 "the batch that was settled" mfr GET "/batches/$(lost_entity batch-True)"
+[[ $(field status) == COMMITTED ]] || fail "the settled batch is $(field status)"
+expect 404 "the batch that was never sent" mfr GET "/batches/$(lost_entity batch-False)"
+expect 404 "the recall that was never sent" reg GET "/recalls/$(lost_entity recall-False)"
+echo "ok: app.sh reconcile settles lost batches, units, shipments, sales and recall requests, sent or not, and leaves nothing unsettled"
+
+# The recall whose request was just settled is approved.
+recall=$(lost_entity recall-True)
+expect 200 "the batch with the settled request" mfr GET "/batches/$batch_r"
+[[ $(field recallStatus) == REQUESTED ]] || fail "the batch says $(field recallStatus), not REQUESTED"
+expect 404 "a distributor reading a recall that is only requested" dst GET "/recalls/$recall"
+expect 200 "approving the recall" reg POST "/recalls/$recall/approve"
+[[ $(field status) == APPROVED ]] || fail "the recall is $(field status)"
+expect 200 "a distributor reading the approved recall" dst GET "/recalls/$recall"
+refuse RECALLED "accepting a recalled pack" dst POST "/shipments/$open_shipment/accept"
+refuse RECALLED "shipping a recalled pack" mfr POST /shipments "$(shipment_to DistributorMSP "${r[2]}")"
+refuse RECALLED "selling a recalled pack" pha POST /sales "{\"unitCode\":\"${r[0]}\"}"
+refuse RECALLED "registering units of a recalled batch" mfr POST "/batches/$batch_r/units" '{"count":1}'
+reject_recalled() {
+  expect 200 "rejecting a recalled pack" dst POST "/shipments/$open_shipment/reject" '{"reason":"test: recalled"}'
+}
+# Also leaves no shipment of this run open.
+cancel_open() {
+  expect 200 "cancelling a shipment" mfr POST "/shipments/$(lost_entity shipment-True)/cancel" '{"reason":"test: not needed"}'
+  [[ $(field status) == CANCELLED ]] || fail "the cancelled shipment is $(field status)"
+}
+together reject_recalled cancel_open
+check_stock "$batch_r" \
+  "${r[0]} PharmacyMSP AT_PHARMACY False True" \
+  "${r[1]} ManufacturerMSP REGISTERED False True" \
+  "${r[2]} ManufacturerMSP REGISTERED False True"
+expect 200 "the units after the cancellation" mfr GET "/units?batch_id=$batch&status=IN_TRANSIT"
+[[ $(<"$body") == "[]" ]] || fail "a pack of the cancelled shipment is still on its way"
+echo "ok: a recalled pack is not accepted, shipped or sold, but can be rejected; a shipment is cancelled"
+
+
 expect 403 "a pharmacy user registering a batch" pha POST /batches "$(batch_body P)"
 [[ $(field code) == FORBIDDEN ]] || fail "a pharmacy user was refused with $(field code)"
 echo "ok: a pharmacy user registering a batch gets 403"
@@ -651,7 +1059,7 @@ echo "ok: a pharmacy user registering a batch gets 403"
 organisation() {
   python3 -c 'import json, sys
 print(next(o[sys.argv[3]] for o in json.load(open(sys.argv[1])) if o["mspId"] == sys.argv[2]))' \
-    "$tmp/body" "$1" "$2"
+    "$body" "$1" "$2"
 }
 # status_of MSP : the status on the ledger now, as the regulator's gateway reads it.
 status_of() {
@@ -697,27 +1105,22 @@ for i in 1 2 3 4 5 6; do
 done
 echo "ok: X-Forwarded-For does not get around the limit on failed logins"
 
-# The row of the first batch, made to look as if its outcome had never been learned.
-pending_row=$(sql "UPDATE blockchain_transactions SET status = 'PENDING',
-  created_at = now() - interval '6 minutes' WHERE entity_id = '$batch' RETURNING id")
-[[ -n $pending_row ]] || fail "the first batch has no transaction row"
-said=$(bash app.sh reconcile) || fail "reconcile left something unsettled:
-$said"
-grep -qF "transaction $pending_row (medicine_batch $batch): COMMITTED" <<<"$said" ||
-  fail "reconcile did not settle the pending batch: $said"
-[[ $(sql "SELECT status FROM blockchain_transactions WHERE id = '$pending_row'") == COMMITTED ]] ||
-  fail "the reconciled row is not COMMITTED"
-pending_row=""
-echo "ok: app.sh reconcile settles a pending batch found on the ledger, and leaves nothing unsettled"
+# Everything in the database, as text. Written to a file that only this user can read.
+docker exec "$db" pg_dump -U medishield medishield >"$tmp/dump" || fail "could not read the database"
+grep -qF "A-$run" "$tmp/dump" || fail "the copy of the database does not even hold this run's batch"
+absent -qiF -f <(sed -n 's/^code //p' "$tmp/session-secrets") "$tmp/dump" || fail "a scratch code is in the database"
+absent -qF -f "$tmp/file-secrets" "$tmp/dump" || fail "a key, a password or the pepper is in the database"
+echo "ok: the database holds no scratch code, no pepper, no password in plain text and no key"
 
 # Last, so that the logs hold everything done above. Every container of both projects.
 {
   sed 's/^/file /' "$tmp/file-secrets"
-  printf 'password %s\n' "$mfr_password" "$pha_password" "$reg_password" "$wrong_password"
+  printf 'password %s\n' "$mfr_password" "$pha_password" "$reg_password" "$dst_password" "$wrong_password"
   cat "$tmp/session-secrets"
 } >"$tmp/secrets"
-# Four from the temporary client and four logins.
-[[ $(grep -c '^token ' "$tmp/secrets") == 8 ]] || fail "not every token is in the list to search for"
+# Four from the temporary client and five logins; eight labels, each code in its two forms.
+[[ $(grep -c '^token ' "$tmp/secrets") == 9 ]] || fail "not every token is in the list to search for"
+[[ $(grep -c '^code ' "$tmp/secrets") == 16 ]] || fail "not every scratch code is in the list to search for"
 for project in medishield medishield-app; do
   docker ps -aq --filter "label=com.docker.compose.project=$project"
 done >"$tmp/containers"
@@ -737,6 +1140,6 @@ absent -qE 'eyJ[A-Za-z0-9_-]+\.eyJ' "$tmp/logs" || fail "a token is in the logs"
 # The first passwords are not known here, so their line as app.sh seed prints it is searched.
 absent -qE 'admin@[a-z]+\.medishield\.example +[A-Za-z0-9_-]{24}' "$tmp/logs" ||
   fail "a password printed by seed is in the logs"
-echo "ok: the logs of $(wc -l <"$tmp/containers") containers hold no password and no token"
+echo "ok: the logs of $(wc -l <"$tmp/containers") containers hold no password, no key, no pepper, no scratch code and no token"
 
 echo "PASS: ${#ORGS[@]} gateways, one organisation each, and the complete system behind them"

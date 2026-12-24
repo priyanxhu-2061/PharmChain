@@ -220,7 +220,19 @@ def test_the_migration_keeps_the_batches_that_are_there(engine, alembic_config):
     """From the Phase 3 schema, with rows in it, up and down again. A batch whose registration is
     not settled is locked by it."""
     names = "id, medicine_id, batch_no, manufacture_date, expiry_date, data_hash"
-    query = text(f"SELECT {names} FROM medicine_batches ORDER BY id")
+    older = {
+        "medicine_batches": names,
+        "medicines": "*",
+        "organisations": "*",
+        "blockchain_transactions": "*",
+    }
+
+    def rows(connection) -> dict:
+        return {
+            table: connection.execute(text(f"SELECT {columns} FROM {table} ORDER BY id")).all()
+            for table, columns in older.items()
+        }
+
     command.downgrade(alembic_config, "0001")
     try:
         with engine.begin() as connection:
@@ -247,10 +259,11 @@ def test_the_migration_keeps_the_batches_that_are_there(engine, alembic_config):
                        gen_random_uuid(), repeat('0', 64), batch_no
                 FROM medicine_batches""")
             )
-            before = connection.execute(query).all()
+            before = rows(connection)
         command.upgrade(alembic_config, "head")
         with engine.connect() as connection:
-            assert len(before) == 2 and connection.execute(query).all() == before
+            assert [len(kept) for kept in before.values()] == [2, 1, 1, 2]
+            assert rows(connection) == before
             locks = connection.execute(
                 text(
                     "SELECT b.batch_no, t.entity_id = b.id::text FROM medicine_batches b"
@@ -260,7 +273,7 @@ def test_the_migration_keeps_the_batches_that_are_there(engine, alembic_config):
             assert sorted(locks) == [("COMMITTED", None), ("PENDING", True)]
         command.downgrade(alembic_config, "0001")
         with engine.connect() as connection:
-            assert connection.execute(query).all() == before
+            assert rows(connection) == before
     finally:
         command.upgrade(alembic_config, "head")
         with engine.begin() as connection:
