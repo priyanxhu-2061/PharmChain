@@ -1,4 +1,4 @@
-"""Passwords, user tokens and the count of failed logins."""
+"""Passwords, session and gateway tokens, and the count of failed logins."""
 
 import hashlib
 import secrets
@@ -45,12 +45,16 @@ def dummy_hash() -> str:
     return hash_password(secrets.token_urlsafe())
 
 
-# The gateway checks the same values (gateway/src/token.ts).
 ISSUER = "medishield-api"
-AUDIENCE = "medishield"
 ALGORITHM = "ES256"
+# The session token, which the browser holds and only the API accepts.
+AUDIENCE = "medishield"
 CLAIMS = ["sub", "org", "role", "admin", "csrf", "iat", "exp", "jti"]
 LIFETIME = timedelta(minutes=15)
+# The token the API sends to a gateway, which the API itself refuses. So a gateway never holds
+# anything it could use as the user. The gateway checks the same values (gateway/src/token.ts).
+GATEWAY_AUDIENCE = "medishield-gateway"
+GATEWAY_LIFETIME = timedelta(minutes=2)
 
 
 @lru_cache
@@ -70,30 +74,20 @@ def token_key() -> ec.EllipticCurvePrivateKey:
 
 def password_mark(password_hash: str) -> str:
     # Part of jti: a new password gives a new hash, and so the API refuses the older tokens.
-    # The gateways do not see the database: they accept an old token until it expires.
+    # The gateways never get this token (see create_gateway_token).
     # The hash is salted at random, so this digest tells a reader nothing about the password.
     return hashlib.sha256(password_hash.encode()).hexdigest()[:16]
 
 
-def sign_token(
-    subject: str, msp_id: str, role: str, is_admin: bool, jti: str, lifetime: timedelta
-) -> tuple[str, str]:
-    """Every token is made here, so that each carries all the claims the gateway requires."""
+def sign_token(audience: str, lifetime: timedelta, **claims) -> str:
     issued = int(time())
-    csrf = secrets.token_urlsafe(32)
-    claims = {
+    claims |= {
         "iss": ISSUER,
-        "aud": AUDIENCE,
-        "sub": subject,
-        "org": msp_id,
-        "role": role,
-        "admin": is_admin,
-        "csrf": csrf,
+        "aud": audience,
         "iat": issued,
         "exp": issued + int(lifetime.total_seconds()),
-        "jti": jti,
     }
-    return jwt.encode(claims, token_key(), algorithm=ALGORITHM), csrf
+    return jwt.encode(claims, token_key(), algorithm=ALGORITHM)
 
 
 def create_token(
@@ -103,16 +97,23 @@ def create_token(
     is_admin: bool,
     password_hash: str,
 ) -> tuple[str, str]:
-    """A user's token and its CSRF value."""
+    """A user's session token and its CSRF value."""
     jti = f"{uuid.uuid4()}.{password_mark(password_hash)}"
-    return sign_token(str(user_id), msp_id, role, is_admin, jti, LIFETIME)
+    csrf = secrets.token_urlsafe(32)
+    token = sign_token(
+        AUDIENCE, LIFETIME,
+        sub=str(user_id), org=msp_id, role=role, admin=is_admin, csrf=csrf, jti=jti,
+    )  # fmt: skip
+    return token, csrf
 
 
-def create_service_token(msp_id: str, role: str) -> str:
-    """For app/reconcile.py, which reads the ledger with no user signed in. The API refuses it,
-    because "sub" is not the ID of a user."""
-    subject, lifetime = "service:reconcile", timedelta(minutes=1)
-    return sign_token(subject, msp_id, role, False, str(uuid.uuid4()), lifetime)[0]
+def create_gateway_token(user_id: str, msp_id: str, role: str) -> str:
+    """For one call to the gateway of "msp_id", made just before it. "user_id" is the user who
+    asked, or a name such as "service:reconcile" when no user is signed in."""
+    return sign_token(
+        GATEWAY_AUDIENCE, GATEWAY_LIFETIME,
+        sub=user_id, org=msp_id, role=role, jti=str(uuid.uuid4()),
+    )  # fmt: skip
 
 
 def read_token(token: str) -> dict | None:

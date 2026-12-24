@@ -1,0 +1,47 @@
+{
+  "description": "Label payloads and signatures (design section 7). \"payload\" is the canonical JSON text made from \"fields\" (keys b, e, m, o, u, v; strings in NFC); its UTF-8 bytes are signed with ECDSA P-256 and SHA-256. Signatures are base64url of the 64-byte r||s form. \"signature\" verifies against \"publicKey\", \"invalidSignature\" does not. The private key was made for this file and was not kept.",
+  "vectors": [
+    {
+      "name": "plain ASCII",
+      "fields": {
+        "mspId": "ManufacturerMSP",
+        "unitId": "MFRGGZDFMZTWQ2LKNNWG23TPOA",
+        "medicineCode": "PCM500",
+        "batchNo": "PCM-2026-001",
+        "expiryDate": "2028-11-30"
+      },
+      "payload": "{\"b\":\"PCM-2026-001\",\"e\":\"2028-11-30\",\"m\":\"PCM500\",\"o\":\"ManufacturerMSP\",\"u\":\"MFRGGZDFMZTWQ2LKNNWG23TPOA\",\"v\":1}",
+      "publicKey": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEco4SoqyYyRjBifrkqetli+bduHGi\nI0VmwQ0YaxUeedJjn9yvsMIUjB3ZK7762VfoQzKgJpOaIsR08yw+relM8w==\n-----END PUBLIC KEY-----\n",
+      "signature": "DfyXgvI_Nkq10TParAwpuYln0-8XgvBYZXJS0jfOZf2EXh6bU_UplWJQvDiCU_H7bjB_EJ5UduR5sv1BDeMnIg",
+      "invalidSignature": "DfyXgvI_Nkq10TParAwpuYln0-8XgvBYZXJS0jfOZf2EXh6bU_UplWNQvDiCU_H7bjB_EJ5UduR5sv1BDeMnIg"
+    },
+    {
+      "name": "Devanagari batch number",
+      "fields": {
+        "mspId": "ManufacturerMSP",
+        "unitId": "GEZDGNBVGY3TQOJQGEZDGNBVGY",
+        "medicineCode": "PCM650",
+        "batchNo": "बैच-७",
+        "expiryDate": "2028-01-31"
+      },
+      "payload": "{\"b\":\"बैच-७\",\"e\":\"2028-01-31\",\"m\":\"PCM650\",\"o\":\"ManufacturerMSP\",\"u\":\"GEZDGNBVGY3TQOJQGEZDGNBVGY\",\"v\":1}",
+      "publicKey": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEco4SoqyYyRjBifrkqetli+bduHGi\nI0VmwQ0YaxUeedJjn9yvsMIUjB3ZK7762VfoQzKgJpOaIsR08yw+relM8w==\n-----END PUBLIC KEY-----\n",
+      "signature": "KzUNbXFk_0KnPOfy5qeW9Eq8JsJi8iZOIwDy-iy1HNFIpNUWdPO0TPCX0R0BiMqwhKmRgW2E5HQp9IxE3BrUEQ",
+      "invalidSignature": "KzUNbXFk_0KnPOfy5qeW9Eq8JsJi8iZOIwDy-iy1HNFIpNUWdPO0TPGX0R0BiMqwhKmRgW2E5HQp9IxE3BrUEQ"
+    },
+    {
+      "name": "decomposed letters, composed by NFC",
+      "fields": {
+        "mspId": "ManufacturerMSP",
+        "unitId": "ORUGKIDROVUWG2ZAMJZG653OEA",
+        "medicineCode": "AMX250",
+        "batchNo": "Café/\"7\"",
+        "expiryDate": "2027-06-30"
+      },
+      "payload": "{\"b\":\"Café/\\\"7\\\"\",\"e\":\"2027-06-30\",\"m\":\"AMX250\",\"o\":\"ManufacturerMSP\",\"u\":\"ORUGKIDROVUWG2ZAMJZG653OEA\",\"v\":1}",
+      "publicKey": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEco4SoqyYyRjBifrkqetli+bduHGi\nI0VmwQ0YaxUeedJjn9yvsMIUjB3ZK7762VfoQzKgJpOaIsR08yw+relM8w==\n-----END PUBLIC KEY-----\n",
+      "signature": "hrGRcezcdrzuifpe7DSAuA8xWx1Kn-AeiHm_hoebG8DTA_tef--F5Lr6jMQIW91egtMm13d5FSVCqK8tGt7vNA",
+      "invalidSignature": "hrGRcezcdrzuifpe7DSAuA8xWx1Kn-AeiHm_hoebG8DTA_tef--F5Lv6jMQIW91egtMm13d5FSVCqK8tGt7vNA"
+    }
+  ]
+}

@@ -17,10 +17,10 @@ export const publicKeyPem = apiKeys.publicKey.export({ type: 'spki', format: 'pe
 
 export const now = () => Math.floor(Date.now() / 1000);
 
-// Every claim the API puts in a token. A test overrides one, or sets it to undefined to leave it out.
+// Every claim the API puts in a gateway token. A test overrides one, or sets it to undefined to leave it out.
 export const claims = (changes: Record<string, unknown> = {}) => ({
-    sub: 'user-1', org: MSP_ID, role: 'MANUFACTURER', admin: false, csrf: 'csrf-value', jti: 'token-1',
-    iss: 'medishield-api', aud: 'medishield', iat: now(), exp: now() + 900, ...changes,
+    sub: 'user-1', org: MSP_ID, role: 'MANUFACTURER', jti: 'token-1',
+    iss: 'medishield-api', aud: 'medishield-gateway', iat: now(), exp: now() + 120, ...changes,
 });
 
 export const sign = (changes: Record<string, unknown> = {}, key: KeyObject = apiKeys.privateKey) =>
@@ -72,13 +72,14 @@ export function fakeNetwork(steps: Partial<Steps> = {}) {
 }
 
 export async function startGateway(steps: Partial<Steps> = {}, mspId: string = MSP_ID,
-    connected: () => Promise<void> = async () => {}) {
+    connected: () => Promise<void> = async () => {}, labelKey?: KeyObject) {
     const { network, calls } = fakeNetwork(steps);
     const logs: string[] = [];
     const app = createApp({
         mspId,
         verifyToken: await createVerifier(publicKeyPem, MSP_ID),
         ledger: createLedger(network, connected),
+        labelKey,
         log: line => logs.push(line),
     });
     const server = app.listen(0, '127.0.0.1');

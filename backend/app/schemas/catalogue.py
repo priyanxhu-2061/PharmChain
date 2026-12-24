@@ -98,3 +98,5 @@ class BatchOut(Output):
     # Of its transaction: PENDING or COMMITTED.
     status: str
     tx_id: str | None
+    # NONE, REQUESTED or RECALLED, from the recalls (services/recalls.py).
+    recall_status: str

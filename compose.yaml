@@ -99,7 +99,7 @@ volumes:
   db-data:
 
 # Each gateway gets its own organisation's three files and the token's public key, one by
-# one, never a whole organisation folder.
+# one, never a whole organisation folder. The manufacturer's also gets the label key.
 services:
   gateway-regulator:
     <<: *gateway
@@ -122,11 +122,14 @@ services:
       <<: *gateway-env
       MSP_ID: ManufacturerMSP
       PEER_ENDPOINT: peer0.manufacturer.medishield.example:8051
+      LABEL_KEY_PATH: /run/medishield/label-private.pem
     volumes:
       - {<<: *file, source: ./network/organizations/manufacturer.medishield.example/msp/tlscacerts/ca.crt, target: /run/medishield/tls-ca.crt}
       - {<<: *file, source: ./network/organizations/manufacturer.medishield.example/users/gateway/msp/signcerts/cert.pem, target: /run/medishield/cert.pem}
       - {<<: *file, source: ./network/organizations/manufacturer.medishield.example/users/gateway/msp/keystore/key.pem, target: /run/medishield/key.pem}
       - {<<: *file, source: ./secrets/token-public.pem, target: /run/medishield/token-public.pem}
+      # Signs labels. No other container gets this file.
+      - {<<: *file, source: ./secrets/label-private.pem, target: /run/medishield/label-private.pem}
 
   gateway-distributor:
     <<: *gateway
@@ -168,9 +171,13 @@ services:
       DATABASE_URL: postgresql+psycopg://medishield_app@db:5432/medishield
       DATABASE_PASSWORD_FILE: /run/medishield/db-password
       TOKEN_PRIVATE_KEY_PATH: /run/medishield/token-private.pem
+      PEPPER_PATH: /run/medishield/pepper
+      # The page that the QR codes of labels open.
+      VERIFY_URL: ${VERIFY_URL:-https://localhost:5173/verify}
     volumes:
       - {<<: *file, source: ./secrets/token-private.pem, target: /run/medishield/token-private.pem}
       - {<<: *file, source: ./secrets/db-app-password, target: /run/medishield/db-password}
+      - {<<: *file, source: ./secrets/pepper, target: /run/medishield/pepper}
     # Read once, at start, like the gateways' files.
     labels:
       medishield.keys: ${API_KEYS_HASH-}

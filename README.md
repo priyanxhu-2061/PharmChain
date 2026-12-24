@@ -5,8 +5,8 @@ Design: `docs/superpowers/specs/2026-12-23-medishield-design.md`.
 
 | | |
 |---|---|
-| **Implemented** | The Fabric network and contract (Phase 2). Four gateways, the HTTP API with login and users, PostgreSQL, organisation approval and suspension, medicines and batches (Phase 3). |
-| **Proposed, not implemented** | Units and labels, shipments, sales, recalls and dashboards (Phase 4), consumer checks (Phase 5), clone detection (Phase 6) and its evaluation (Phase 7). There is no web page yet: the API is used with `curl` or its `/docs` page. |
+| **Implemented** | The Fabric network and contract (Phase 2). Four gateways, the HTTP API with login and users, PostgreSQL, organisation approval and suspension, medicines and batches (Phase 3). The services that follow a pack (Phase 4a): units with signed labels and scratch codes, shipments that are accepted, rejected or cancelled, sales, recalls, stock, and the ledger history of a unit. |
+| **Proposed, not implemented** | Dashboards and printable label sheets (Phase 4b, next), consumer checks and redemption (Phase 5), clone detection (Phase 6) and its evaluation (Phase 7). There is no web page yet: the API is used with `curl` or its `/docs` page. |
 | **Future** | Outside the current plan, for example one API and database for each organisation, TLS between all services and more than one orderer. |
 
 What the ledger can show is whether a record still matches what was written,
@@ -108,11 +108,20 @@ bash app.sh down        # stop and remove the containers; the database is kept
 bash app.sh clean       # delete the containers and the database; asks first
 ```
 
-`up` returns when every container is healthy. It creates what is missing in
-`secrets/` (mode 600, ignored by Git) and never replaces what is there: the key
-pair for user tokens, the password of the database's owner and the password of the
-role that the API uses. Keep these files with the database: without
-`secrets/db-password` an existing database cannot be updated.
+`up` returns when every container is healthy and the ledger has the public key that
+labels are checked with. It creates what is missing in `secrets/` (mode 600, ignored
+by Git) and never replaces what is there. **Keep a copy of this folder in a safe
+place, together with the database:** these files are in no other place, and whoever
+has them can act as the system.
+
+| File in `secrets/` | Keep a copy | What is lost with it |
+|---|---|---|
+| `pepper` | **yes** | No scratch code already printed can be checked. `up` stops and asks for the file |
+| `label-private.pem` | **yes** | No more labels: the ledger takes one label key and never another. Labels already printed stay valid. `up` stops and asks for the file |
+| `db-password` | **yes** | The existing database cannot be updated. `up` stops and asks for the file |
+| `label-public.pem` | no | Nothing: `up` derives it from the private key again |
+| `db-app-password` | no | Nothing: `up` makes a new one and gives it to the database |
+| `token-private.pem`, `token-public.pem` | no | Everyone must log in again. If only the private one is lost, delete the public one too |
 
 `up` builds the images first, and a build may need the internet. Where there is
 none, for example at a demonstration venue, run a normal `bash app.sh up` with
@@ -122,8 +131,10 @@ the images as they are, so later changes to the code are not in them. It has not
 been tried on a computer that was disconnected.
 
 `test/app.test.sh` stops the manufacturer's gateway for a short time, and suspends
-the distributor and approves it again. It leaves behind three deactivated users,
-one medicine and two batches, in the database and on the ledger.
+the distributor and approves it again. It leaves behind four deactivated users and one
+medicine in the database, and in the database and on the ledger four batches with nine
+units, their shipments, two sales, one rejected recall and one approved one. It approves
+a recall of its own batch only.
 
 On a network that inspects HTTPS, the image build cannot verify the download
 servers. Give it that network's certificate file, without turning verification
@@ -143,21 +154,47 @@ medicine, batch and audit entry) and keeps the ledger and `secrets/`, so batches
 registered before then stay on the ledger without a database record.
 
 The login cookie is marked `Secure` and the API speaks plain HTTP on this
-computer only, so `curl` does not send the cookie back by itself. Pass it as a
-header from a file, which also keeps it out of the process list:
+computer only, so `curl` does not send the cookie back by itself. These functions
+pass it as a header from a file, which also keeps it out of the process list. Paste
+them into the Ubuntu window. They are Bash, for WSL2 and Linux; they do not work in
+PowerShell.
 
 ```bash
 work=$(mktemp -d)   # only you can read a folder that mktemp makes
-read -rsp 'Password: ' p; echo
-printf '{"email":"admin@manufacturer.medishield.example","password":"%s"}' "$p" |
-  curl --noproxy '*' -sS -D "$work/headers.txt" -o "$work/session.json" \
-    -H 'Content-Type: application/json' --data @- http://127.0.0.1:8000/api/v1/auth/login
-unset p
-printf 'Cookie: %s\nX-CSRF-Token: %s\n' \
-  "$(sed -n 's/^set-cookie: \(medishield_session=[^;]*\).*/\1/Ip' "$work/headers.txt")" \
-  "$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["csrfToken"])' "$work/session.json")" \
-  > "$work/session.txt"
-curl --noproxy '*' -sS -H @"$work/session.txt" http://127.0.0.1:8000/api/v1/organisations
+api=http://127.0.0.1:8000/api/v1
+# login NAME EMAIL : asks for the password and keeps the session as NAME
+login() {
+  local p
+  read -rsp "Password of $2: " p; echo
+  printf '%s' "$p" |
+    python3 -c 'import json, sys; print(json.dumps({"email": sys.argv[1], "password": sys.stdin.read()}))' "$2" |
+    curl --noproxy '*' -sS -D "$work/headers.txt" -o "$work/session.json" \
+      -H 'Content-Type: application/json' --data @- "$api/auth/login"
+  printf 'Cookie: %s\nX-CSRF-Token: %s\n' \
+    "$(sed -n 's/^set-cookie: \(medishield_session=[^;]*\).*/\1/Ip' "$work/headers.txt")" \
+    "$(pick csrfToken < "$work/session.json")" > "$work/$1"
+}
+# ask NAME METHOD PATH [BODY] [KEY] : one request; without KEY it gets a new Idempotency-Key
+ask() {
+  local body=()
+  [[ -z ${4-} ]] || body=(--data @-)   # from stdin, so that no body is in the process list
+  printf '%s' "${4-}" |
+    curl --noproxy '*' -sS -X "$2" -H @"$work/$1" -H 'Content-Type: application/json' \
+      -H "Idempotency-Key: ${5:-$(cat /proc/sys/kernel/random/uuid)}" "${body[@]}" "$api$3"
+}
+# pick FIELD : that field of the answer it reads, or the error; "unitCodes.0" is the first of a list
+pick() {
+  python3 -c 'import json, sys
+value = answer = json.load(sys.stdin)
+try:
+    for name in sys.argv[1].split("."):
+        value = value[int(name)] if isinstance(value, list) else value[name]
+except KeyError:
+    sys.exit("{code}: {message}".format(**{"code": "no such field", "message": name} | answer))
+print(value if isinstance(value, str) else json.dumps(value))' "$1"
+}
+login maker admin@manufacturer.medishield.example
+ask maker GET /organisations; echo
 ```
 
 `--noproxy` keeps the password away from a web proxy, if your shell has one set.
@@ -165,13 +202,25 @@ curl --noproxy '*' -sS -H @"$work/session.txt" http://127.0.0.1:8000/api/v1/orga
 A token lasts 15 minutes; log in again after that. Every change needs the
 `X-CSRF-Token` header, and a write to the ledger also needs a header
 `Idempotency-Key` with a new UUID. Send the same key again only when no answer
-arrived, or after a 202: the API then does not send the write a second time. After
-an error answer, use a new key, because a recorded failure is repeated for every
-later request with its key. The one exception is `OPERATOR_CHECK_NEEDED`: do not
-send that write again (see "Likely errors"). An admin
-changes a password, their own included, with `PATCH /api/v1/users/{id}` and
-`{"password": "at least 12 characters"}`; their ID is in the answer to
-`/api/v1/auth/me`. When you are done: `rm -rf "$work"`.
+arrived, after a 202, or after a 503 `DATABASE_UNAVAILABLE`: the API then does not
+send the write a second time. After any other error answer, use a new key, because a
+recorded failure is repeated for every later request with its key. Two errors are
+exceptions, `OPERATOR_CHECK_NEEDED` and `NOT_ON_LEDGER`: do not send that write again
+before you have read "Likely errors".
+
+An admin changes a password, their own included, with `PATCH /api/v1/users/{id}`. The
+new one has at least 12 characters. This changes your own, without showing it on the
+screen, in the shell's history or in the process list. Log in again afterwards:
+
+```bash
+user=$(ask maker GET /auth/me | pick user.id)
+read -rsp 'New password: ' p; echo
+ask maker PATCH "/users/$user" \
+  "$(printf '%s' "$p" | python3 -c 'import json, sys; print(json.dumps({"password": sys.stdin.read()}))')"; echo
+unset p
+```
+
+When you are done: `rm -rf "$work"`. That also deletes a label file you have made there.
 
 | Path under `/api/v1` | Who |
 |---|---|
@@ -180,7 +229,166 @@ changes a password, their own included, with `PATCH /api/v1/users/{id}` and
 | `GET /organisations`; `POST /organisations/{id}/approve` or `/suspend` | everyone signed in; the regulator |
 | `GET, POST /medicines` | everyone reads; a manufacturer adds |
 | `GET, POST /batches`, `GET /batches/{id}` | a manufacturer, its own |
+| `POST /batches/{id}/units` with `{"count": 1 to 100}` | a manufacturer, its own |
+| `POST /shipments` with `{"toMsp": "...", "unitCodes": [1 to 100], "note": optional}` | a manufacturer or distributor, from its own stock |
+| `POST /shipments/{id}/accept`; `/reject` with `{"reason": "1 to 500 characters"}` | the receiver |
+| `POST /shipments/{id}/cancel` with `{"reason": "..."}` | the sender |
+| `GET /shipments?direction=in\|out&status=OPEN`, `GET /shipments/{id}` | sender and receiver; the regulator all |
+| `POST /sales` with `{"unitCode": "..."}`, `GET /sales` | a pharmacy, its own stock and sales |
+| `GET /units?batch_id=...&status=SOLD` | a manufacturer, distributor or pharmacy its own stock; the regulator all |
+| `GET /units/{code}/history` | who holds the unit; the regulator |
+| `POST /recalls` with `{"batchId": "...", "reason": "1 to 500 characters"}` | the batch's manufacturer; the regulator |
+| `POST /recalls/{id}/approve` (no body); `/reject` with `{"reason": "..."}` | the regulator |
+| `GET /recalls`, `GET /recalls/{id}` | the regulator all; a manufacturer those of its batches; a distributor or pharmacy approved ones |
 | `GET /health` | anyone |
+
+For the labels that `POST /batches/{id}/units` returns:
+
+- They come with their scratch codes, **this one time only**: the codes are stored
+  nowhere. A repeated key gives the same units with `"labels": null` and a `message`
+  that says so. Keep the answer private until the labels are printed and the codes
+  covered: whoever has it can copy the labels with their codes.
+- Labels from a 202 (`PENDING`) are provisional. Keep them, but use them only once the
+  same key reports `COMMITTED` (see "Likely errors"). **Destroy them only if it answers
+  `NOT_ON_LEDGER` or `OPERATOR_CHECK_NEEDED`.** After any other error, such as a 503
+  or an expired login, keep them and repeat the same key later.
+- Units whose labels were lost stay registered and in the manufacturer's stock, and
+  cannot be labelled later. Make new units.
+- `qrText` is an address with the pack's data and the manufacturer's signature behind
+  the `#`. No page answers at that address yet (Phase 5).
+
+A shipment is `OPEN` until it is `ACCEPTED`, `REJECTED` or `CANCELLED`. The
+contract decides who may receive it and whether it may still be answered. The units
+stay the sender's until the receiver accepts. `"pending": true` means that a write
+about the shipment is not settled: it and its units still show their old state.
+Lists are newest first and take `limit` and `offset`. `direction` is for the sender
+and receiver; the regulator, who is neither, gets 400 for it. A reason is stored in
+PostgreSQL and only its hash on the ledger.
+
+A unit that is not in your stock is answered like an unknown code, and a shipment
+that is already decided with 409 `INVALID_STATE`; neither is sent to the ledger.
+Notes and reasons may hold line breaks. They are trimmed, and CR LF and CR become
+LF; a reason's hash covers that text.
+
+A recall concerns a whole batch. The manufacturer of the batch or the regulator
+requests it, and the regulator approves or rejects it. A rejected one can be
+followed by a new request; a batch with an open or approved one takes no other
+(409 `INVALID_STATE`). Each write holds the batch until it is settled, so a batch
+whose registration or recall is not settled answers 409 `CHANGE_PENDING`.
+
+| Status of a recall | Meaning | `recallStatus` of its batch |
+|---|---|---|
+| `OPEN` | requested, not decided | `REQUESTED`, once the request is settled |
+| `APPROVED` | in force | `RECALLED` |
+| `REJECTED` | refused by the regulator | `NONE` |
+
+`GET /batches` shows `recallStatus` beside `status`, which is still only that of
+the registration. The contract, not the database, enforces an approved recall: it
+refuses to ship, accept, sell or register units of the batch with 409 `RECALLED`.
+Rejecting and cancelling a shipment still work, so that no pack is stuck.
+Distributors and pharmacies see a recall only once its approval is settled, with
+the reason of the request; `GET /units?batch_id=...` lists their packs of it.
+`decisionReason` is that of a rejection; an approval has none.
+
+A sale records that a pharmacy has sold one unit, and nothing about the buyer. A
+unit has at most one sale. A second one is refused by the contract with 409
+`ALREADY_SOLD`, and the first stays. `GET /sales` is newest first.
+
+| Status of a unit | Meaning |
+|---|---|
+| `REGISTERED` | with the manufacturer |
+| `IN_TRANSIT` | in an open shipment; still the sender's |
+| `AT_DISTRIBUTOR`, `AT_PHARMACY` | accepted by that organisation |
+| `SOLD` | the pharmacy has recorded its sale |
+| `REDEEMED` | its scratch code was used; no route does this yet |
+
+`GET /units` answers from the API's copies, so it works while the ledger does not.
+Each row names the owner (`ownerMsp`), since the regulator sees every organisation's.
+`status` takes one of the states above, and `limit` and `offset` page the list,
+which is ordered by unit code. `"pending": true` means that a write about the unit
+is not settled; `syncedAt` is when its status last followed a committed change, and
+is empty until the unit is on the ledger. Each row also has `batchId`, and
+`recalled`, which is `true` once an approval of a recall of that batch is settled.
+It says nothing of a recall that is only requested.
+
+To request a recall, a manufacturer takes the batch's ID from `GET /batches`. The
+regulator, who may not read that list, takes `batchId` from `GET /units`, so a batch
+without units is not listed for the regulator.
+
+`GET /units/{code}/history` reads the ledger as your own organisation and lists
+every version of the unit, oldest first: transaction ID, time, owner, status and
+shipment. **The time is what the submitting client claimed.** No peer checks it.
+`recordMatches` says whether the database still has what the ledger's hashes cover:
+
+| `recordMatches` | Meaning |
+|---|---|
+| `true` | the unit's hash and its batch's hash, recalculated from the database, equal the ledger's, and the unit is in the same batch |
+| `false` | something that one of them covers differs: the medicine, the batch, its dates or the scratch code's verifier |
+| `null` | the history was read but the batch was not, so it could not be compared |
+
+The owner, status, sales and shipments in the database are not part of this check.
+It shows that records agree, not that a physical medicine is genuine.
+
+### One pack from the manufacturer to its sale
+
+This needs a running, seeded system and the functions `login`, `ask` and `pick` from
+"First login". Log in as the four admins. A login lasts 15 minutes.
+
+```bash
+login maker admin@manufacturer.medishield.example
+login carrier admin@distributor.medishield.example
+login seller admin@pharmacy.medishield.example
+login regulator admin@regulator.medishield.example
+```
+
+The manufacturer adds a medicine and a batch, and makes three packs. The answer with the
+labels goes to a file: it is **shown once**, so do not close the window before you
+have used it, and show it to nobody.
+
+```bash
+medicine=$(ask maker POST /medicines '{"code":"WALK-1","brandName":"Example","genericName":"paracetamol","strength":"500 mg","dosageForm":"tablet"}' | pick id)
+batch=$(ask maker POST /batches '{"medicineId":"'"$medicine"'","batchNo":"W-001","manufactureDate":"2026-01-01","expiryDate":"2028-01-01"}' | pick id)
+key=$(cat /proc/sys/kernel/random/uuid)   # kept, to ask again if the answer is PENDING
+ask maker POST "/batches/$batch/units" '{"count":3}' "$key" > "$work/labels.json"
+pick status < "$work/labels.json"         # COMMITTED
+units=$(pick unitCodes < "$work/labels.json")
+```
+
+If the status is `PENDING`, repeat that request with the same `"$key"` into **another**
+file after `bash app.sh reconcile`, so that the labels are not overwritten.
+
+The packs go to the distributor and on to the pharmacy. Each receiver accepts them.
+
+```bash
+shipment=$(ask maker POST /shipments '{"toMsp":"DistributorMSP","unitCodes":'"$units"'}' | pick id)
+ask carrier POST "/shipments/$shipment/accept" | pick status    # ACCEPTED
+shipment=$(ask carrier POST /shipments '{"toMsp":"PharmacyMSP","unitCodes":'"$units"'}' | pick id)
+ask seller POST "/shipments/$shipment/accept" | pick status     # ACCEPTED
+```
+
+The pharmacy sells one pack. A second sale of it is refused. The history then has six
+entries, from `REGISTERED` to `SOLD`, and `recordMatches` is `true`.
+
+```bash
+unit=$(pick unitCodes.0 < "$work/labels.json")
+ask seller POST /sales '{"unitCode":"'"$unit"'"}' | pick txId
+ask seller POST /sales '{"unitCode":"'"$unit"'"}' | pick txId   # ALREADY_SOLD
+ask seller GET "/units/$unit/history" | python3 -m json.tool
+```
+
+A recall stops the packs that are left. It cannot be taken back, so try it only on a
+batch made for it.
+
+```bash
+recall=$(ask regulator POST /recalls '{"batchId":"'"$batch"'","reason":"demonstration"}' | pick id)
+ask regulator POST "/recalls/$recall/approve" | pick status     # APPROVED
+other=$(pick unitCodes.1 < "$work/labels.json")
+ask seller POST /sales '{"unitCode":"'"$other"'"}' | pick txId  # RECALLED
+ask seller GET "/units?batch_id=$batch" | python3 -m json.tool  # "recalled": true
+```
+
+A code like `WALK-1` can be used once for each manufacturer: take another one to do
+this again.
 
 ### What each container may read
 
@@ -190,8 +398,8 @@ PostgreSQL as its `postgres` user.
 
 | Container | Files and secrets it gets | Networks |
 |---|---|---|
-| `gateway-<organisation>` (4) | that organisation's TLS CA certificate, gateway certificate and private key; the token's public key | `medishield` (Fabric), `medishield-app` |
-| `api` | the token's private key; the password of the database role `medishield_app`. No Fabric identity | `medishield-app`, `medishield-web` |
+| `gateway-<organisation>` (4) | that organisation's TLS CA certificate, gateway certificate and private key; the token's public key. The manufacturer's alone also gets the private key that signs labels | `medishield` (Fabric), `medishield-app` |
+| `api` | the token's private key; the pepper, which no other container gets; the password of the database role `medishield_app`. No Fabric identity and no label key | `medishield-app`, `medishield-web` |
 | `migrate` (runs during `up`, then removed) | both database passwords | `medishield-app` |
 | `db` | the database volume; the owner's password only on its very first start | `medishield-app` |
 | `db-test` (only for `app.sh test`) | nothing secret: data in memory, no password | its own; port 5433 on `127.0.0.1` |
@@ -288,23 +496,81 @@ The test database, which `app.sh test` leaves running until `down`, used another
 75 MiB. Memory use changes with activity: each password check in the API takes
 64 MiB while it runs, four at most.
 
+### Following packs (Phase 4a)
+
+One run of the whole exit test from a clean state (no containers, volumes, ledger or
+database) on 2026-12-24, on the same kind of machine: a cloud Linux container with 4
+CPUs (Intel Xeon, 2.10 GHz), 15 GB RAM, Ubuntu 24.04 and Docker 29.10. Images and
+package caches were already there. Not measured on Windows or WSL2.
+
+| Step | Time |
+|---|---|
+| `network.sh up` and `deploy` | 83 s |
+| gateway `npm ci` and tests (56; one waits 12 s for a peer that is down) | 21 s |
+| `app.sh test` (871 backend tests) | 194 s |
+| `app.sh up` (empty database) and `app.sh seed` | 19 s |
+| `test/app.test.sh` | 111 s |
+| `network.test.sh` | 103 s |
+| `test/app.test.sh` again | 116 s |
+
+On the same day an installation of Phase 3 (database schema 0001, two batches) was
+brought to this version with one `bash app.sh up` in 18 s; its batches, users and
+transactions were unchanged.
+
+The memory was read in another run that day, on a system that had been in use for hours:
+one `docker stats --no-stream` reading at 07:21 UTC, just after a `test/app.test.sh`.
+
+| Containers | Memory |
+|---|---|
+| 4 peers | 80 to 90 MiB each |
+| 4 contract services | 30 to 35 MiB each |
+| orderer | 28 MiB |
+| 5 certificate authorities | 8 to 11 MiB each |
+| 4 gateways | 29 to 50 MiB each |
+| API | 83 MiB |
+| PostgreSQL | 60 MiB |
+| total, 20 containers | about 860 MiB |
+
+The test database used another 204 MiB.
+
 ## Limitations
 
 Application:
 
+- The regulator can request a recall and approve it alone. The two steps only stop
+  a manufacturer from putting a recall in force by itself.
 - **The API holds the key that signs user tokens.** If the API were taken over,
   it could act as any organisation (design section 4.1).
-- **A gateway receives the user's whole session token**, with its `csrf` claim,
-  and can reach the API. A compromised gateway could therefore act as a user of
-  its own organisation whose request it handled, for up to 15 minutes. With an
-  admin's token it could create a lasting admin. A separate token for gateways is
-  a future improvement.
-- No API or command compares a stored record with the ledger yet. After a direct
-  edit in PostgreSQL, `GET /batches` still shows `COMMITTED`, with the edited
-  values. Only `test/app.test.sh` recalculates the hash.
-- A gateway accepts a token until it expires, at most 15 minutes, even after the
-  user was logged out, deactivated, demoted or given a new password. The API
-  itself refuses a deactivated user or an old password at once.
+- A gateway gets a token of its own from the API, for two minutes and one
+  organisation, and never the user's session token. The API refuses that token. A
+  compromised gateway can still use its own organisation's Fabric key, and the
+  manufacturer's can sign labels.
+- **A label's signature shows who issued the label, and nothing about the medicine.** A
+  label can be photocopied, and neither the signature nor the ledger shows that the
+  medicine in a pack is genuine.
+- A lost label file cannot be made again. Its units stay registered, and new units
+  are needed.
+- The API sees every scratch code while it makes a label. A compromised API could copy
+  them, or ask the gateway to sign labels for units that do not exist.
+- The label key cannot be changed. If it were stolen, the thief could sign labels with
+  other unit IDs, and there is no way yet to declare the key invalid. Only the ledger
+  shows that such a unit was never registered.
+- After a 202, the labels are valid only if the same key later reports `COMMITTED`.
+- A pack with an unsettled change waits at least five minutes, and until
+  `app.sh reconcile` is run. Nothing runs that command by itself.
+- Changes made outside the API, such as with the Fabric command line, do not update the
+  stock list. It is also behind the ledger for a write that `reconcile` cannot settle or
+  that is marked `OPERATOR_CHECK_NEEDED`: the packs show their old state until
+  someone corrects the database, which no command does.
+- A pharmacy can fail to record a sale, or record a false one. The ledger shows who
+  recorded it, not whether it is true.
+- Only the history of a unit compares a stored record with the ledger. After a
+  direct edit in PostgreSQL, `GET /batches` still shows `COMMITTED` and
+  `GET /units` shows the edited values. A batch without units, and the copies of
+  owner and status, are compared by no API or command.
+- A copied session token works at the API until it expires, at most 15 minutes, even
+  after the user has logged out. The API refuses a deactivated user or an old password
+  at once.
 - A user who is reactivated within 15 minutes can use an old token again, unless
   a new password is set.
 - Creating a user tells an admin whether that email already exists in another
@@ -327,14 +593,35 @@ Application:
   no row in the database.
 - A transaction has no expiry. After a long orderer outage, one that was given up
   on could still be committed.
-- `reconcile` removes a batch when two peers do not hold it: the regulator's, and
-  the manufacturer's or, if the manufacturer may not read, the distributor's or
-  pharmacy's. If both are behind, it can remove a batch that is committed on the
-  ledger.
+- `reconcile` asks all four peers. It removes a batch when the regulator's and at
+  least one other do not hold it, and none does. If every peer that answers is
+  behind, it can remove a batch that is committed on the ledger. A group of units is
+  judged and removed in the same way, by looking for one of its units.
+  A shipment is removed in the same way. An acceptance, rejection or cancellation is
+  dropped when the regulator's and at least one other peer show the shipment without
+  it, and none shows it. If they are behind, a retry cannot repair that: the contract
+  answers `INVALID_STATE`, and the database keeps the shipment `OPEN` with its packs
+  in transit. A sale is dropped in the same way, when those two show the unit not
+  sold; a retry then gets 409 `ALREADY_SOLD`, and no sale is in the database.
+  A recall request is removed when those two do not hold it and none does; if it is
+  committed after all, the ledger flags the batch, a new request gets 409
+  `INVALID_STATE`, and no route shows or decides the recall. An approval or a
+  rejection is dropped like the decision of a shipment, and our copy stays `OPEN`.
+  If an approval that was dropped commits late, the recall is in force on the ledger,
+  but distributors and pharmacies never see it, and no unit or batch is marked.
+- After a sale made outside the API, or one dropped by `reconcile` and committed
+  late, a new request for that unit is refused. If its answer is lost instead,
+  `reconcile` finds the unit sold and records that request as the sale, with its
+  user and time.
+- Who owns a unit and whether a shipment is decided are checked against the API's
+  copies before the ledger is asked, so that nobody can hold another's units with a
+  request that would be refused. The copies authorise nothing, but they can refuse:
+  after a change made outside the API, or a write wrongly dropped by `reconcile`,
+  the rightful owner is told `NOT_FOUND`.
 - There is no password reset command. An admin can set new passwords for the
   users of their own organisation; if the only admin's password is lost, only
   `app.sh clean` helps.
-- The database is not encrypted and has no backup.
+- The database and `secrets/` are not encrypted, and nothing makes a backup of them.
 - `network.sh clean` erases the ledger but not the database, so the two then
   disagree. Run `app.sh clean` too.
 
@@ -373,9 +660,38 @@ above.
 **`up` fails with a message about `start_interval`.** Docker Engine is older than
 25. Update Docker Desktop.
 
-**`The database exists, but .../db-password is missing`**, or the migration fails
-with `password authentication failed`. The files in `secrets/` do not belong to
-this database. Restore them, or run `app.sh clean`, which deletes the database.
+**`up` says that `secrets/db-password`, `secrets/pepper` or
+`secrets/label-private.pem` `is missing`.** The database or the ledger was used with that
+file, and a new one could not take its place. No file was made or changed. For a lost
+pepper the database container may have been started, to ask whether the pepper was used.
+Restore the file from your copy, then run `up` again. If there is no copy: without the
+password or the pepper only `app.sh clean` helps, which deletes the database. Without the
+label key only `network.sh clean` helps, which erases the ledger. Then run `app.sh clean`
+too, and delete `secrets/label-public.pem`, which belongs to the lost key, before the
+next `up`.
+
+**`Another "app.sh up" is running`.** Only one may run at a time, because two could each
+make a key. Wait until the other has ended; the lock ends with it.
+
+**The migration fails with `password authentication failed`.** `secrets/db-password` does
+not belong to this database. Restore the original, or run `app.sh clean`, which deletes
+the database.
+
+**`... label-public.pem does not belong to ...`**, or the same for `token-public.pem`. One
+file of the pair was replaced. If the private one is the original, delete the public one
+and run `up` again. Otherwise restore the private one first.
+
+**`The ledger holds another label key for the manufacturer`** at the end of `up`, or 409
+`LABEL_KEY_MISMATCH` when registering units. `secrets/label-private.pem` is not the key
+that this ledger was used with. No label was signed with it. Restore the original,
+delete `secrets/label-public.pem`, and run `up` again.
+
+**`The label key is not recorded`** or **`is not settled`** at the end of `up`. The
+application is running, but the ledger could not be asked or did not confirm. Run `up`
+again: it looks on the ledger first and never replaces a key.
+
+**`WARNING: the manufacturer is SUSPENDED`** (or `PENDING`) at the end of `up`. Its label
+key could not be recorded. Approve the manufacturer as the regulator, then run `up` again.
 
 **The very first `up` was interrupted**, and now `db` is unhealthy or the
 migration fails (`no pg_hba.conf entry` or `database "medishield" does not
@@ -385,6 +701,44 @@ database, but already counts it as created. There is nothing in it yet: run
 
 **Port 8000 or 5433 is taken** (`port is already allocated`). Stop the program
 that holds it (`sudo ss -ltnp | grep -E ':(8000|5433) '`).
+
+**`missing or invalid settings: PEPPER_PATH (not the pepper of this database)`** in the
+API's log, or 500 `WRONG_PEPPER`. `secrets/pepper` is not the file that this database
+was used with. Restore the original and run `bash app.sh up`.
+
+**409 `BATCH_NOT_READY`** when registering units. The batch itself is still `PENDING`:
+wait five minutes and run `bash app.sh reconcile`.
+
+**409 `CHANGE_PENDING`** on a write. An earlier change to one of the units, or to
+the batch, is not settled: another request is still waiting for the ledger, or an
+answer was lost. Nothing was recorded, so the same key can be used again. Wait, and
+if it stays, run `bash app.sh reconcile` after five minutes.
+
+**409 `INVALID_STATE`** for a recall. A request: the batch already has an open or
+approved recall (`GET /recalls`). A decision: the recall is already decided.
+Neither is sent to the ledger when the database shows it; otherwise the contract
+answers the same.
+
+**409 `RECALLED`** when registering units, shipping, accepting or selling. The
+batch has an approved recall. Rejecting or cancelling a shipment still works. If
+the answer to the approval was lost, the ledger may refuse already while the recall
+is not yet listed for distributors and pharmacies, and its batch and units are not
+marked: wait five minutes and run `bash app.sh reconcile`.
+
+**409 `ALREADY_SOLD`** when recording a sale. The ledger holds a sale of this unit
+already. `GET /sales` shows it, unless it was recorded outside the API or dropped
+by `reconcile` (see "Limitations").
+
+**503 `LEDGER_UNAVAILABLE`** for the history of a unit. The gateway or peer of your
+organisation is not running. `GET /units` still works.
+
+**404 `NOT_FOUND`** for the history of a unit that is in your stock. The ledger does
+not have it. If the unit is `pending`, its registration is not settled (see
+`CHANGE_PENDING`). If it is not, the database and the ledger disagree, and an operator
+must check: rows were edited or inserted in the database, or the ledger was erased.
+
+**409 `NO_LABEL_KEY`** when registering units. The manufacturer's gateway has no key to
+sign labels with. Nothing was recorded. Run `bash app.sh up`.
 
 **`uv is missing`** or `The test database is not running`. Install uv (step 5),
 and use `bash app.sh test`, which starts the test database.
@@ -397,26 +751,50 @@ organisations are stopped: three of the four organisations must endorse. Check
 `network.sh status`; `network.sh up` starts a peer, `app.sh up` a gateway. Then
 send the write again with a new `Idempotency-Key`.
 
-**202 with `"status": "PENDING"`.** The outcome is not known yet. Wait five
-minutes and run `bash app.sh reconcile`. A stopped orderer also gives this answer,
+**202 with `"status": "PENDING"`** (or `"pending": true`). The outcome is not known yet.
+Wait five minutes, run `bash app.sh reconcile`, then repeat the request with the same
+key. Keep labels that came with it (see "First login"). A stopped orderer also gives this answer,
 not 503; `network.sh up` starts it.
 
+**503 `DATABASE_UNAVAILABLE`.** The API cannot reach PostgreSQL. Run
+`bash app.sh up`, then send the write again with the **same** `Idempotency-Key`: the
+first request may have been saved before the connection was lost, and a new key could
+write it twice.
+
+**409 `NOT_ON_LEDGER`** when a key is repeated. `reconcile` did not find the write on
+the ledger and recorded it as failed. Fabric may still have committed it afterwards.
+Do not send it again until an operator has looked on the ledger and it is not there;
+then use a new key. The API's log (command below) can show that it was written, but
+an empty log does not prove that it was not.
+
 **500 `OPERATOR_CHECK_NEEDED`.** `reconcile` recorded a write as failed, and Fabric
-committed it afterwards. **Do not send it again:** with a new key, a second batch
-or status change would be written.
+committed it afterwards. **Do not send it again:** with a new key, a second batch,
+group of units, shipment, sale, recall or status change could be written.
 
 - The ledger holds the change. For a batch, that is its ID, manufacturer, hash and
-  expiry date.
+  expiry date; for each unit, its ID, batch, owner, status and hash; for a
+  shipment, its two organisations, units, status and reason hash; for a sale, the
+  unit's status; for a recall, its ID, batch, who asked, status and reason hashes, and
+  the recall status of the batch.
 - The database has the transaction as `FAILED`, with the error code
   `OPERATOR_CHECK_NEEDED` and the ledger's transaction ID. A batch has been removed
-  from it, so its batch number looks free. The audit log still shows the attempt.
+  from it, so its batch number looks free. A group of units has been removed too,
+  with the verifiers of its scratch codes, and its labels are not returned: these
+  units cannot be labelled. A new shipment, sale or recall request has been removed too,
+  and an acceptance, rejection or cancellation was not applied, so stock still shows the
+  units as before. The audit log still shows the attempt.
+- The approval or rejection of a recall was not applied either: the database shows the
+  recall as `OPEN`. **An approval may therefore be in force while those who hold the
+  packs do not see it:** the ledger refuses to ship, accept or sell them with `RECALLED`,
+  but `GET /recalls` does not list the recall for distributors and pharmacies, and
+  `GET /units` shows `"recalled": false`. Tell them yourself.
 
 No command or API repairs this. Keep the request you sent, because the batch
 number and manufacture date are not on the ledger, and take both IDs from the API's
 log to whoever maintains the database:
 `docker logs medishield-app-api-1 2>&1 | grep 'FAILED here'`. If the log also says
 `not marked`, the database still shows `NOT_ON_LEDGER` for this transaction; the
-log is then right.
+log is then right, and a repeated key gives 409 `NOT_ON_LEDGER`.
 
 **`network.sh clean` leaves the network `medishield` behind** (`Resource is still
 in use`), because the gateways are attached. Run `bash app.sh down` first.

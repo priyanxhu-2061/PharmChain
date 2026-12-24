@@ -155,15 +155,15 @@ def ids_only(output: str) -> None:
         assert text not in output
 
 
-def test_a_batch_is_looked_for_on_both_gateways(world, ledger):
+def test_a_batch_is_looked_for_on_all_four_gateways(world, ledger):
     batch = world.pending_batch()
     batch_id, data_hash = batch.id, batch.data_hash
     code, output = world.run(on_ledger(data_hash))
     assert code == 0
     assert world.row(batch_id).status == "COMMITTED" and world.batches() == [batch_id]
     assert [(c.msp_id, c.operation, c.args) for c in ledger.calls] == [
-        ("ManufacturerMSP", "GetBatch", {"batchId": str(batch_id)}),
-        ("RegulatorMSP", "GetBatch", {"batchId": str(batch_id)}),
+        (msp_id, "GetBatch", {"batchId": str(batch_id)})
+        for msp_id in ("ManufacturerMSP", "RegulatorMSP", "DistributorMSP", "PharmacyMSP")
     ]
     assert str(batch_id) in output and "COMMITTED" in output and data_hash not in output
     ids_only(output)
@@ -186,12 +186,13 @@ SAME, OTHER = "same", "0" * 64
         ("NOT_FOUND", "NOT_FOUND", "FAILED"),
         ("ORG_NOT_APPROVED", "NOT_FOUND", "FAILED"),
         ("NOT_FOUND", "ORG_NOT_APPROVED", "PENDING"),
-        ("STOPPED", "NOT_FOUND", "PENDING"),
         ("NOT_FOUND", "STOPPED", "PENDING"),
-        ("UNAUTHORISED", "NOT_FOUND", "PENDING"),
+        # The distributor and the pharmacy miss it too, so the regulator is not alone.
+        ("STOPPED", "NOT_FOUND", "FAILED"),
+        ("UNAUTHORISED", "NOT_FOUND", "FAILED"),
     ],
 )
-def test_what_the_two_gateways_say_about_a_batch(world, maker, regulator, outcome):
+def test_what_the_first_two_gateways_say_about_a_batch(world, maker, regulator, outcome):
     batch = world.pending_batch()
     batch_id = batch.id
     maker, regulator = (batch.data_hash if a == SAME else a for a in (maker, regulator))
@@ -246,6 +247,22 @@ def test_a_suspended_manufacturer_needs_a_second_witness(
     ids_only(output)
 
 
+@pytest.mark.parametrize(
+    "distributor, pharmacy, outcome",
+    [
+        (SAME, "NOT_FOUND", "COMMITTED"),
+        ("NOT_FOUND", OTHER, "MISMATCH"),
+    ],
+)
+def test_every_gateway_is_asked_even_if_two_miss_the_batch(world, distributor, pharmacy, outcome):
+    batch = world.pending_batch()
+    batch_id = batch.id
+    said = [batch.data_hash if a == SAME else a for a in (distributor, pharmacy)]
+    _, output = world.run(each_gateway("NOT_FOUND", "NOT_FOUND", *said))
+    assert world.batches() == [batch_id] and outcome in output
+    assert world.row(batch_id).status == ("PENDING" if outcome == "MISMATCH" else outcome)
+
+
 def test_a_missing_batch_counts_as_already_settled(world, db, ledger):
     batch_id = world.pending_batch().id
     db.execute(delete(MedicineBatch))
@@ -264,7 +281,7 @@ def test_one_unexpected_row_does_not_stop_the_run(world, db, ledger, broken):
         db.execute(
             update(BlockchainTransaction)
             .where(BlockchainTransaction.entity_id == str(batch_id))
-            .values(function_name="RegisterMedicineUnits")
+            .values(function_name="NoSuchFunction")
         )
         db.commit()
     # The default answer to GetBatch has no "dataHash".
@@ -478,6 +495,19 @@ def test_two_pending_changes_of_one_organisation_are_both_left(world, minutes):
     assert str(first) in output
 
 
+@pytest.mark.parametrize("minutes", [30, 7])
+def test_a_change_that_an_operator_must_check_is_not_settled(world, db, minutes):
+    # The ledger holds it, whatever its row says, and nobody knows since when.
+    target = world.target()
+    marked = world.change(target, "suspend", minutes, status="FAILED", tx_id="tx-found")
+    db.get(BlockchainTransaction, marked).error_code = service.OPERATOR_CHECK_NEEDED
+    db.commit()
+    row_id = world.change(target, "approve", 20, status="PENDING", tx_id="tx-lost")
+    code, output = world.run(status_is("SUSPENDED"))
+    assert code == 1 and world.status(row_id) == "PENDING"
+    assert str(row_id) in output
+
+
 def test_a_change_that_starts_while_the_ledger_is_read_is_seen(world):
     target = world.target()
     row_id = world.change(target, "approve", 30, status="PENDING", tx_id="tx-1")
@@ -564,19 +594,19 @@ def test_no_connection_is_held_while_the_gateway_is_asked(live, capsys, monkeypa
         )
     )
     assert reconcile.main() == 0
-    # Two writes, three organisations in the list, two status and two batch reads.
-    assert in_use == [0] * 9
+    # Two writes, three organisations in the list, two status and three batch reads.
+    assert in_use == [0] * 10
 
 
 def test_the_token_carries_every_claim_the_gateway_requires(world, ledger):
     batch = world.pending_batch()
     world.run(on_ledger(batch.data_hash))
-    maker, regulator = (
+    maker, regulator, *_ = (
         jwt.decode(
             call.token,
             security.token_key().public_key(),
             algorithms=["ES256"],
-            audience="medishield",
+            audience="medishield-gateway",
             issuer="medishield-api",
         )
         for call in ledger.calls
@@ -585,24 +615,8 @@ def test_the_token_carries_every_claim_the_gateway_requires(world, ledger):
     assert (regulator["org"], regulator["role"]) == ("RegulatorMSP", "REGULATOR")
     claims = maker
     # The list in gateway/src/token.ts.
-    assert set(claims) == {
-        "iss", "aud", "sub", "org", "role", "admin", "csrf", "iat", "exp", "jti",
-    }  # fmt: skip
-    assert (claims["sub"], claims["org"], claims["role"], claims["admin"]) == (
-        "service:reconcile", "ManufacturerMSP", "MANUFACTURER", False,
+    assert set(claims) == {"iss", "aud", "sub", "org", "role", "iat", "exp", "jti"}
+    assert (claims["sub"], claims["org"], claims["role"]) == (
+        "service:reconcile", "ManufacturerMSP", "MANUFACTURER",
     )  # fmt: skip
-    assert claims["exp"] - claims["iat"] == 60
-
-
-def test_the_api_refuses_a_reconcile_token(client, world):
-    token = security.create_service_token("RegulatorMSP", "REGULATOR")
-    client.cookies.set("medishield_session", token)
-    claims = jwt.decode(token, options={"verify_signature": False})
-    client.headers["X-CSRF-Token"] = claims["csrf"]
-    for method, url in [
-        ("GET", "/api/v1/auth/me"),
-        ("GET", "/api/v1/organisations"),
-        ("POST", "/api/v1/auth/logout"),
-    ]:
-        response = client.request(method, url)
-        assert (response.status_code, response.json()["code"]) == (401, "NOT_AUTHENTICATED")
+    assert claims["exp"] - claims["iat"] == 120

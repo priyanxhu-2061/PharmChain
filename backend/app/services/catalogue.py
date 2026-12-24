@@ -10,7 +10,9 @@ from app.core.hashing import batch_hash
 from app.models import AuditLog, BlockchainTransaction, Medicine, MedicineBatch, Organisation
 from app.schemas.catalogue import BatchCreate, BatchOut, MedicineCreate, MedicineOut
 from app.services import ledger
+from app.services.effects import REGISTER_BATCH
 from app.services.gateway import GatewayClient
+from app.services.recalls import BATCH_RECALL_STATUS
 from app.services.users import CurrentUser
 
 
@@ -54,7 +56,9 @@ def create_medicine(session: Session, actor: CurrentUser, new: MedicineCreate) -
     return result
 
 
-def shown_batch(batch: MedicineBatch, status: str, tx_id: str | None) -> BatchOut:
+def shown_batch(
+    batch: MedicineBatch, status: str, tx_id: str | None, recall_status: str = "NONE"
+) -> BatchOut:
     return BatchOut(
         id=batch.id,
         medicine_id=batch.medicine_id,
@@ -64,20 +68,26 @@ def shown_batch(batch: MedicineBatch, status: str, tx_id: str | None) -> BatchOu
         data_hash=batch.data_hash,
         status=status,
         tx_id=tx_id,
+        recall_status=recall_status,
     )
 
 
 def own_batches(actor: CurrentUser):
-    """The manufacturer's batches, each with the state of its transaction."""
+    """The manufacturer's batches, each with the state of its registration and of its recall."""
     return (
-        select(MedicineBatch, BlockchainTransaction.status, BlockchainTransaction.tx_id)
+        select(
+            MedicineBatch,
+            BlockchainTransaction.status,
+            BlockchainTransaction.tx_id,
+            BATCH_RECALL_STATUS,
+        )
         .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
         .join(
             BlockchainTransaction,
             and_(
                 BlockchainTransaction.entity_type == ledger.BATCH,
                 BlockchainTransaction.entity_id == cast(MedicineBatch.id, String),
-                BlockchainTransaction.function_name == ledger.REGISTER_BATCH,
+                BlockchainTransaction.function_name == REGISTER_BATCH,
             ),
         )
         .where(Medicine.manufacturer_id == actor.organisation_id)
@@ -108,12 +118,12 @@ def create_batch(
     batch_id = uuid.uuid4()
     saved: list[BatchOut] = []
 
-    def prepare() -> dict:
+    def prepare(row_id: uuid.UUID) -> dict:
         medicine = session.get(Medicine, new.medicine_id)
         if medicine is None or medicine.manufacturer_id != actor.organisation_id:
             raise ApiError(404, "NOT_FOUND", "no such medicine")
         # The ID first: it is part of the hash.
-        batch = MedicineBatch(id=batch_id, **new.model_dump())
+        batch = MedicineBatch(id=batch_id, pending_tx_id=row_id, **new.model_dump())
         batch.data_hash = batch_hash(batch, medicine, actor.msp_id)
         session.add(batch)
         session.flush()  # a taken batch number is refused here
@@ -129,7 +139,7 @@ def create_batch(
         gateway,
         actor,
         key=key,
-        operation=ledger.REGISTER_BATCH,
+        operation=REGISTER_BATCH,
         request=new.model_dump(mode="json"),
         entity_type=ledger.BATCH,
         entity_id=str(batch_id),
@@ -138,7 +148,7 @@ def create_batch(
     )
     # The answer is made from what was saved, not read again: after a commit on Fabric, a
     # database that has stopped answering must not turn the answer into an error.
-    if saved and outcome.entity_id == str(batch_id):
+    if not outcome.replayed:
         return saved[0].model_copy(update={"status": outcome.status, "tx_id": outcome.tx_id})
     # A repeated request.
     try:

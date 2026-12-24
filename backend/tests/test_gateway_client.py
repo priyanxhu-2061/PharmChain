@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import httpx
 import pytest
 
+from app.services import ledger
 from app.services.gateway import (
     URLS,
     CommitUnknown,
@@ -254,3 +255,93 @@ def test_a_504_carries_the_transaction_id(answer, tx_id):
     with pytest.raises(CommitUnknown) as unknown:
         call(answer)
     assert unknown.value.tx_id == tx_id
+
+
+LABELS = [
+    {
+        "unitId": "secret-unit",
+        "medicineCode": "PCM500",
+        "batchNo": "B-1",
+        "expiryDate": "2028-01-31",
+    }
+] * 2
+PEM = "-----BEGIN PUBLIC KEY-----\nabc\n-----END PUBLIC KEY-----\n"
+
+
+def label_call(answer, method: str = "sign_labels"):
+    gateway = Gateway(answer)
+    client = GatewayClient(transport=httpx.MockTransport(gateway))
+    try:
+        if method == "label_key":
+            return client.label_key("ManufacturerMSP", TOKEN), gateway.requests[0]
+        return client.sign_labels("ManufacturerMSP", TOKEN, LABELS), gateway.requests[0]
+    finally:
+        assert len(gateway.requests) == 1
+
+
+def test_labels_are_signed_by_the_gateway_of_the_organisation():
+    signed, request = label_call(httpx.Response(200, json={"signed": ["a.b", "c.d"]}))
+    assert signed == ["a.b", "c.d"]
+    assert (request.method, str(request.url)) == (
+        "POST", "http://gateway-manufacturer:3000/labels/sign"
+    )  # fmt: skip
+    assert request.headers["authorization"] == f"Bearer {TOKEN}"
+    assert json.loads(request.content) == {"labels": LABELS}
+
+
+def test_the_label_key_is_read():
+    key, request = label_call(httpx.Response(200, json={"publicKey": PEM}), "label_key")
+    assert key == PEM
+    assert (request.method, str(request.url)) == (
+        "GET", "http://gateway-manufacturer:3000/labels/key"
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "status, code",
+    [
+        (400, "INVALID_INPUT"),
+        (403, "ROLE_NOT_ALLOWED"),
+        (409, "NO_LABEL_KEY"),
+        (409, "LABEL_KEY_MISMATCH"),
+    ],
+)
+@pytest.mark.parametrize("method", ["sign_labels", "label_key"])
+def test_a_refusal_of_labels_keeps_its_code(status, code, method):
+    with pytest.raises(LedgerRefused) as refused:
+        label_call(error(status, code), method)
+    assert (refused.value.code, refused.value.message) == (code, f"about {code}")
+    # What the API would tell its own caller.
+    assert ledger.failure(refused.value.code, refused.value.message).status == status
+
+
+@pytest.mark.parametrize("status, code", [(401, "INVALID_TOKEN"), (403, "WRONG_ORGANISATION")])
+def test_a_configuration_fault_with_labels_is_hidden(status, code):
+    with pytest.raises(LedgerRefused) as refused:
+        label_call(error(status, code))
+    assert refused.value.code == "GATEWAY_ERROR"
+
+
+# Nothing is written to the ledger, so no outcome can be unknown.
+@pytest.mark.parametrize(
+    "answer",
+    [
+        *UNCLEAR,
+        httpx.ConnectError("refused"),
+        error(503, "LEDGER_UNAVAILABLE"),
+        httpx.Response(200, json={"signed": ["a.b"]}),
+        httpx.Response(200, json={"signed": ["a.b", 7]}),
+        httpx.Response(200, json={"signed": "ab"}),
+    ],
+)
+def test_labels_without_a_clear_answer_are_unavailable(answer, caplog):
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(LedgerUnavailable):
+        label_call(answer)
+    assert TOKEN not in caplog.text and "secret-unit" not in caplog.text
+
+
+@pytest.mark.parametrize("answer", [httpx.Response(200, json={}), httpx.ReadTimeout("slow")])
+def test_a_label_key_without_a_clear_answer_is_unavailable(answer):
+    with pytest.raises(LedgerUnavailable):
+        label_call(answer, "label_key")

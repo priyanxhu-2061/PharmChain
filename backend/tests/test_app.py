@@ -25,7 +25,7 @@ class Login(BaseModel):
 
 
 @pytest.fixture
-def client():
+def client(engine):  # the application looks for its pepper's check value at start
     app = create_app()
 
     # Routes that exist only in this test, to reach each kind of error.

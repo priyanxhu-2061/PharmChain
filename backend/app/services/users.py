@@ -21,8 +21,7 @@ class CurrentUser:
     msp_id: str
     role: str
     is_admin: bool
-    # Passed on to the gateway. Left out when the object is printed.
-    token: str = field(repr=False)
+    # Left out when the object is printed.
     csrf: str = field(repr=False)
 
 
@@ -40,7 +39,7 @@ def find_account(session: Session, condition: ColumnElement[bool]) -> Row | None
     ).one_or_none()  # fmt: skip
 
 
-def signed_in(account: Row, token: str, csrf: str) -> CurrentUser:
+def signed_in(account: Row, csrf: str) -> CurrentUser:
     return CurrentUser(
         id=account.id,
         organisation_id=account.organisation_id,
@@ -48,13 +47,12 @@ def signed_in(account: Row, token: str, csrf: str) -> CurrentUser:
         msp_id=account.msp_id,
         role=account.role,
         is_admin=account.is_admin,
-        token=token,
         csrf=csrf,
     )
 
 
-def check_login(session: Session, email: str, password: str) -> CurrentUser | None:
-    """The user with a new token, or None. "email" is already in lower case."""
+def check_login(session: Session, email: str, password: str) -> tuple[CurrentUser, str] | None:
+    """The user and a new session token, or None. "email" is already in lower case."""
     account = find_account(session, User.email == email)
     # Ends the transaction: waiting for Argon2 must not hold a database connection.
     session.rollback()
@@ -66,7 +64,7 @@ def check_login(session: Session, email: str, password: str) -> CurrentUser | No
     token, csrf = security.create_token(
         account.id, account.msp_id, account.role, account.is_admin, account.password_hash
     )
-    return signed_in(account, token, csrf)
+    return signed_in(account, csrf), token
 
 
 def audit(session: Session, actor: CurrentUser, action: str, user_id: uuid.UUID) -> None:

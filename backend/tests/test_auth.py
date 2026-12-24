@@ -1,6 +1,7 @@
 """Logging in and out, the session cookie, tokens and CSRF."""
 
 import json
+import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
@@ -299,6 +300,7 @@ def forged(admin, **changes) -> str:
     [
         {"iss": "someone-else"},
         {"aud": "someone-else"},
+        {"aud": "medishield-gateway"},
         {"sub": "service:reconcile"},
         {"sub": "00000000-0000-0000-0000-000000000000"},
         {"exp": None},
@@ -309,6 +311,29 @@ def forged(admin, **changes) -> str:
 def test_a_token_that_is_not_ours_gives_401(client, admin, changes):
     client.cookies.set(COOKIE, forged(admin, **changes))
     assert client.get(ME).status_code == 401
+
+
+def test_every_route_refuses_a_gateway_token(app, client, admin):
+    # Even a gateway token of a real, active admin: it is for the gateways only.
+    token = security.create_gateway_token(str(admin.id), "ManufacturerMSP", "MANUFACTURER")
+    client.cookies.set(COOKIE, token)
+    client.headers["X-CSRF-Token"] = "anything"
+    public = {("get", "/api/v1/health"), ("post", LOGIN)}
+    routes = [
+        (method, path)
+        for path, methods in app.openapi()["paths"].items()
+        for method in methods
+        if (method, path) not in public
+    ]
+    assert len(routes) > 10
+    for method, path in routes:
+        url = re.sub(r"{[^}]+}", "00000000-0000-0000-0000-000000000000", path)
+        response = client.request(method.upper(), url)
+        assert (response.status_code, response.json()["code"]) == (401, "NOT_AUTHENTICATED"), path
+
+
+def test_a_signed_in_user_carries_no_token():
+    assert "token" not in CurrentUser.__dataclass_fields__
 
 
 def test_the_forged_tokens_above_differ_only_in_what_they_say(client, admin):

@@ -2,8 +2,9 @@
 
 from datetime import timedelta
 
+import httpx
 import pytest
-from conftest import TEST_DATABASE_URL, FakeLedger, browser, log_in, refusal
+from conftest import EMPTY_THE_TABLES, SIGN, TEST_DATABASE_URL, FakeLedger, browser, log_in, refusal
 from sqlalchemy import func, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ProgrammingError
@@ -14,7 +15,7 @@ from app import migrate, reconcile, seed
 from app.core.config import get_settings
 from app.core.db import get_engine
 from app.main import create_app
-from app.models import AuditLog, Base, BlockchainTransaction, Medicine
+from app.models import AuditLog, Base, BlockchainTransaction, Medicine, MedicineBatch, MedicineUnit
 from app.services import ledger as service
 
 
@@ -36,12 +37,7 @@ def role_engine(engine, monkeypatch, tmp_path):
     monkeypatch.undo()
     get_settings.cache_clear()
     with engine.begin() as connection:
-        connection.execute(
-            text(
-                "TRUNCATE audit_logs, blockchain_transactions, medicine_batches, medicines,"
-                " users, organisations"
-            )
-        )
+        connection.execute(EMPTY_THE_TABLES)
 
 
 def test_every_table_has_its_privileges_listed():
@@ -77,6 +73,20 @@ def test_the_role_stores_no_plain_password_and_has_no_special_power(role_engine,
         "TRUNCATE audit_logs",
         "DELETE FROM users",
         "UPDATE medicines SET code = code",
+        "UPDATE medicine_batches SET data_hash = data_hash",
+        "UPDATE unit_groups SET size = size",
+        "UPDATE medicine_units SET data_hash = data_hash",
+        "UPDATE medicine_units SET unit_code = unit_code",
+        "UPDATE scratch_verifiers SET verifier = verifier",
+        "SELECT key_version FROM scratch_verifiers",
+        "UPDATE pepper_versions SET check_value = check_value",
+        "DELETE FROM pepper_versions",
+        "UPDATE shipments SET to_org_id = to_org_id",
+        "UPDATE shipments SET note = note",
+        "UPDATE shipment_items SET unit_id = unit_id",
+        "UPDATE sales SET unit_id = unit_id",
+        "UPDATE recalls SET reason = reason",
+        "UPDATE recalls SET batch_id = batch_id",
         "SELECT * FROM alembic_version",
     ],
 )
@@ -87,7 +97,8 @@ def test_the_role_cannot(role_engine, statement):
 
 
 def test_the_role_can_do_everything_the_application_does(role_engine, engine):
-    """Seed, login, users, medicines, batches and reconcile: a missing grant would fail one."""
+    """Seed, login, users, medicines, batches, units, shipments, sales, recalls, stock,
+    history, reconcile: a missing grant fails one."""
     app = create_app()
     ledger = FakeLedger()
     app.state.gateway = ledger.client()
@@ -120,7 +131,71 @@ def test_the_role_can_do_everything_the_application_does(role_engine, engine):
     assert medicine.status_code == 201
     with Session(role_engine) as session:
         medicine_id = session.scalar(select(Medicine.id))
-    assert client.post(BATCHES, json=body(medicine_id), headers=key()).status_code == 201
+    batch = client.post(BATCHES, json=body(medicine_id), headers=key())
+    assert batch.status_code == 201
+    units = f"{BATCHES}/{batch.json()['id']}/units"
+    made = client.post(units, json={"count": 2}, headers=key())
+    assert made.status_code == 201
+    receiver = browser(app)
+    email = "admin@distributor.medishield.example"
+    assert log_in(receiver, email, passwords[email]).status_code == 200
+    send = {"toMsp": "DistributorMSP", "unitCodes": made.json()["unitCodes"]}
+    # Rejected, shipped again, accepted; then a refused one, which is removed again.
+    first = client.post("/api/v1/shipments", json=send, headers=key())
+    assert first.status_code == 201
+    rejected = receiver.post(
+        f"/api/v1/shipments/{first.json()['id']}/reject", json={"reason": "r"}, headers=key()
+    )
+    assert rejected.status_code == 200
+    ledger.answer = refusal(409, "RECALLED")  # removed again
+    assert client.post("/api/v1/shipments", json=send, headers=key()).status_code == 409
+    ledger.answer = ledger.succeed
+    second = client.post("/api/v1/shipments", json=send, headers=key())
+    accept = f"/api/v1/shipments/{second.json()['id']}/accept"
+    assert receiver.post(accept, headers=key()).status_code == 200
+    assert receiver.get(f"/api/v1/shipments/{second.json()['id']}").status_code == 200
+    assert receiver.get("/api/v1/shipments").status_code == 200
+
+    # On to the pharmacy, which sells one pack; a refused sale is removed again.
+    pharmacy = browser(app)
+    email = "admin@pharmacy.medishield.example"
+    assert log_in(pharmacy, email, passwords[email]).status_code == 200
+    onward = receiver.post("/api/v1/shipments", json=send | {"toMsp": "PharmacyMSP"}, headers=key())
+    accept = f"/api/v1/shipments/{onward.json()['id']}/accept"
+    assert pharmacy.post(accept, headers=key()).status_code == 200
+    first, other = made.json()["unitCodes"]
+    sold = pharmacy.post("/api/v1/sales", json={"unitCode": first}, headers=key())
+    assert sold.status_code == 201
+    ledger.answer = refusal(409, "RECALLED")
+    refused = pharmacy.post("/api/v1/sales", json={"unitCode": other}, headers=key())
+    assert refused.status_code == 409
+    assert pharmacy.get("/api/v1/sales").status_code == 200
+    assert pharmacy.get("/api/v1/units").status_code == 200
+    entry = {"txId": "t", "timestamp": "2026-12-01T10:00:00Z", "unit": {}}
+    entry["unit"] = {"batchId": batch.json()["id"], "dataHash": "0" * 64, "ownerMsp": "PharmacyMSP",
+                     "status": "SOLD", "currentShipmentId": ""}  # fmt: skip
+    ledger.answer = lambda call: httpx.Response(200, json={"result": [entry], "txId": None})
+    assert pharmacy.get(f"/api/v1/units/{first}/history").status_code == 200
+    ledger.answer = ledger.succeed
+    # A recall that is rejected, and a refused one, which is removed again.
+    with Session(role_engine) as session:
+        recalled = str(session.scalar(select(MedicineBatch.id)))
+    recall = {"batchId": recalled, "reason": "r"}
+    asked = client.post("/api/v1/recalls", json=recall, headers=key())
+    assert asked.status_code == 201
+    regulator = browser(app)
+    email = "admin@regulator.medishield.example"
+    assert log_in(regulator, email, passwords[email]).status_code == 200
+    decision = f"/api/v1/recalls/{asked.json()['id']}/reject"
+    assert regulator.post(decision, json={"reason": "r"}, headers=key()).status_code == 200
+    ledger.answer = refusal(409, "INVALID_STATE")
+    assert client.post("/api/v1/recalls", json=recall, headers=key()).status_code == 409
+    ledger.answer = ledger.succeed
+    assert regulator.get("/api/v1/recalls").status_code == 200
+    ledger.answer = lambda call: (
+        ledger.succeed(call) if call.operation == SIGN else refusal(409, "RECALLED")(call)
+    )
+    assert client.post(units, json={"count": 2}, headers=key()).status_code == 409  # removed again
     ledger.answer = refusal(409, "ALREADY_EXISTS")  # the batch is deleted again
     assert client.post(BATCHES, json=body(medicine_id, "B-2"), headers=key()).status_code == 409
     assert client.get(BATCHES).status_code == 200
@@ -143,6 +218,13 @@ def test_the_role_can_do_everything_the_application_does(role_engine, engine):
         assert (row.status, row.error_code) == ("FAILED", "NOT_ON_LEDGER")
         service.mark_for_operator(session, row.id, "tx-found")
         assert row.error_code == "OPERATOR_CHECK_NEEDED"  # read again after the commit
+
+    # A batch and its units locked for a change; every settled write above has released its own.
+    with Session(role_engine) as session:
+        batch_id = session.scalar(select(MedicineBatch.id))
+        row_id = session.scalar(select(BlockchainTransaction.id))
+        service.take(session, MedicineBatch, [batch_id], row_id)
+        service.take(session, MedicineUnit, session.scalars(select(MedicineUnit.id)).all(), row_id)
 
     with Session(role_engine) as session:
         assert session.scalar(select(func.count()).select_from(AuditLog)) > 0

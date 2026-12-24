@@ -20,15 +20,21 @@ test("refuses another organisation's token", async () => {
 });
 
 test('refuses an expired token', async () => {
-    await refused(await sign({ iat: now() - 300, exp: now() - 60 }), 401, 'INVALID_TOKEN');
+    await refused(await sign({ iat: now() - 100, exp: now() - 10 }), 401, 'INVALID_TOKEN');
 });
 
-test('refuses a token older than 15 minutes, however late it expires', async () => {
-    await refused(await sign({ iat: now() - 16 * 60, exp: now() + 24 * 3600 }), 401, 'INVALID_TOKEN');
+test('refuses a token older than 2 minutes, however late it expires', async () => {
+    await refused(await sign({ iat: now() - 130, exp: now() + 24 * 3600 }), 401, 'INVALID_TOKEN');
+});
+
+// What the browser holds: the API accepts it, so a gateway must not.
+test("refuses a user's session token", async () => {
+    const session = { aud: 'medishield', admin: false, csrf: 'csrf-value', exp: now() + 900 };
+    await refused(await sign(session), 401, 'INVALID_TOKEN');
 });
 
 test('refuses a token that lacks any one claim', async () => {
-    for (const claim of ['sub', 'org', 'role', 'admin', 'csrf', 'iat', 'exp', 'jti']) {
+    for (const claim of ['iss', 'aud', 'sub', 'org', 'role', 'iat', 'exp', 'jti']) {
         await refused(await sign({ [claim]: undefined }), 401, 'INVALID_TOKEN');
     }
 });

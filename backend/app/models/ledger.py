@@ -20,7 +20,7 @@ class BlockchainTransaction(UuidKey, CreatedAt, Base):
     function_name: Mapped[str] = mapped_column(String(64))
     # Not a foreign key: the row stays when a refused batch is deleted.
     entity_type: Mapped[str] = mapped_column(String(32))
-    entity_id: Mapped[str] = mapped_column(String(64))
+    entity_id: Mapped[str] = mapped_column(String(64), index=True)
     idempotency_key: Mapped[uuid.UUID] = mapped_column(unique=True)
     # SHA-256 of the request, to notice one key reused for a different request.
     request_hash: Mapped[str] = mapped_column(CHAR(64))

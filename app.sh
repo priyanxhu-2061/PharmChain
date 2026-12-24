@@ -59,11 +59,10 @@ check_fabric() {
   done
 }
 
-# The key pair for user tokens: the API signs with the private key, the gateways check
-# with the public one. An existing key is never replaced.
-create_token_keys() {
-  local private="$SECRETS/token-private.pem" public="$SECRETS/token-public.pem"
-  command -v openssl >/dev/null || fail "openssl is missing. Run: sudo apt install openssl"
+# create_key_pair NAME : secrets/NAME-private.pem and NAME-public.pem, a P-256 pair. What exists
+# is never replaced. A missing public key is derived again from the private one.
+create_key_pair() {
+  local private="$SECRETS/$1-private.pem" public="$SECRETS/$1-public.pem"
   # Only this user may read the files.
   (
     umask 077
@@ -81,28 +80,64 @@ create_token_keys() {
   )
   [[ -O $private && -O $public ]] ||
     fail "The files in $SECRETS belong to another user. Run app.sh as that user, without sudo."
+  [[ $(openssl pkey -in "$private" -pubout) == "$(<"$public")" ]] ||
+    fail "$public does not belong to $private. Restore the original private key, or, if it is the original, delete the public one and run up again."
 }
 
-# The two database passwords: the owner's, and that of the role the API connects as. An
-# existing one is never replaced.
-create_db_passwords() {
+# The two database passwords, the owner's and that of the role the API connects as, and the
+# pepper that the API makes the verifiers of scratch codes with. An existing one is never replaced.
+create_passwords_and_pepper() {
   local name
   # Only this user may read the files.
   (
     umask 077
     mkdir -p "$SECRETS"
-    for name in db-password db-app-password; do
+    for name in db-password db-app-password pepper; do
       [[ ! -f $SECRETS/$name ]] || continue
-      # PostgreSQL takes the owner's password only when it creates the database.
-      [[ $name != db-password ]] || ! docker volume inspect "$VOLUME" >/dev/null 2>&1 ||
-        fail "The database exists, but $SECRETS/$name is missing. Restore the file."
       openssl rand -hex 32 >"$SECRETS/$name.tmp"
       # Moved into place only when complete.
       mv "$SECRETS/$name.tmp" "$SECRETS/$name"
     done
   )
-  [[ -O $SECRETS/db-password && -O $SECRETS/db-app-password ]] ||
+  [[ -O $SECRETS/db-password && -O $SECRETS/db-app-password && -O $SECRETS/pepper ]] ||
     fail "The files in $SECRETS belong to another user. Run app.sh as that user, without sudo."
+}
+
+# Stops when a file is lost that a new one cannot stand in for. Runs before any file is made, so
+# that nothing has changed when the original comes back.
+check_lost_files() {
+  if docker volume inspect "$VOLUME" >/dev/null 2>&1; then
+    # PostgreSQL takes the owner's password only when it creates the database.
+    [[ -f $SECRETS/db-password ]] ||
+      fail "The database exists, but $SECRETS/db-password is missing. Restore the file."
+    [[ -f $SECRETS/pepper ]] || check_lost_pepper
+  fi
+  [[ -f $SECRETS/label-private.pem ]] || check_lost_label_key
+}
+
+# Only the database knows whether the lost pepper was ever used, so it is started here.
+check_lost_pepper() {
+  local query="SELECT to_regclass('pepper_versions') IS NOT NULL" used
+  local psql=(app_compose exec -T db psql -U medishield -d medishield -qtAX -v ON_ERROR_STOP=1 -c)
+  start_db || failed
+  used=$("${psql[@]}" "$query") || fail "$SECRETS/pepper is missing, and the database could not be asked about it."
+  # Without the table, the database is older than the pepper.
+  [[ $used == t ]] || return 0
+  # Every verifier of a scratch code names a row of this table.
+  used=$("${psql[@]}" "SELECT count(*) FROM pepper_versions") ||
+    fail "$SECRETS/pepper is missing, and the database could not be asked about it."
+  [[ $used == 0 ]] ||
+    fail "$SECRETS/pepper is missing, but this database was used with it. Restore the file: with another one, no scratch code already printed could be checked."
+}
+
+# The ledger takes one label key and never another. The gateways may be down, so its peer is asked.
+check_lost_label_key() {
+  local said
+  said=$(use_org manufacturer &&
+    query '{"function":"OrganisationContract:GetOrganisation","Args":["ManufacturerMSP"]}' 2>&1) ||
+    fail "$SECRETS/label-private.pem is missing, and the ledger could not be asked about it: $said"
+  [[ $said == *'"labelPublicKey":""'* ]] ||
+    fail "$SECRETS/label-private.pem is missing, but its public key is on the ledger. Restore the file: the ledger takes no other key, so without it no labels can be made."
 }
 
 # Starts the database. On its first start only, PostgreSQL needs the owner's password in its
@@ -135,19 +170,32 @@ check_images() {
 # up [--no-build]
 up() {
   local org files=()
+  # Two at once could each make a label key, and the ledger would keep the one whose file the other
+  # has replaced. The lock is on this file and ends with this process.
+  command -v flock >/dev/null || fail "flock is missing. Run: sudo apt install util-linux"
+  exec 9<"$ROOT/app.sh"
+  flock -n 9 || fail "Another \"app.sh up\" is running. Wait until it has ended."
   check_docker
   check_fabric
-  create_token_keys
-  create_db_passwords
+  command -v openssl >/dev/null || fail "openssl is missing. Run: sudo apt install openssl"
+  check_lost_files
+  # The API signs user tokens with the private key, and the gateways check them with the public one.
+  create_key_pair token
+  # The manufacturer's gateway signs labels.
+  create_key_pair label
+  create_passwords_and_pepper
 
-  # A change in any of these replaces the gateways (see compose.yaml). A private key
-  # changes only together with its certificate, so it is not read here.
+  # A change in any of these replaces the gateways (see compose.yaml). A private key changes
+  # only together with its certificate or its public key, so it is not read here.
   for org in "${ORGS[@]}"; do
     mapfile -t -O "${#files[@]}" files < <(identity_files "$org" | grep -v keystore)
   done
-  KEYS_HASH=$(cat "${files[@]}" "$SECRETS/token-public.pem" | sha256sum | cut -d' ' -f1)
-  # The same for the API. The password is 256 random bits, so its hash gives nothing away.
-  API_KEYS_HASH=$(cat "$SECRETS/token-public.pem" "$SECRETS/db-app-password" | sha256sum | cut -d' ' -f1)
+  KEYS_HASH=$(cat "${files[@]}" "$SECRETS/token-public.pem" "$SECRETS/label-public.pem" |
+    sha256sum | cut -d' ' -f1)
+  # The same for the API. The password and the pepper are 256 random bits each, so their hash
+  # gives nothing away.
+  API_KEYS_HASH=$(cat "$SECRETS/token-public.pem" "$SECRETS/db-app-password" "$SECRETS/pepper" |
+    sha256sum | cut -d' ' -f1)
   export KEYS_HASH API_KEYS_HASH
 
   if [[ ${1-} == --no-build ]]; then
@@ -161,6 +209,9 @@ up() {
   app_compose run --rm migrate || fail "The database migration failed."
   # Returns only when every health check passes.
   app_compose up -d --wait --wait-timeout 120 || failed
+  # Through the manufacturer's gateway, so it must run.
+  run_in_api app.label_key ||
+    fail "The application is running, but no labels can be made (see the line above)."
 }
 
 # run_in_api MODULE : runs it in the API container. What "exec" prints goes to this terminal

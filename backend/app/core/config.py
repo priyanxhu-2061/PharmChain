@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from pydantic import SecretStr, ValidationError, field_validator
 from pydantic_settings import BaseSettings
@@ -19,6 +20,11 @@ class Settings(BaseSettings):
     app_database_password_file: Path | None = None
     # Signs user tokens. Only the running API needs it: migrations and the seed do not.
     token_private_key_path: Path | None = None
+    # Turns scratch codes into verifiers (core/codes.py). Only the running API needs it.
+    pepper_path: Path | None = None
+    # The page that a label's QR code opens. The label's data follows it as the fragment, which
+    # a browser does not send to the server.
+    verify_url: str = "https://localhost:5173/verify"
 
     @field_validator("database_url")
     @classmethod
@@ -29,6 +35,21 @@ class Settings(BaseSettings):
             driver = None
         if driver != "postgresql+psycopg":
             raise ValueError("not a postgresql+psycopg URL")
+        return value
+
+    @field_validator("verify_url")
+    @classmethod
+    def must_be_a_plain_https_address(cls, value: str) -> str:
+        parts = urlsplit(value)
+        if (
+            parts.scheme != "https"
+            or not parts.hostname
+            or parts.port == 0  # and a port that is not a number raises here
+            # "?" or "#" with nothing after it would spoil the address too.
+            or any(character in value for character in "?#@")
+            or any(character.isspace() for character in value)
+        ):
+            raise ValueError("not a plain https address")
         return value
 
     def url(self) -> URL:
@@ -60,4 +81,6 @@ def get_settings() -> Settings:
         names = ", ".join(str(item["loc"][0]).upper() for item in error.errors())
         if "DATABASE_URL" in names:
             names += " (it must start with postgresql+psycopg://)"
+        if "VERIFY_URL" in names:
+            names += " (an https:// address without a query or fragment)"
         raise SystemExit(f"missing or invalid settings: {names}") from None

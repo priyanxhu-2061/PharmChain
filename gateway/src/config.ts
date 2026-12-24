@@ -22,6 +22,8 @@ export function loadConfig(env: Record<string, string | undefined>) {
         certPath: need('CERT_PATH'),
         keyPath: need('KEY_PATH'),
         tokenPublicKeyPath: need('TOKEN_PUBLIC_KEY_PATH'),
+        // Only the manufacturer's gateway signs labels, so this may be left out.
+        labelKeyPath: env.LABEL_KEY_PATH || undefined,
         port,
     };
 }

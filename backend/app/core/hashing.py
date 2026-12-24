@@ -4,8 +4,9 @@ for every implementation."""
 import hashlib
 import json
 import unicodedata
+import uuid
 
-from app.models import Medicine, MedicineBatch
+from app.models import Medicine, MedicineBatch, MedicineUnit
 
 
 def integrity_hash(record: dict[str, str]) -> str:
@@ -38,3 +39,27 @@ def batch_hash(batch: MedicineBatch, medicine: Medicine, manufacturer_msp: str) 
             "expiryDate": batch.expiry_date.isoformat(),
         }
     )
+
+
+def unit_hash(unit: MedicineUnit, batch: MedicineBatch, medicine: Medicine, verifier: bytes) -> str:
+    # The verifier is covered, so that exchanging one in PostgreSQL is noticed.
+    return integrity_hash(
+        {
+            "unitId": unit.unit_code,
+            "medicineCode": medicine.code,
+            "batchNo": batch.batch_no,
+            "manufactureDate": batch.manufacture_date.isoformat(),
+            "expiryDate": batch.expiry_date.isoformat(),
+            "scratchVerifier": verifier.hex(),
+        }
+    )
+
+
+def shipment_reason_hash(shipment_id: uuid.UUID, reason: str) -> str:
+    """What the ledger keeps of why a shipment was rejected or cancelled."""
+    return integrity_hash({"shipmentId": str(shipment_id), "reason": reason})
+
+
+def recall_reason_hash(recall_id: uuid.UUID, reason: str) -> str:
+    """What the ledger keeps of why a recall was asked for, or why the request was rejected."""
+    return integrity_hash({"recallId": str(recall_id), "reason": reason})

@@ -64,7 +64,7 @@ def current_user(
     ):
         raise ApiError(403, "CSRF_FAILED", "the X-CSRF-Token header is missing or wrong")
 
-    return signed_in(account, token, claims["csrf"])
+    return signed_in(account, claims["csrf"])
 
 
 SignedIn = Annotated[CurrentUser, Depends(current_user)]

@@ -4,7 +4,7 @@ Blockchain-Based Medicine Traceability System with Clone Detection
 
 | | |
 |---|---|
-| Status | Approved 2026-12-23. **Implemented:** Phase 2, the Fabric network and the contract, and Phase 3, the gateways, the FastAPI service and PostgreSQL for login, users, organisation status, medicines and batches, with their tests. **Proposed, not implemented:** web apps, QR labels, scratch codes, clone detection and evaluation. |
+| Status | Approved 2026-12-23. **Implemented:** Phase 2, the Fabric network and the contract; Phase 3, the gateways, the FastAPI service and PostgreSQL for login, users, organisation status, medicines and batches; and Phase 4a, units with signed labels and scratch codes, shipments, sales, recalls, stock and unit history, through the API. Each has its tests. **Proposed, not implemented:** web apps and printable label sheets (Phase 4b, next), consumer verification and redemption, clone detection and evaluation. |
 | Source | The project master prompt. The two project reports were not available, so this document must be reconciled with them (section 16). |
 | Versions checked | 2026-12-23, against npm, PyPI and the Hyperledger repositories |
 
@@ -88,7 +88,9 @@ Blockchain-Based Medicine Traceability System with Clone Detection
 
 Option A is the choice for this draft. Its weakness must be reported as a limitation, with option B as the future improvement.
 
-A second limitation follows from passing the user's session token to the gateway. The token includes the `csrf` claim, and a gateway can reach the API. A compromised gateway could therefore act as a user of its own organisation whose request it handled, for up to 15 minutes, including creating a lasting admin if the token is an admin's. A separate token for gateways, which the API itself would refuse, is a future improvement.
+The API never passes the user's session token to a gateway. For each call it signs a separate gateway token with the audience `medishield-gateway`, a lifetime of two minutes and no `csrf` claim, and the API itself refuses such a token. A compromised gateway can therefore not act as a user at the API. It still holds its own organisation's Fabric key, and the manufacturer's gateway also holds the label key, so it could write to the ledger as that organisation or sign labels.
+
+The shared API sees every scratch code while it makes a label. If compromised, it could copy the codes or ask the manufacturer's gateway to sign labels for units that do not exist. This belongs to the same limitation of option A.
 
 ### 4.2 Chaincode language
 
@@ -124,7 +126,7 @@ Presentation   React app: regulator | manufacturer | distributor | pharmacy
                                | HTTPS / REST
 Application    FastAPI: auth, catalogue, shipments, verification,
                rules, Isolation Forest, investigations
-                 |                         | internal REST + user's JWT
+                 |                         | internal REST + gateway token
                  | SQL                     v
                  |          Gateway-REG  Gateway-MFR  Gateway-DST  Gateway-PHA
 Gateway          |          (one org key and certificate in each container)
@@ -153,7 +155,8 @@ One orderer is enough for a demonstration but gives no fault tolerance. This mus
 **Gateway rules**
 
 - Each gateway loads only its own organisation's key, from a read-only mounted file.
-- It verifies the user's JWT itself, using the API's public key, and rejects any token whose organisation is not its own.
+- It verifies the gateway token itself, using the API's public key, and rejects any token whose organisation is not its own (section 4.1).
+- The manufacturer's gateway also signs labels, with a label key that no other container can read.
 - It exposes a fixed list of named operations, not a general "invoke anything" endpoint.
 - It is reachable only from the internal Docker network.
 
@@ -221,10 +224,11 @@ Each value is normalised to Unicode NFC. The record is then written as compact J
 | Unit ID | 128 random bits from Python `secrets`, encoded in Base32. Not sequential. |
 | Scratch code | 10 characters from a 32-character alphabet without confusing letters, giving 50 bits. Printed as `XXXXX-XXXXX`. |
 | Verifier | HMAC-SHA-256(pepper, unit ID and normalised code), compared in constant time |
-| QR content | HTTPS address whose fragment holds a payload (unit ID, medicine code, batch, expiry) and an ECDSA P-256 signature by the manufacturer's label key |
-| Label key | Separate from the Fabric transaction key. Its public half is stored in the organisation's ledger record. |
+| QR content | `<HTTPS address>#<payload>.<signature>`, both in Base64url. The payload is canonical JSON with the keys `b` (batch number), `e` (expiry), `m` (medicine code), `o` (MSP ID of the manufacturer), `u` (unit ID) and `v` (format version 1). The signature is ECDSA P-256 with SHA-256 over the payload, in the 64-byte `r‖s` form. [`docs/label-vectors.json`](../../label-vectors.json) gives examples. |
+| Pepper | 256 random bits in a file that only the API can read. PostgreSQL holds a check value (`pepper_versions`), never the pepper, so that a wrong file is noticed at start. |
+| Label key | Separate from the Fabric transaction key. Only the manufacturer's gateway holds it, and signs with it. Its public half is stored in the organisation's ledger record, once; the gateway refuses to sign with any other key. |
 
-Plaintext scratch codes exist only while a label file is generated. The label file is available once and is not stored. If the pepper leaked, a fast attacker could search 50 bits within practical time, so the pepper is a critical secret.
+Plaintext scratch codes exist only while a label file is generated. The label file is available once and is not stored. A valid signature shows which organisation issued a label. A label can be photocopied, and the signature does not show that the medicine in the pack is genuine. If the pepper leaked, a fast attacker could search 50 bits within practical time, so the pepper is a critical secret.
 
 ## 8. Smart contract design
 
@@ -321,22 +325,26 @@ All primary keys are UUID unless stated. `ts` means `timestamptz`. Every foreign
 | `roles` | id smallint, name varchar(32) | PK id; UNIQUE name | |
 | `users` | id, organisation_id, email varchar(254), password_hash text, is_active bool, is_admin bool, created_at ts | PK id; FK organisation_id; UNIQUE email | |
 | `medicines` | id, manufacturer_id, code varchar(64), brand_name varchar(200), generic_name varchar(200), strength varchar(64), dosage_form varchar(64) | PK id; FK manufacturer_id to organisations; UNIQUE (manufacturer_id, code) | generic_name |
-| `medicine_batches` | id, medicine_id, batch_no varchar(64), manufacture_date date, expiry_date date, data_hash char(64) | PK id; FK medicine_id; UNIQUE (medicine_id, batch_no); CHECK expiry after manufacture | expiry_date |
-| `medicine_units` | id, unit_code varchar(32), batch_id, data_hash char(64), owner_id_cache, status_cache varchar(20), synced_at ts | PK id; FK batch_id; FK owner_id_cache to organisations; UNIQUE unit_code | (owner_id_cache, status_cache) |
-| `scratch_verifiers` | unit_id, verifier bytea, key_version smallint | PK and FK unit_id | |
-| `shipments` | id, from_org_id, to_org_id, status varchar(16), note text, created_by, created_at ts, decided_at ts | PK id; FKs to organisations and users; CHECK sender differs from receiver | (to_org_id, status) |
+| `medicine_batches` | id, medicine_id, batch_no varchar(64), manufacture_date date, expiry_date date, data_hash char(64), pending_tx_id nullable | PK id; FK medicine_id; FK pending_tx_id to blockchain_transactions; UNIQUE (medicine_id, batch_no); CHECK expiry after manufacture | expiry_date |
+| `unit_groups` | id, batch_id, created_by, size smallint, created_at ts | PK id; FKs to batches and users | |
+| `medicine_units` | id, unit_code varchar(32), batch_id, group_id, data_hash char(64), owner_id_cache, status_cache varchar(20), synced_at ts nullable, pending_tx_id nullable | PK id; FK batch_id; FK group_id to unit_groups; FK owner_id_cache to organisations; FK pending_tx_id to blockchain_transactions; UNIQUE unit_code | (owner_id_cache, status_cache) |
+| `pepper_versions` | version smallint, check_value bytea | PK version | |
+| `scratch_verifiers` | unit_id, verifier bytea, key_version smallint | PK and FK unit_id; FK key_version to pepper_versions | |
+| `shipments` | id, from_org_id, to_org_id, status varchar(16), note varchar(500) nullable, created_by, created_at ts, decided_at ts nullable, decision_reason varchar(500) nullable | PK id; FKs to organisations and users; CHECK sender differs from receiver; CHECK status | (to_org_id, status) |
 | `shipment_items` | shipment_id, unit_id | PK (shipment_id, unit_id); both FK | |
 | `sales` | id, unit_id, pharmacy_id, sold_by, sold_at ts | PK id; FKs to units, organisations, users; UNIQUE unit_id | (pharmacy_id, sold_at) |
 | `scan_records` | id bigint, unit_id nullable, submitted_code varchar(64), device_hash char(64) nullable, stage varchar(16), code_result varchar(16), result varchar(32), scanned_at ts | PK id; FK unit_id | (unit_id, scanned_at) |
-| `recalls` | id, batch_id, requested_by_org, reason text, status varchar(16), requested_at ts, approved_at ts | PK id; FKs to batches and organisations | (batch_id, status) |
+| `recalls` | id, batch_id, requested_by_org, requested_by, reason varchar(500), status varchar(16), requested_at ts, decided_at ts nullable, decision_reason varchar(500) nullable | PK id; FKs to batches, organisations and users; CHECK status | (batch_id, status) |
 | `suspicious_activities` | id, unit_id, rule_code varchar(16) nullable, severity varchar(8), anomaly_score double precision nullable, model_version varchar(32), evidence jsonb, created_at ts | PK id; FK unit_id | (severity, created_at) |
 | `investigations` | id, unit_id, opened_by, status varchar(16), decision varchar(24) nullable, notes text, opened_at ts, closed_at ts | PK id; FKs to units and users | (status, opened_at) |
-| `blockchain_transactions` | id, tx_id varchar(64) nullable, function_name varchar(64), entity_type varchar(32), entity_id varchar(64), idempotency_key uuid, request_hash char(64), status varchar(12), error_code varchar(48), created_at ts | PK id; UNIQUE tx_id, idempotency_key | (status, created_at) |
+| `blockchain_transactions` | id, tx_id varchar(64) nullable, function_name varchar(64), entity_type varchar(32), entity_id varchar(64), idempotency_key uuid, request_hash char(64), status varchar(12), error_code varchar(48), created_at ts | PK id; UNIQUE tx_id, idempotency_key | (status, created_at); entity_id |
 | `audit_logs` | id bigint, user_id nullable, action varchar(64), entity_type varchar(32), entity_id varchar(64), created_at ts | PK id; FK user_id | (user_id, created_at) |
 
-**Relationships.** A role has many organisations; an organisation has many users and medicines; a medicine has many batches; a batch has many units and recalls. A unit has one verifier, at most one sale, and many scans, alerts and investigations. Shipments and units are many-to-many through `shipment_items`.
+**Relationships.** A role has many organisations; an organisation has many users and medicines; a medicine has many batches; a batch has many units and recalls. The units of one request form a group, which one ledger transaction registers. A unit has one verifier, at most one sale, and many scans, alerts and investigations. Shipments and units are many-to-many through `shipment_items`.
 
-`owner_id_cache` and `status_cache` are deliberate copies for stock search. They are never used to authorise an action or to produce a consumer result.
+`owner_id_cache` and `status_cache` are deliberate copies for stock search. They are never used to authorise an action or to produce a consumer result. The API may use them to refuse a request that the contract would also refuse.
+
+`pending_tx_id` names the ledger write that is changing a unit or batch and is not settled yet. Until it is settled, by the request or by the reconciliation command, the row accepts no further change.
 
 ## 10. API plan
 
@@ -348,15 +356,17 @@ All paths begin with `/api/v1`.
 | Organisations | `GET /organisations`, `POST /organisations/{id}/approve`, `POST /organisations/{id}/suspend` | Read: signed in; approve and suspend: regulator |
 | Users | `GET, POST /users`, `PATCH /users/{id}` | Within own organisation |
 | Medicines | `GET, POST /medicines` | Read all; write manufacturer |
-| Batches | `GET, POST /batches`, `POST /batches/{id}/units`, `POST /batches/{id}/labels` | Manufacturer |
+| Batches | `GET, POST /batches`, `GET /batches/{id}`, `POST /batches/{id}/units` | Manufacturer |
 | Stock and history | `GET /units`, `GET /units/{code}/history` | Own stock; regulator all |
-| Shipments | `GET, POST /shipments`, `POST /shipments/{id}/accept`, `POST /shipments/{id}/reject` | Sender or receiver |
+| Shipments | `GET, POST /shipments`, `GET /shipments/{id}`, `POST /shipments/{id}/accept`, `POST /shipments/{id}/reject`, `POST /shipments/{id}/cancel` | Read: sender, receiver and regulator; create and cancel: sender; accept and reject: receiver |
 | Sales | `GET, POST /sales` | Pharmacy |
-| Recalls | `GET, POST /recalls`, `POST /recalls/{id}/approve`, `POST /recalls/{id}/reject` | Manufacturer, regulator |
+| Recalls | `GET, POST /recalls`, `GET /recalls/{id}`, `POST /recalls/{id}/approve`, `POST /recalls/{id}/reject` | Read: regulator all, manufacturer those of its batches, distributor and pharmacy approved ones; request: manufacturer and regulator; decide: regulator |
 | Consumer | `POST /verify/scan`, `POST /verify/redeem`, `GET /verify/offline-bundle` | Public, rate limited |
 | Review | `GET /alerts`, `GET /alerts/{id}`, `GET, POST /investigations`, `PATCH /investigations/{id}` | Regulator |
 
-Label generation and unit registration are one operation: labels are returned in the same response that creates the units, because plaintext codes are not stored. A lost label file therefore requires new units.
+Label generation and unit registration are one operation: labels are returned in the same response that creates the units, because plaintext codes are not stored. One request makes 1 to 100 units. A lost label file therefore requires new units.
+
+A batch is returned with `recall_status`. A unit in stock is returned with `batch_id`, `owner_msp` and `recalled`, because the regulator reads the units of every organisation and because a holder must see that a pack may no longer move. The history of a unit states in `record_matches` whether the PostgreSQL record still matches the ledger.
 
 **Security controls.** Argon2id password hashes; short-lived JWTs signed with an asymmetric key and held in an `HttpOnly`, `Secure`, `SameSite` cookie, with CSRF protection; Pydantic validation; SQLAlchemy bound parameters; request limits per address and per unit; secrets from environment files excluded by `.gitignore`; audit log entries without secret values. Logout clears the cookie; a copied token remains valid until its short expiry.
 
@@ -518,7 +528,8 @@ No dates are given, because the deadline, team size and available hours are not 
 | 2a. Network | Four organisations and orderer running in WSL2 | A sample transaction is endorsed by three organisations |
 | 2b. Chaincode | Contract and unit tests | Wrong-role and wrong-owner calls fail on the real network |
 | 3. Backend | Database, authentication, one gateway, then four | A user registers a batch through the API; another organisation's token is refused |
-| 4. Traceability | Units, labels, shipments, sale, recall, dashboards | One pack moves from manufacturer to sold |
+| 4a. Traceability services (implemented) | Units, labels, shipments, sale, recall, stock and history, through the API | One pack moves from manufacturer to sold, through the API, on the real network |
+| 4b. Dashboards (next) | React dashboards and the printable label sheet | The same path on screen |
 | 5. Consumer | PWA, scanning, redemption, offline check | A phone redeems a printed label once; the second attempt is flagged |
 | 6. Detection | Simulator, rules, model, review dashboard | An alert can be investigated and closed |
 | 7. Evaluation | Functional, security, detection and performance runs | Results regenerate from the recorded seeds |
@@ -573,5 +584,24 @@ The API, the seed command and reconciliation connect to PostgreSQL as a role tha
 
 - *Batches.* The manufacturer's and the regulator's peers are both asked. If the manufacturer's answer is `ORG_NOT_APPROVED`, the distributor's and then the pharmacy's peers are asked too. A record with a different hash, from any of them, is reported and nothing is changed. Otherwise a record with the same hash gives `COMMITTED`. The row becomes `FAILED`, and the batch is removed, only if the regulator's peer reports `NOT_FOUND` and so does the manufacturer's or, when that one answered `ORG_NOT_APPROVED`, the distributor's or the pharmacy's.
 - *Approval and suspension.* The row stays `PENDING` if another change for that organisation is pending, or was committed within five minutes of it, because request time does not give ledger order. The state after the change is taken from the next committed change or, if there is none, from two peers that both answer and agree. A state that contradicts the change gives `FAILED`. A consistent state gives `COMMITTED` only if the preceding committed change was not of the same kind and either the row has a transaction ID or the preceding change was the opposite one.
+
+**Changes made in Phase 4a (implementation).** They differ from the approved design. The project owner approved them with the Phase 4a plan that lists them.
+
+1. Phase 4 is divided into 4a, the services, and 4b, the dashboards, so that each part can be tested and approved alone.
+2. The manufacturer's gateway signs labels, and the API never holds the label key, because each organisation is to control its own keys.
+3. The QR payload also names the manufacturer's MSP ID and a format version. A checker must know which public key to use.
+4. The API sends gateways a separate token (section 4.1), so that a compromised gateway cannot use a user's session.
+5. There is no `POST /batches/{id}/labels`. `POST /batches/{id}/units` returns the labels, for 1 to 100 packs in one request and one transaction.
+6. The table `unit_groups` was added, and `pending_tx_id` in `medicine_units` and `medicine_batches`. One transaction registers many units, and a pack or batch with an unsettled change accepts no further change, so that reconciliation can prove each outcome.
+7. The table `pepper_versions` holds a check value and never the pepper. With a wrong pepper file, every genuine scratch code would otherwise fail without explanation.
+8. `POST /shipments/{id}/cancel` was added, and `shipments` and `recalls` have `decision_reason`. The contract already had `CancelShipment` and stores hashes of these reasons.
+9. Distributors and pharmacies can read approved recalls, because they hold the packs and must be able to act.
+10. The history of a unit states whether the PostgreSQL record still matches the ledger. Phase 3 made this comparison only in a test script.
+
+In addition, `recalls` has `decided_at` in place of `approved_at`, because a rejection has a time too.
+
+**Reconciliation since Phase 4a.** The rule for batches described above for Phase 3 is replaced by one rule for every function except approval and suspension of an organisation. All four gateways are asked. An answer that shows the change gives `COMMITTED`. An answer that contradicts the stored record is reported, and nothing is changed. The row becomes `FAILED`, and what the request had stored is undone, only if the regulator's peer and at least one other show that the change did not take place and none shows that it did. Otherwise the row stays `PENDING`.
+
+**Key files.** `app.sh up` makes the pepper and the label key once and records the public half of the label key on the ledger. If one of these files is missing although the database or the ledger was used with it, `up` stops before it makes a new one.
 
 **Contribution statement.** MediShield combines established techniques: permissioned ledgers, serialisation, scratch-code authentication and anomaly detection. Its contribution is their integration and a measured comparison of the detection layers. No claim of being first is made.

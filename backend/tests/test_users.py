@@ -258,7 +258,6 @@ def acting(user: User) -> service.CurrentUser:
         msp_id="RaceMSP",
         role="MANUFACTURER",
         is_admin=True,
-        token="",
         csrf="",
     )
 

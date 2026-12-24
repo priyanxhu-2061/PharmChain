@@ -8,8 +8,14 @@ from pathlib import Path
 
 import pytest
 
-from app.core.hashing import batch_hash, integrity_hash
-from app.models import Medicine, MedicineBatch
+from app.core.hashing import (
+    batch_hash,
+    integrity_hash,
+    recall_reason_hash,
+    shipment_reason_hash,
+    unit_hash,
+)
+from app.models import Medicine, MedicineBatch, MedicineUnit
 
 VECTORS_FILE = Path(__file__).parents[2] / "docs" / "hash-vectors.json"
 VECTORS = json.loads(VECTORS_FILE.read_text(encoding="utf-8"))
@@ -65,3 +71,26 @@ def test_batch_hash_refuses_a_batch_without_an_id():
     batch.id = None
     with pytest.raises(ValueError):
         batch_hash(batch, medicine, "ManufacturerMSP")
+
+
+def test_unit_hash_covers_exactly_the_listed_fields():
+    vector = next(v for v in VECTORS if v["name"].startswith("unit, plain"))
+    # The same batch as the first vector, which is why no other of its fields may count.
+    batch, medicine = batch_and_medicine()
+    unit = MedicineUnit(unit_code=vector["record"]["unitId"])
+    verifier = bytes.fromhex(vector["record"]["scratchVerifier"])
+    assert unit_hash(unit, batch, medicine, verifier) == vector["sha256"]
+
+
+def test_shipment_reason_hash_covers_exactly_the_listed_fields():
+    vector = next(v for v in VECTORS if v["name"] == "shipment reason")
+    record = vector["record"]
+    given = shipment_reason_hash(uuid.UUID(record["shipmentId"]), record["reason"])
+    assert given == vector["sha256"]
+
+
+def test_recall_reason_hash_covers_exactly_the_listed_fields():
+    vector = next(v for v in VECTORS if v["name"] == "recall reason")
+    record = vector["record"]
+    given = recall_reason_hash(uuid.UUID(record["recallId"]), record["reason"])
+    assert given == vector["sha256"]

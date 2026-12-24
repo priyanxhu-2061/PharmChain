@@ -25,11 +25,30 @@ GRANTS = {
     "organisations": "SELECT, INSERT, UPDATE",
     "users": "SELECT, INSERT, UPDATE",
     "medicines": "SELECT, INSERT",
-    # DELETE: a batch that the ledger refused is removed.
-    "medicine_batches": "SELECT, INSERT, DELETE",
+    # DELETE: a batch that the ledger refused is removed. UPDATE: only the lock of
+    # services/ledger.py, never the record whose hash is on the ledger.
+    "medicine_batches": "SELECT, INSERT, DELETE, UPDATE (pending_tx_id)",
     "blockchain_transactions": "SELECT, INSERT, UPDATE",
     # Entries are added and read, never changed or removed.
     "audit_logs": "SELECT, INSERT",
+    # DELETE on these three: a group that the ledger refused is removed.
+    "unit_groups": "SELECT, INSERT, DELETE",
+    # UPDATE: only what follows the ledger, never the code or the hash.
+    "medicine_units": "SELECT, INSERT, DELETE,"
+    " UPDATE (synced_at, pending_tx_id, owner_id_cache, status_cache)",
+    # No verifier is changed. It is read to recalculate a unit's hash (services/units.py) and
+    # is never sent out. Finding the rows to delete needs the column unit_id.
+    "scratch_verifiers": "SELECT (unit_id, verifier), INSERT, DELETE",
+    "pepper_versions": "SELECT, INSERT",
+    # DELETE on these two: a shipment that the ledger refused is removed. UPDATE: only the
+    # decision, never who sends what to whom.
+    "shipments": "SELECT, INSERT, DELETE, UPDATE (status, decided_at, decision_reason)",
+    "shipment_items": "SELECT, INSERT, DELETE",
+    # DELETE: a sale that the ledger refused is removed. A sale is never changed.
+    "sales": "SELECT, INSERT, DELETE",
+    # DELETE: a request that the ledger refused is removed. UPDATE: only the decision, never
+    # the batch or what was asked.
+    "recalls": "SELECT, INSERT, DELETE, UPDATE (status, decided_at, decision_reason)",
 }
 
 
