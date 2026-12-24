@@ -166,7 +166,8 @@ api=http://127.0.0.1:8000/api/v1
 login() {
   local p
   read -rsp "Password of $2: " p; echo
-  printf '{"email":"%s","password":"%s"}' "$2" "$p" |
+  printf '%s' "$p" |
+    python3 -c 'import json, sys; print(json.dumps({"email": sys.argv[1], "password": sys.stdin.read()}))' "$2" |
     curl --noproxy '*' -sS -D "$work/headers.txt" -o "$work/session.json" \
       -H 'Content-Type: application/json' --data @- "$api/auth/login"
   printf 'Cookie: %s\nX-CSRF-Token: %s\n' \
@@ -175,8 +176,11 @@ login() {
 }
 # ask NAME METHOD PATH [BODY] [KEY] : one request; without KEY it gets a new Idempotency-Key
 ask() {
-  curl --noproxy '*' -sS -X "$2" -H @"$work/$1" -H 'Content-Type: application/json' \
-    -H "Idempotency-Key: ${5:-$(cat /proc/sys/kernel/random/uuid)}" ${4:+--data "$4"} "$api$3"
+  local body=()
+  [[ -z ${4-} ]] || body=(--data @-)   # from stdin, so that no body is in the process list
+  printf '%s' "${4-}" |
+    curl --noproxy '*' -sS -X "$2" -H @"$work/$1" -H 'Content-Type: application/json' \
+      -H "Idempotency-Key: ${5:-$(cat /proc/sys/kernel/random/uuid)}" "${body[@]}" "$api$3"
 }
 # pick FIELD : that field of the answer it reads, or the error; "unitCodes.0" is the first of a list
 pick() {
@@ -202,11 +206,21 @@ arrived, after a 202, or after a 503 `DATABASE_UNAVAILABLE`: the API then does n
 send the write a second time. After any other error answer, use a new key, because a
 recorded failure is repeated for every later request with its key. Two errors are
 exceptions, `OPERATOR_CHECK_NEEDED` and `NOT_ON_LEDGER`: do not send that write again
-before you have read "Likely errors". An admin
-changes a password, their own included, with `PATCH /api/v1/users/{id}` and
-`{"password": "at least 12 characters"}`; their ID is in the answer to
-`/api/v1/auth/me`. When you are done: `rm -rf "$work"`. That also deletes a label file
-you have made there.
+before you have read "Likely errors".
+
+An admin changes a password, their own included, with `PATCH /api/v1/users/{id}`. The
+new one has at least 12 characters. This changes your own, without showing it on the
+screen, in the shell's history or in the process list. Log in again afterwards:
+
+```bash
+user=$(ask maker GET /auth/me | pick user.id)
+read -rsp 'New password: ' p; echo
+ask maker PATCH "/users/$user" \
+  "$(printf '%s' "$p" | python3 -c 'import json, sys; print(json.dumps({"password": sys.stdin.read()}))')"; echo
+unset p
+```
+
+When you are done: `rm -rf "$work"`. That also deletes a label file you have made there.
 
 | Path under `/api/v1` | Who |
 |---|---|
@@ -484,22 +498,27 @@ The test database, which `app.sh test` leaves running until `down`, used another
 
 ### Following packs (Phase 4a)
 
-Runs on 2026-12-24 on the same kind of machine: a cloud Linux container with 4 CPUs
-(Intel Xeon, 2.10 GHz), 15 GB RAM, Ubuntu 24.04 and Docker 29.10. The system was
-running already and held the data of earlier runs, so this is not a start from a clean
-state. Images and package caches were there. Not measured on Windows or WSL2.
+One run of the whole exit test from a clean state (no containers, volumes, ledger or
+database) on 2026-12-24, on the same kind of machine: a cloud Linux container with 4
+CPUs (Intel Xeon, 2.10 GHz), 15 GB RAM, Ubuntu 24.04 and Docker 29.10. Images and
+package caches were already there. Not measured on Windows or WSL2.
 
 | Step | Time |
 |---|---|
-| gateway tests (56; one waits 12 s for a peer that is down) | 15 s |
-| `app.sh test` (871 backend tests) | 139 s |
-| `app.sh up` on a running system, nothing changed | 6 s |
-| `test/app.test.sh` | 97 s; 108 s straight after `network.test.sh` |
-| `network.test.sh` | 77 s |
+| `network.sh up` and `deploy` | 83 s |
+| gateway `npm ci` and tests (56; one waits 12 s for a peer that is down) | 21 s |
+| `app.sh test` (871 backend tests) | 194 s |
+| `app.sh up` (empty database) and `app.sh seed` | 19 s |
+| `test/app.test.sh` | 111 s |
+| `network.test.sh` | 103 s |
+| `test/app.test.sh` again | 116 s |
 
-One `docker stats --no-stream` reading at 07:21 UTC, after the first of these
-`test/app.test.sh` runs, with the containers up for between a few minutes and several
-hours:
+On the same day an installation of Phase 3 (database schema 0001, two batches) was
+brought to this version with one `bash app.sh up` in 18 s; its batches, users and
+transactions were unchanged.
+
+The memory was read in another run that day, on a system that had been in use for hours:
+one `docker stats --no-stream` reading at 07:21 UTC, just after a `test/app.test.sh`.
 
 | Containers | Memory |
 |---|---|
@@ -643,10 +662,16 @@ above.
 
 **`up` says that `secrets/db-password`, `secrets/pepper` or
 `secrets/label-private.pem` `is missing`.** The database or the ledger was used with that
-file, and a new one could not take its place. Nothing was changed. Restore the file from
-your copy, then run `up` again. If there is no copy: without the password or the pepper
-only `app.sh clean` helps, which deletes the database. Without the label key
-only `network.sh clean` helps, which erases the ledger (then run `app.sh clean` too).
+file, and a new one could not take its place. No file was made or changed. For a lost
+pepper the database container may have been started, to ask whether the pepper was used.
+Restore the file from your copy, then run `up` again. If there is no copy: without the
+password or the pepper only `app.sh clean` helps, which deletes the database. Without the
+label key only `network.sh clean` helps, which erases the ledger. Then run `app.sh clean`
+too, and delete `secrets/label-public.pem`, which belongs to the lost key, before the
+next `up`.
+
+**`Another "app.sh up" is running`.** Only one may run at a time, because two could each
+make a key. Wait until the other has ended; the lock ends with it.
 
 **The migration fails with `password authentication failed`.** `secrets/db-password` does
 not belong to this database. Restore the original, or run `app.sh clean`, which deletes
@@ -744,19 +769,25 @@ an empty log does not prove that it was not.
 
 **500 `OPERATOR_CHECK_NEEDED`.** `reconcile` recorded a write as failed, and Fabric
 committed it afterwards. **Do not send it again:** with a new key, a second batch,
-group of units, shipment, sale or status change would be written.
+group of units, shipment, sale, recall or status change could be written.
 
 - The ledger holds the change. For a batch, that is its ID, manufacturer, hash and
   expiry date; for each unit, its ID, batch, owner, status and hash; for a
   shipment, its two organisations, units, status and reason hash; for a sale, the
-  unit's status.
+  unit's status; for a recall, its ID, batch, who asked, status and reason hashes, and
+  the recall status of the batch.
 - The database has the transaction as `FAILED`, with the error code
   `OPERATOR_CHECK_NEEDED` and the ledger's transaction ID. A batch has been removed
   from it, so its batch number looks free. A group of units has been removed too,
   with the verifiers of its scratch codes, and its labels are not returned: these
-  units cannot be labelled. A new shipment or sale has been removed too, and an
-  acceptance, rejection or cancellation was not applied, so stock still shows the
+  units cannot be labelled. A new shipment, sale or recall request has been removed too,
+  and an acceptance, rejection or cancellation was not applied, so stock still shows the
   units as before. The audit log still shows the attempt.
+- The approval or rejection of a recall was not applied either: the database shows the
+  recall as `OPEN`. **An approval may therefore be in force while those who hold the
+  packs do not see it:** the ledger refuses to ship, accept or sell them with `RECALLED`,
+  but `GET /recalls` does not list the recall for distributors and pharmacies, and
+  `GET /units` shows `"recalled": false`. Tell them yourself.
 
 No command or API repairs this. Keep the request you sent, because the batch
 number and manufacture date are not on the ledger, and take both IDs from the API's
