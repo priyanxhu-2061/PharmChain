@@ -211,6 +211,11 @@ Lists are newest first and take `limit` and `offset`. `direction` is for the sen
 and receiver; the regulator, who is neither, gets 400 for it. A reason is stored in
 PostgreSQL and only its hash on the ledger.
 
+A unit that is not in your stock is answered like an unknown code, and a shipment
+that is already decided with 409 `INVALID_STATE`; neither is sent to the ledger.
+Notes and reasons may hold line breaks. They are trimmed, and CR LF and CR become
+LF; a reason's hash covers that text.
+
 ### What each container may read
 
 Every application container runs without capabilities, without new privileges and
@@ -360,11 +365,16 @@ Application:
   least one other do not hold it, and none does. If every peer that answers is
   behind, it can remove a batch that is committed on the ledger. A group of units is
   judged and removed in the same way, by looking for one of its units.
-- A manufacturer or distributor who knows another's unit code can learn that the
-  unit exists (`NOT_OWNER` instead of `NOT_FOUND`), and by trying to ship it holds
-  it until the ledger has refused. If that answer is lost, it stays held until
-  `reconcile`. The same is true of a party that answers a shipment already decided,
-  whose units may have moved on.
+  A shipment is removed in the same way. An acceptance, rejection or cancellation is
+  dropped when the regulator's and at least one other peer show the shipment without
+  it, and none shows it. If they are behind, a retry cannot repair that: the contract
+  answers `INVALID_STATE`, and the database keeps the shipment `OPEN` with its packs
+  in transit.
+- Who owns a unit and whether a shipment is decided are checked against the API's
+  copies before the ledger is asked, so that nobody can hold another's units with a
+  request that would be refused. The copies authorise nothing, but they can refuse:
+  after a change made outside the API, or a write wrongly dropped by `reconcile`,
+  the rightful owner is told `NOT_FOUND`.
 - There is no password reset command. An admin can set new passwords for the
   users of their own organisation; if the only admin's password is lost, only
   `app.sh clean` helps.

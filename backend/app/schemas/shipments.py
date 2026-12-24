@@ -4,12 +4,26 @@ import uuid
 from datetime import datetime
 from typing import Annotated
 
-from pydantic import AfterValidator, Field, model_validator
+from pydantic import AfterValidator, BeforeValidator, Field, model_validator
 
 from app.schemas.auth import Input, Output
 from app.schemas.catalogue import Code, a_name, text
 
-Remark = text(500, AfterValidator(a_name))
+
+def line_feeds(value: object) -> object:
+    if isinstance(value, str):
+        return value.replace("\r\n", "\n").replace("\r", "\n")
+    return value
+
+
+def a_remark(value: str) -> str:
+    a_name(value.replace("\n", " "))  # line breaks are the one control character allowed
+    return value
+
+
+# A note or a reason. Line breaks become line feeds first, so that the length, the stored text
+# and the hash on the ledger are all of the same text.
+Remark = Annotated[text(500, AfterValidator(a_remark)), BeforeValidator(line_feeds)]
 
 
 class ShipmentCreate(Input):

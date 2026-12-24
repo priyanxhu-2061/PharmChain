@@ -25,6 +25,7 @@ class Shipment(UuidKey, CreatedAt, Base):
     status: Mapped[str] = mapped_column(String(16))
     note: Mapped[str | None] = mapped_column(String(500))
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    # When the decision was settled here, which may be long after the ledger took it.
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Why it was rejected or cancelled. Its hash is on the ledger.
     decision_reason: Mapped[str | None] = mapped_column(String(500))

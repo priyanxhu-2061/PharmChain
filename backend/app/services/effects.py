@@ -123,11 +123,8 @@ def units_returned(session: Session, row: BlockchainTransaction) -> None:
 
 
 def forget_reason(session: Session, row: BlockchainTransaction) -> None:
-    # Only while it is open: the reason of a decision made earlier stays.
     session.execute(
-        update(Shipment)
-        .where(Shipment.id == uuid.UUID(row.entity_id), Shipment.status == "OPEN")
-        .values(decision_reason=None)
+        update(Shipment).where(Shipment.id == uuid.UUID(row.entity_id)).values(decision_reason=None)
     )
 
 

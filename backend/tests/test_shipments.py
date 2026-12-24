@@ -2,15 +2,16 @@
 
 import threading
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import timedelta
+from functools import partial
 
 import httpx
 import pytest
 from conftest import browser, log_in, make_user, refusal
 from sqlalchemy import event, func, select, update
 from sqlalchemy.orm import Session
-from test_batches import BATCHES, MAKER, body, key, make_medicine
+from test_batches import BATCHES, MAKER, body, key, make_medicine, stopped
 from test_units import LOST
 
 from app import reconcile
@@ -297,8 +298,7 @@ def test_only_a_manufacturer_or_distributor_ships(system, who):
 )
 def test_the_contract_judges_owner_route_recall_and_approval(system, answer, status, code):
     system.ledger.answer = answer
-    # The distributor owns none of them: our caches do not stop the request.
-    assert code_of(system.ship(sender="distributor", to="pharmacy")) == (status, code)
+    assert code_of(system.ship()) == (status, code)
     assert [c.operation for c in system.calls()] == ["TransferMedicine"]
     assert system.stored(Shipment) == []
 
@@ -313,6 +313,76 @@ def test_a_repeated_key_gives_the_same_shipment_and_sends_nothing(system):
     assert code_of(system.ship(codes=system.codes[2:4], headers=headers)) == (
         409, "IDEMPOTENCY_MISMATCH",
     )  # fmt: skip
+
+
+def test_a_repeated_key_still_answers_after_the_units_have_gone(system):
+    headers = key()
+    first = system.ship(headers=headers)
+    system.act("accept", first.json()["id"])
+    again = system.ship(headers=headers)
+    assert again.status_code == 201
+    assert (again.json()["id"], again.json()["status"]) == (first.json()["id"], "ACCEPTED")
+
+
+def test_a_repeated_key_says_pending_as_the_shipment_does(system):
+    """The HTTP status is of the repeated write; "pending" is of the shipment, as GET has it."""
+    headers = key()
+    shipment_id = system.ship(headers=headers).json()["id"]
+    system.ledger.answer = LOST
+    system.act("accept", shipment_id)
+    again = system.ship(headers=headers)
+    assert (again.status_code, again.json()["pending"]) == (201, True)
+    shown = system.client["maker"].get(f"{SHIPMENTS}/{shipment_id}").json()
+    assert shown["pending"] is True
+
+
+# --- Packs that are not the sender's ---
+
+
+def test_another_organisations_pack_is_answered_like_an_unknown_one(system):
+    unknown = system.ship(codes=["NOSUCHUNIT"])
+    headers = key()
+    for codes in (system.codes[:1], [system.codes[0], system.codes[2]]):
+        response = system.ship(sender="distributor", to="pharmacy", codes=codes, headers=headers)
+        assert (response.status_code, response.json()) == (404, unknown.json())
+    assert unrecorded(system)  # nothing was locked and nothing was sent
+    system.ledger.answer = system.ledger.succeed
+    assert system.ship(headers=headers).status_code == 201
+
+
+def test_a_former_holder_cannot_touch_the_packs(system):
+    system.act("accept", system.shipped())
+    calls = len(system.calls())
+    assert code_of(system.ship()) == (404, "NOT_FOUND")
+    assert len(system.calls()) == calls
+    assert system.units() == {("distributor", "AT_DISTRIBUTOR", False)}
+
+
+def test_the_senders_own_pack_in_transit_goes_to_the_contract(system):
+    system.shipped()
+    system.ledger.answer = refusal(409, "INVALID_STATE")
+    calls = len(system.calls())
+    assert code_of(system.ship()) == (409, "INVALID_STATE")
+    assert len(system.calls()) == calls + 1
+
+
+def test_a_pack_whose_acceptance_is_unsettled_is_pending_for_the_receiver_only(system):
+    shipment_id = system.shipped()
+    system.ledger.answer = LOST
+    system.act("accept", shipment_id)
+    calls = len(system.calls())
+    assert code_of(system.ship("distributor", "pharmacy")) == (409, "CHANGE_PENDING")
+    # With a pack that is not arriving here, the answer says nothing about either.
+    mixed = [system.codes[0], system.codes[2]]
+    assert code_of(system.ship("distributor", "pharmacy", codes=mixed)) == (404, "NOT_FOUND")
+    other = system.ship("rival", "pharmacy")
+    assert code_of(other) == (404, "NOT_FOUND")
+    assert len(system.calls()) == calls
+
+
+def test_a_pack_on_its_way_is_unknown_to_the_receiver(system):
+    system.shipped()
+    assert code_of(system.ship("distributor", "pharmacy")) == (404, "NOT_FOUND")
 
 
 # --- Accepting, rejecting and cancelling ---
@@ -468,53 +538,153 @@ def test_a_decision_is_not_judged_from_a_missing_shipment(system, capsys):
     assert system.row("AcceptShipment").status == "COMMITTED"
 
 
-@pytest.mark.parametrize("first, second", [("accept", "reject"), ("reject", "cancel")])
-def test_a_decided_shipment_is_left_to_the_contract(system, first, second):
+@pytest.mark.parametrize(
+    "first, second",
+    [("accept", "accept"), ("accept", "reject"), ("reject", "cancel"), ("cancel", "accept")],
+)
+def test_a_decided_shipment_is_refused_and_nothing_is_recorded(system, first, second):
     shipment_id = system.shipped()
     system.act(first, shipment_id, reason="first reason")
-    system.ledger.answer = refusal(409, "INVALID_STATE")
-    calls = len(system.calls())
-    assert code_of(system.act(second, shipment_id, reason="second")) == (409, "INVALID_STATE")
-    assert len(system.calls()) == calls + 1  # the cache did not refuse it
-    shipment = system.shipment(shipment_id)
-    assert shipment.status == DECIDED[first]
-    assert shipment.decision_reason == (None if first == "accept" else "first reason")
-
-
-@pytest.mark.parametrize("first, second", [("accept", "accept"), ("reject", "reject")])
-def test_a_lost_answer_about_a_decided_shipment_moves_nothing(system, first, second):
-    """The second write cannot be on the ledger, although the ledger shows what it asked for."""
-    shipment_id = system.shipped()
-    system.act(first, shipment_id)
     if first == "accept":
         system.shipped("distributor", "pharmacy")  # the units have moved on since
     before = system.units()
-    system.ledger.answer = LOST
-    repeat_key = key()
-    assert system.act(second, shipment_id, headers=repeat_key, reason="other").status_code == 202
-    assert system.reconcile(held(system, first, shipment_id)) == 0
-    rows = [
-        r for r in system.stored(BlockchainTransaction) if r.function_name == OPERATIONS[second]
-    ]
+    calls, rows = len(system.calls()), len(system.stored(BlockchainTransaction))
+    headers = key()
+    response = system.act(second, shipment_id, headers=headers, reason="second")
+    assert code_of(response) == (409, "INVALID_STATE")
+    assert len(system.calls()) == calls and len(system.stored(BlockchainTransaction)) == rows
+    assert system.units() == before
+    shipment = system.shipment(shipment_id)
+    assert shipment.status == DECIDED[first]
+    assert shipment.decision_reason == (None if first == "accept" else "first reason")
+    # The key stayed free.
+    assert system.ship(codes=system.codes[2:4], headers=headers).status_code == 201
+
+
+def test_who_may_act_is_judged_before_the_shipment_is_decided(system):
+    shipment_id = system.shipped()
+    system.act("accept", shipment_id)
+    assert code_of(system.act("accept", shipment_id, who="maker")) == (403, "FORBIDDEN")
+    assert code_of(system.act("accept", shipment_id, who="rival")) == (404, "NOT_FOUND")
+
+
+def pending_row(system, action, shipment_id) -> None:
+    """A write about a decided shipment with an unknown outcome. The API records none, so
+    this is made by hand for the safeguard of reconcile."""
+    system.session.rollback()
+    system.session.add(
+        BlockchainTransaction(
+            function_name=OPERATIONS[action],
+            entity_type="shipment",
+            entity_id=shipment_id,
+            idempotency_key=uuid.uuid4(),
+            request_hash="0" * 64,
+            status="PENDING",
+        )
+    )
+    system.session.commit()
+
+
+def test_reconcile_never_commits_a_second_decision(system):
+    shipment_id = system.shipped()
+    system.act("accept", shipment_id)
+    system.shipped("distributor", "pharmacy")
+    before = system.units()
+    pending_row(system, "accept", shipment_id)
+    assert system.reconcile(held(system, "accept", shipment_id)) == 0
+    rows = [r for r in system.stored(BlockchainTransaction) if r.function_name == "AcceptShipment"]
     assert sorted((r.status, r.error_code) for r in rows) == [
         ("COMMITTED", None), ("FAILED", "NOT_ON_LEDGER"),
     ]  # fmt: skip
     assert system.units() == before
-    reason = None if first == "accept" else "damaged box"
-    assert system.shipment(shipment_id).decision_reason == reason
 
 
 def test_a_ledger_that_shows_a_decided_shipment_as_open_is_reported(system, capsys):
     shipment_id = system.shipped()
     system.act("accept", shipment_id)
-    system.ledger.answer = LOST
-    system.act("accept", shipment_id)
+    pending_row(system, "accept", shipment_id)
     assert system.reconcile(record(status="OPEN", reasonHash="")) == 1
     assert "MISMATCH" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("action", ["accept", "reject", "cancel"])
+def test_one_peer_that_shows_the_decision_outweighs_those_still_open(system, action):
+    shipment_id = system.shipped()
+    system.ledger.answer = LOST
+    system.act(action, shipment_id)
+    decided = held(system, action, shipment_id)
+    behind = record(status="OPEN", reasonHash="")
+    assert (
+        system.reconcile(
+            lambda call: decided(call) if call.msp_id == "PharmacyMSP" else behind(call)
+        )
+        == 0
+    )
+    assert system.row(OPERATIONS[action]).status == "COMMITTED"
+    assert system.shipment(shipment_id).status == DECIDED[action]
+
+
+def test_the_regulator_alone_does_not_drop_a_decision(system):
+    shipment_id = system.shipped()
+    system.ledger.answer = LOST
+    system.act("accept", shipment_id)
+    behind = record(status="OPEN", reasonHash="")
+    assert (
+        system.reconcile(
+            lambda call: behind(call) if call.msp_id == "RegulatorMSP" else stopped(call)
+        )
+        == 1
+    )
+    assert system.row("AcceptShipment").status == "PENDING"
+    assert system.units() == {("maker", "IN_TRANSIT", True)}
+
+
+@pytest.mark.parametrize("action", ["reject", "cancel"])
+def test_a_decision_whose_reason_is_not_stored_is_left_unsettled(system, capsys, action):
+    shipment_id = system.shipped()
+    system.ledger.answer = LOST
+    system.act(action, shipment_id)
+    system.session.rollback()
+    system.session.execute(update(Shipment).values(decision_reason=None))
+    system.session.commit()
+    assert system.reconcile(held(system, action, shipment_id)) == 1
+    assert "still PENDING" in capsys.readouterr().out
+    assert system.row(OPERATIONS[action]).status == "PENDING"
+    assert system.shipment(shipment_id).status == "OPEN"
+
+
+@pytest.mark.parametrize("action", ["accept", "reject", "cancel"])
+def test_each_decision_is_in_the_audit_log(system, action):
+    shipment_id = system.shipped()
+    assert system.act(action, shipment_id).status_code == 200
+    (entry,) = [e for e in system.stored(AuditLog) if e.action == f"shipment.{action}"]
+    who = "maker" if action == "cancel" else "distributor"
+    assert (entry.user_id, entry.entity_type, entry.entity_id) == (
+        system.user_id[who], "shipment", shipment_id,
+    )  # fmt: skip
+
+
+# --- Notes and reasons ---
+
+
+def test_line_breaks_are_kept_as_line_feeds(system):
+    shipment_id = system.ship(note="one\r\ntwo\rthree\nfour\r\n").json()["id"]
+    assert system.shipment(shipment_id).note == "one\ntwo\nthree\nfour"
+    system.act("reject", shipment_id, reason="seal broken\r\nbox wet")
+    assert system.shipment(shipment_id).decision_reason == "seal broken\nbox wet"
+    # The hash covers the text as it is stored.
+    assert system.calls()[-1].args["reasonHash"] == shipment_reason_hash(
+        uuid.UUID(shipment_id), "seal broken\nbox wet"
+    )
+
+
+def test_the_length_of_a_text_is_counted_after_its_line_breaks(system):
+    assert system.ship(note="\r\n".join("x" * 250)).status_code == 201
+
+
 @pytest.mark.parametrize(
-    "request_body", [{}, {"reason": " "}, {"reason": "x" * 501}, {"reason": "a\nb"}]
+    "request_body",
+    [{}, {"reason": " "}, {"reason": "x" * 501}, {"reason": "a\tb"}, {"reason": "\r\n"}],
 )
 def test_a_wrong_reason_is_refused(system, request_body):
     shipment_id = system.shipped()
@@ -621,6 +791,15 @@ def test_the_list_is_newest_first_filtered_and_paged(system):
         assert code_of(system.client["maker"].get(SHIPMENTS + query)) == (400, "INVALID_INPUT")
 
 
+def test_shipments_of_one_moment_are_paged_each_once(system):
+    made = [system.shipped(codes=[code]) for code in system.codes[:3]]
+    system.session.rollback()
+    system.session.execute(update(Shipment).values(created_at=func.now()))
+    system.session.commit()
+    pages = [system.client["maker"].get(f"{SHIPMENTS}?limit=1&offset={n}").json() for n in range(3)]
+    assert [page[0]["id"] for page in pages] == sorted(made, key=uuid.UUID, reverse=True)
+
+
 def test_a_list_asks_the_database_no_more_for_more_shipments(system):
     statements = []
 
@@ -658,12 +837,30 @@ def together(monkeypatch):
     monkeypatch.setattr(service, "take", take_together)
 
 
+def one_loses(system, requests) -> list:
+    """Both at once. The ledger answers only when one has returned, so that the other cannot
+    settle first and change what the loser is told."""
+    returned = threading.Event()
+
+    def held_back(call):
+        assert returned.wait(10)
+        return system.ledger.succeed(call)
+
+    system.ledger.answer = held_back
+    with ThreadPoolExecutor(2) as pool:
+        futures = [pool.submit(request) for request in requests]
+        wait(futures, timeout=10, return_when=FIRST_COMPLETED)
+        returned.set()
+    return [future.result() for future in futures]
+
+
 def test_accept_and_cancel_at_the_same_moment_give_one_success(system, monkeypatch):
     shipment_id = system.shipped()
     start = len(system.calls())
     together(monkeypatch)
-    with ThreadPoolExecutor(2) as pool:
-        answers = list(pool.map(lambda a: system.act(a, shipment_id), ["accept", "cancel"]))
+    answers = one_loses(
+        system, [partial(system.act, action, shipment_id) for action in ("accept", "cancel")]
+    )
     assert sorted(a.status_code for a in answers) == [200, 409]
     (refused,) = [a for a in answers if a.status_code == 409]
     assert refused.json()["code"] == "CHANGE_PENDING"
@@ -687,28 +884,21 @@ def before_the_units_are_taken(monkeypatch, event):
     monkeypatch.setattr(service, "take", late_take)
 
 
-@pytest.mark.parametrize(
-    "answer, expected", [(refusal(409, "INVALID_STATE"), 409), (LOST, 202)], ids=["refused", "lost"]
-)
-def test_a_cancel_that_read_the_shipment_before_an_accept_settled(
-    system, monkeypatch, answer, expected
-):
-    """It takes the units afterwards. The contract judges it, and no reason is left behind."""
+def test_a_cancel_that_read_the_shipment_before_an_accept_settled(system, monkeypatch):
+    """It takes the units afterwards, reads the shipment again and sends nothing."""
     shipment_id = system.shipped()
+    sent = []
 
     def accept_first():
         assert system.act("accept", shipment_id).status_code == 200
-        system.ledger.answer = answer
+        sent.append(len(system.calls()))
 
     before_the_units_are_taken(monkeypatch, accept_first)
-    response = system.act("cancel", shipment_id)
-    assert response.status_code == expected
-    if expected == 202:
-        assert response.json()["status"] == "ACCEPTED"
+    assert code_of(system.act("cancel", shipment_id)) == (409, "INVALID_STATE")
+    assert [len(system.calls())] == sent
     shipment = system.shipment(shipment_id)
     assert (shipment.status, shipment.decision_reason) == ("ACCEPTED", None)
-    owner, state = "distributor", "AT_DISTRIBUTOR"
-    assert system.units() == {(owner, state, expected == 202)}
+    assert system.units() == {("distributor", "AT_DISTRIBUTOR", False)}
 
 
 def test_a_shipment_removed_before_its_units_are_taken_is_not_sent(system, monkeypatch):
@@ -728,7 +918,7 @@ def test_a_shipment_removed_before_its_units_are_taken_is_not_sent(system, monke
 
 def test_two_shipments_of_one_unit_at_the_same_moment(system, monkeypatch):
     together(monkeypatch)
-    with ThreadPoolExecutor(2) as pool:
-        answers = list(pool.map(lambda to: system.ship(to=to), ["distributor", "rival"]))
+    start = len(system.calls())
+    answers = one_loses(system, [partial(system.ship, to=to) for to in ("distributor", "rival")])
     assert sorted(code_of(a) for a in answers) == [(201, None), (409, "CHANGE_PENDING")]
-    assert len(system.stored(Shipment)) == 1 and len(system.calls()) == 1
+    assert len(system.stored(Shipment)) == 1 and len(system.calls()) == start + 1

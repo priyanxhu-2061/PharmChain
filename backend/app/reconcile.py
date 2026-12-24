@@ -145,8 +145,8 @@ def shipment_decided(session: Session, row: Row) -> Evidence | None:
         return None
     args = {"shipmentId": row.entity_id}
     if shipment.status != "OPEN":
-        # Decided by an earlier transaction, so this one cannot be on the ledger, whatever the
-        # ledger's status is called. A peer that shows it as open contradicts our record.
+        # A safeguard: the API records no write about a decided shipment. Such a write could not
+        # be on the ledger, and a peer that shows the shipment as open contradicts our record.
         return Evidence(
             "GetShipment",
             args,
@@ -154,11 +154,12 @@ def shipment_decided(session: Session, row: Row) -> Evidence | None:
             absent=lambda said: isinstance(said, dict) and said["status"] != "OPEN",
         )
     status = DECIDED[row.function_name]
-    # Saved with the request. An acceptance has none, and no other decision can be saved while
-    # this one holds the units.
-    reason_hash = shipment.decision_reason and shipment_reason_hash(
-        uuid.UUID(row.entity_id), shipment.decision_reason
-    )
+    reason_hash = None
+    if row.function_name != ACCEPT:
+        # Saved with the request. Without it, another's decision could pass for this one.
+        if shipment.decision_reason is None:
+            raise Unsettled("the reason of this decision is not stored; an operator must check")
+        reason_hash = shipment_reason_hash(uuid.UUID(row.entity_id), shipment.decision_reason)
 
     def happened(said: dict | str) -> bool:
         return (

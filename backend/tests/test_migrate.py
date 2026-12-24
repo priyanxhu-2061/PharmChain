@@ -143,13 +143,14 @@ def test_the_role_can_do_everything_the_application_does(role_engine, engine):
         f"/api/v1/shipments/{first.json()['id']}/reject", json={"reason": "r"}, headers=key()
     )
     assert rejected.status_code == 200
+    ledger.answer = refusal(409, "RECALLED")  # removed again
+    assert client.post("/api/v1/shipments", json=send, headers=key()).status_code == 409
+    ledger.answer = ledger.succeed
     second = client.post("/api/v1/shipments", json=send, headers=key())
     accept = f"/api/v1/shipments/{second.json()['id']}/accept"
     assert receiver.post(accept, headers=key()).status_code == 200
     assert receiver.get(f"/api/v1/shipments/{second.json()['id']}").status_code == 200
     assert receiver.get("/api/v1/shipments").status_code == 200
-    ledger.answer = refusal(409, "NOT_OWNER")
-    assert client.post("/api/v1/shipments", json=send, headers=key()).status_code == 403
     ledger.answer = lambda call: (
         ledger.succeed(call) if call.operation == SIGN else refusal(409, "RECALLED")(call)
     )

@@ -47,8 +47,10 @@ def get_shipment(shipment_id: uuid.UUID, user: SignedIn, session: DbSession) -> 
     return shipments.get_shipment(session, user, shipment_id)
 
 
-def accepted(result: ShipmentChangeOut, response: Response) -> ShipmentChangeOut:
-    if result.pending:
+def reply(written: tuple[ShipmentChangeOut, bool], response: Response) -> ShipmentChangeOut:
+    result, unsettled = written
+    # By the write that this answers. result.pending is about the shipment.
+    if unsettled:
         response.status_code = 202
     return result
 
@@ -62,8 +64,7 @@ def create_shipment(
     gateway: Gateway,
     response: Response,
 ) -> ShipmentChangeOut:
-    result = shipments.create_shipment(session, gateway, user, key, body)
-    return accepted(result, response)
+    return reply(shipments.create_shipment(session, gateway, user, key, body), response)
 
 
 # Who of the two parties may do each is checked with the shipment (services/shipments.py).
@@ -78,8 +79,8 @@ def accept(
     gateway: Gateway,
     response: Response,
 ) -> ShipmentChangeOut:
-    result = shipments.decide(session, gateway, user, key, shipment_id, ACCEPT)
-    return accepted(result, response)
+    written = shipments.decide(session, gateway, user, key, shipment_id, ACCEPT)
+    return reply(written, response)
 
 
 @router.post("/{shipment_id}/reject")
@@ -92,8 +93,8 @@ def reject(
     gateway: Gateway,
     response: Response,
 ) -> ShipmentChangeOut:
-    result = shipments.decide(session, gateway, user, key, shipment_id, REJECT, body.reason)
-    return accepted(result, response)
+    written = shipments.decide(session, gateway, user, key, shipment_id, REJECT, body.reason)
+    return reply(written, response)
 
 
 @router.post("/{shipment_id}/cancel")
@@ -106,5 +107,5 @@ def cancel(
     gateway: Gateway,
     response: Response,
 ) -> ShipmentChangeOut:
-    result = shipments.decide(session, gateway, user, key, shipment_id, CANCEL, body.reason)
-    return accepted(result, response)
+    written = shipments.decide(session, gateway, user, key, shipment_id, CANCEL, body.reason)
+    return reply(written, response)

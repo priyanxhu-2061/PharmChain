@@ -3,7 +3,7 @@ cancels. The contract decides what may be done; our copies only answer searches.
 
 import uuid
 
-from sqlalchemy import String, cast, exists, or_, select, update
+from sqlalchemy import String, Uuid, cast, exists, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from app.core.errors import ApiError
@@ -105,19 +105,34 @@ def get_shipment(session: Session, actor: CurrentUser, shipment_id: uuid.UUID) -
     return ShipmentDetailOut(**summary.model_dump(), unit_codes=codes)
 
 
+def arriving(organisation_id: uuid.UUID):
+    """Of a unit: an acceptance that will make it this organisation's is not settled yet."""
+    return (
+        exists()
+        .where(
+            BlockchainTransaction.id == MedicineUnit.pending_tx_id,
+            BlockchainTransaction.function_name == ACCEPT,
+            Shipment.id == cast(BlockchainTransaction.entity_id, Uuid),
+            Shipment.to_org_id == organisation_id,
+        )
+        .correlate(MedicineUnit)
+    )
+
+
 def answer(
     session: Session,
     actor: CurrentUser,
     key: uuid.UUID,
     outcome: ledger.Outcome,
     saved: list[ShipmentChangeOut],
-) -> ShipmentChangeOut:
-    """The answer to a write. saved holds it as it was before the ledger was asked: after a commit
-    on Fabric, a database that has stopped answering must not turn the answer into an error."""
-    pending = outcome.status == "PENDING"
+) -> tuple[ShipmentChangeOut, bool]:
+    """The answer to a write, and whether that write is unsettled. saved holds the answer as it
+    was before the ledger was asked: after a commit on Fabric, a database that has stopped
+    answering must not turn it into an error."""
+    unsettled = outcome.status == "PENDING"
     if not outcome.replayed:
-        changes = {"pending": pending, "tx_id": outcome.tx_id}
-        return saved[0].model_copy(update=changes)
+        changes = {"pending": unsettled, "tx_id": outcome.tx_id}
+        return saved[0].model_copy(update=changes), unsettled
     # A repeated request: the shipment as it is now.
     try:
         now = get_shipment(session, actor, uuid.UUID(outcome.entity_id))
@@ -125,15 +140,17 @@ def answer(
         # The reconcile command may have removed it since the row was read.
         ledger.raise_if_failed(ledger.by_key(session, ledger.stored_key(actor, key)))
         raise
-    return ShipmentChangeOut(
+    again = ShipmentChangeOut(
         id=now.id,
         from_msp=now.from_msp,
         to_msp=now.to_msp,
         status=now.status,
-        pending=pending,
+        # Of the shipment, which another write may be changing by now.
+        pending=now.pending,
         tx_id=outcome.tx_id,
         unit_codes=now.unit_codes,
     )
+    return again, unsettled
 
 
 def create_shipment(
@@ -142,7 +159,7 @@ def create_shipment(
     actor: CurrentUser,
     key: uuid.UUID,
     new: ShipmentCreate,
-) -> ShipmentChangeOut:
+) -> tuple[ShipmentChangeOut, bool]:
     shipment_id = uuid.uuid4()
     saved: list[ShipmentChangeOut] = []
 
@@ -152,13 +169,24 @@ def create_shipment(
             raise ApiError(404, "NOT_FOUND", "no such organisation")
         if receiver == actor.organisation_id:
             raise ApiError(400, "INVALID_INPUT", "an organisation cannot ship to itself")
-        # Not narrowed to the sender's stock: whether they are theirs, the contract decides.
         units = session.execute(
-            select(MedicineUnit.id, MedicineUnit.unit_code)
+            select(
+                MedicineUnit.id,
+                MedicineUnit.unit_code,
+                MedicineUnit.owner_id_cache,
+                arriving(actor.organisation_id).label("arriving"),
+            )
             .where(MedicineUnit.unit_code.in_(new.unit_codes))
             .order_by(MedicineUnit.unit_code)
         ).all()
-        if len(units) != len(new.unit_codes):
+        # Our copy of the owner authorises nothing. It keeps others from holding a unit with a
+        # request that the contract would refuse, and from learning that its code exists.
+        others = [unit for unit in units if unit.owner_id_cache != actor.organisation_id]
+        if len(units) == len(new.unit_codes) and others and all(unit.arriving for unit in others):
+            raise ApiError(
+                409, "CHANGE_PENDING", "an earlier change is not settled yet; try again later"
+            )
+        if len(units) != len(new.unit_codes) or others:
             raise ApiError(404, "NOT_FOUND", "no such unit")
         ledger.take(session, MedicineUnit, [unit.id for unit in units], row_id)
         session.add(
@@ -202,6 +230,13 @@ def create_shipment(
     return answer(session, actor, key, outcome, saved)
 
 
+def check_open(shipment: Shipment) -> None:
+    # The contract answers a shipment once. A request that it would refuse must not hold units
+    # that may have moved on since.
+    if shipment.status != "OPEN":
+        raise ApiError(409, "INVALID_STATE", "the shipment is already decided")
+
+
 def decide(
     session: Session,
     gateway: GatewayClient,
@@ -210,7 +245,7 @@ def decide(
     shipment_id: uuid.UUID,
     operation: str,
     reason: str | None = None,
-) -> ShipmentChangeOut:
+) -> tuple[ShipmentChangeOut, bool]:
     """Accept, reject or cancel."""
     saved: list[ShipmentChangeOut] = []
 
@@ -220,25 +255,20 @@ def decide(
         if actor.organisation_id != party:
             who = "sender cancels" if operation == CANCEL else "receiver accepts or rejects"
             raise ApiError(403, "FORBIDDEN", f"only the {who} a shipment")
+        check_open(shipment)
         units = units_of(session, shipment_id)
         ledger.take(session, MedicineUnit, [unit.id for unit in units], row_id)
-        if reason is not None:
-            # Only while it is open, asked of the database now that the units are held: the
-            # reason of a decision made earlier must stay. Whether this one may still be made,
-            # the contract decides, not our copy of the status.
-            session.execute(
-                update(Shipment)
-                .where(Shipment.id == shipment_id, Shipment.status == "OPEN")
-                .values(decision_reason=reason)
-            )
         # Read again: it may have been decided, or removed, while we waited for the units.
         shipment, from_msp, to_msp, _ = find(session, actor, shipment_id)
+        check_open(shipment)
+        if reason is not None:
+            shipment.decision_reason = reason
         saved.append(
             ShipmentChangeOut(
                 id=shipment_id,
                 from_msp=from_msp,
                 to_msp=to_msp,
-                status=shipment.status,
+                status="OPEN",
                 pending=True,
                 tx_id=None,
                 unit_codes=[unit.unit_code for unit in units],
@@ -261,7 +291,7 @@ def decide(
         action=ACTIONS[operation],
         prepare=prepare,
     )
-    result = answer(session, actor, key, outcome, saved)
-    if not outcome.replayed and outcome.status == "COMMITTED":
-        return result.model_copy(update={"status": DECIDED[operation]})
-    return result
+    result, unsettled = answer(session, actor, key, outcome, saved)
+    if not outcome.replayed and not unsettled:
+        result = result.model_copy(update={"status": DECIDED[operation]})
+    return result, unsettled
