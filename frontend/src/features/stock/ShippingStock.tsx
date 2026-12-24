@@ -1,5 +1,5 @@
 import { Truck } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { api, type Schemas } from '../../api/client';
 import type { List } from '../../api/usePage';
 import { useRefreshAfter } from '../../api/useRefreshAfter';
@@ -11,6 +11,7 @@ import { useSession } from '../../session/useSession';
 import type { Pack } from '../packs/PackState';
 import { MOST_PACKS, whyNotShipped } from '../shipments/routes';
 import { type NewShipment, NO_RECEIVER, ShipForm } from '../shipments/ShipForm';
+import { SelectAll } from './SelectAll';
 import { StockList } from './StockList';
 
 type Made = Schemas['ShipmentChangeOut'];
@@ -49,6 +50,18 @@ export function ShippingStock({ list, holds }: { list: List<Pack>; holds: string
     const toggle = (code: string) =>
         setSelected(now => now.includes(code) ? now.filter(each => each !== code) : now.length < MOST_PACKS ? [...now, code] : now);
 
+    // Those of this page that can be selected, and those that are and have changed since.
+    const here = (list.rows ?? []).filter(pack => selected.includes(pack.unitCode) || !whyNot(pack)).map(({ unitCode }) => unitCode);
+    const count = useRef<HTMLDivElement>(null);
+    function remove(code: string) {
+        toggle(code);
+        if (selected.length === 1) {
+            dialog.hide?.();
+        }
+    }
+    const lost = selected.length
+        ? `You have selected ${selected.length} ${selected.length === 1 ? 'pack' : 'packs'} and not shipped them. If you leave this page, the selection is lost.` : null;
+
     const checkbox = (pack: Pack) => {
         const { unitCode } = pack;
         const checked = selected.includes(unitCode);
@@ -74,18 +87,25 @@ export function ShippingStock({ list, holds }: { list: List<Pack>; holds: string
                 </button>
             </PageTitle>
             <WriteDialog title={`Ship ${selected.length} ${selected.length === 1 ? 'pack' : 'packs'}`} write={write} dialog={dialog} done="The shipment is made.">
-                <ShipForm form={form} unitCodes={unitCodes} onChange={setForm} sending={state === 'sending'} onSend={() => write.submit(body)}/>
+                <ShipForm form={form} unitCodes={unitCodes} onChange={setForm} onRemove={remove} sending={state === 'sending'} onSend={() => write.submit(body)}/>
             </WriteDialog>
-            <StockList list={list} remark={whyNot} select={{ head: 'Select', hideHead: true, cell: checkbox }}>
+            <StockList list={list} remark={whyNot} select={{
+                head: 'Select', cell: checkbox,
+                headCell: <SelectAll here={here} selected={selected} onChange={setSelected} fixed={fixed} fullId={fullId}/>,
+            }}>
                 <div className="mb-3 flex min-h-[46px] flex-wrap items-center gap-x-4 gap-y-2">
-                    <div aria-live="polite">
+                    <div aria-live="polite" ref={count} tabIndex={-1} className="outline-none">
                         <p className="font-medium">{selected.length} of {MOST_PACKS} selected</p>
                         {full && <p id={fullId}>One shipment takes at most {MOST_PACKS} packs. Ship these first, or take some out.</p>}
                     </div>
-                    {selected.length > 0 && !fixed && <button type="button" className="btn btn-secondary" onClick={() => setSelected([])}>Clear</button>}
+                    {selected.length > 0 && !fixed && <button type="button" className="btn btn-secondary" onClick={() => {
+                        // This button goes.
+                        count.current?.focus();
+                        setSelected([]);
+                    }}>Clear</button>}
                 </div>
             </StockList>
-            <LeaveWarning reason={unsettled(write)}/>
+            <LeaveWarning reason={unsettled(write) ?? lost}/>
         </>
     );
 }

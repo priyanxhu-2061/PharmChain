@@ -1,6 +1,7 @@
-import { Box, Building2, CheckCheck, Check, CircleCheck, type LucideIcon, TriangleAlert, Truck } from 'lucide-react';
+import { Box, Building2, CalendarX, CheckCheck, Check, CircleCheck, type LucideIcon, TriangleAlert, Truck } from 'lucide-react';
 import type { Schemas } from '../../api/client';
 import { type BadgeTone, StatusBadge, WaitingForLedger } from '../../components/StatusBadge';
+import { isExpired } from '../batches/expiry';
 
 export type Pack = Schemas['UnitOut'];
 
@@ -19,12 +20,13 @@ export function PackStatus({ status }: { status: string }) {
     return <StatusBadge tone={tone} icon={icon}>{name}</StatusBadge>;
 }
 
-// A pack in stock. A recall comes first, and does not hide where the pack is. While a change is
-// waiting, our copy of the state may be out of date or not on the ledger at all.
-export function PackState({ pack: { status, pending, recalled } }: { pack: Pack }) {
+// A pack in stock. A recall comes first. It and a passed expiry date do not hide where the pack is.
+// While a change is waiting, our copy of the state may be out of date or not on the ledger at all.
+export function PackState({ pack: { status, pending, recalled, expiryDate } }: { pack: Pack }) {
     return (
         <span className="flex flex-wrap gap-x-3 gap-y-1">
             {recalled && <StatusBadge tone="bad" icon={TriangleAlert}>Recalled</StatusBadge>}
+            {isExpired(expiryDate) && <StatusBadge tone="bad" icon={CalendarX}>Expired</StatusBadge>}
             {pending ? <WaitingForLedger/> : <PackStatus status={status}/>}
         </span>
     );

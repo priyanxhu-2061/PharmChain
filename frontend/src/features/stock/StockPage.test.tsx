@@ -35,6 +35,10 @@ async function open(packs: Pack[], role = 'MANUFACTURER', answers: Parameters<ty
 const box = (number: number) => screen.getByRole<HTMLInputElement>('checkbox', { name: new RegExp(`^Select pack ${code(number)}`) });
 const rowOf = (number: number) => screen.getByRole('link', { name: code(number) }).closest('tr')!;
 const count = () => screen.getByText(/ of 100 selected$/).textContent;
+// The packs in the window, by the names of their buttons.
+const listed = () => within(screen.getByRole('list', { name: 'Packs in this shipment' })).getAllByRole('button').map(each => each.getAttribute('aria-label')!.replace('Remove pack ', ''));
+const all = () => screen.getByRole<HTMLInputElement>('checkbox', { name: 'Select all on this page' });
+const leaving = () => screen.queryByRole('dialog', { name: 'Leave this page?' });
 const shipButton = () => screen.getByRole('button', { name: 'Ship selected' });
 
 async function send(user: User) {
@@ -115,7 +119,7 @@ test('the selection lasts across pages and filters, is counted, and can be clear
 test('the 101st pack cannot be ticked, and the page says why', async () => {
     const { user } = await open([...Array(103).keys()].map(at => pack(at)));
     for (let page = 1; page <= 2; page++) {
-        screen.getAllByRole('checkbox').forEach(each => fireEvent.click(each));
+        screen.getAllByRole('checkbox', { name: /^Select pack/ }).forEach(each => fireEvent.click(each));
         await user.click(screen.getByRole('button', { name: 'Next' }));
         await screen.findByRole('checkbox', { name: new RegExp(code(page * 50)) });
     }
@@ -173,7 +177,7 @@ test.each([[201, 'The shipment is made.'], [202, 'Waiting for ledger']])(
         await user.click(box(1));
         await user.click(shipButton());
         const dialog = within(await screen.findByRole('dialog', { name: 'Ship 2 packs' }));
-        expect(dialog.getAllByRole('listitem').map(item => item.textContent)).toEqual([code(1), code(2)]);
+        expect(listed()).toEqual([code(1), code(2)]);
         expect(within(await dialog.findByLabelText('Receiver')).getAllByRole('option').map(option => option.textContent))
             .toEqual(['Choose a receiver', 'distributor company']);
         await user.click(dialog.getByRole('button', { name: 'Ship' }));
@@ -197,7 +201,7 @@ test.each([[201, 'The shipment is made.'], [202, 'Waiting for ledger']])(
         await user.click(box(3));
         await user.click(shipButton());
         const next = within(await screen.findByRole('dialog', { name: 'Ship 1 pack' }));
-        expect(next.getAllByRole('listitem').map(item => item.textContent)).toEqual([code(3)]);
+        expect(listed()).toEqual([code(3)]);
         expect(next.getByLabelText(/^Note/)).toHaveProperty('value', '');
     });
 
@@ -245,8 +249,8 @@ test('after an outcome for the operator the packs are not offered for a second s
 });
 
 test.each([
-    ['SUSPENDED', /No distributor is approved/],
-    [null, /could not be read from the ledger/],
+    ['SUSPENDED', /not approved by the regulator: distributor company/],
+    [null, /did not answer, or has no record/],
 ])('receivers with the status %s are not offered, and the form says so', async (status, words) => {
     const { user } = await open([pack(1)], 'MANUFACTURER', { 'GET /organisations': { status: 200, json: organisations(status) } });
     await user.click(box(1));
@@ -273,4 +277,156 @@ test('a note that is too long is stopped before sending', async () => {
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Ship' }));
     expect(screen.getByText('Write at most 500 characters.')).toBeDefined();
     expect(server.to(SEND)).toHaveLength(0);
+});
+
+test('a receiver that is no longer approved is not sent, although it was chosen', async () => {
+    const [distributor, ...others] = organisations();
+    const second = { ...distributor, id: 'org-2', name: 'second distributor', mspId: 'SECONDMSP' };
+    const { server, user } = await open([pack(1)], 'MANUFACTURER', {
+        [SEND]: refusal(409, 'ORG_NOT_APPROVED'), 'GET /organisations': { status: 200, json: [distributor, second, ...others] },
+    });
+    await user.click(box(1));
+    await user.click(shipButton());
+    const dialog = within(await screen.findByRole('dialog', { name: 'Ship 1 pack' }));
+    await user.selectOptions(await dialog.findByLabelText('Receiver'), 'SECONDMSP');
+    server.answers['GET /organisations'] = { status: 200, json: [distributor, { ...second, ledgerStatus: 'SUSPENDED' }, ...others] };
+    await user.click(dialog.getByRole('button', { name: 'Ship' }));
+    await dialog.findByText(/not approved by the regulator: second distributor/);
+    expect(dialog.getByLabelText('Receiver')).toHaveProperty('value', '');
+    await user.click(dialog.getByRole('button', { name: 'Ship' }));
+    expect(dialog.getByText('Choose a receiver.')).toBeDefined();
+    expect(server.to(SEND)).toHaveLength(1);
+});
+
+test('a receiver whose status is not known is named, although others can be chosen', async () => {
+    const [distributor, ...others] = organisations();
+    const unknown = { ...distributor, id: 'org-2', name: 'second distributor', mspId: 'SECONDMSP', ledgerStatus: null };
+    const { user } = await open([pack(1)], 'MANUFACTURER', { 'GET /organisations': { status: 200, json: [distributor, unknown, ...others] } });
+    await user.click(box(1));
+    await user.click(shipButton());
+    await screen.findByLabelText('Receiver');
+    expect(screen.getByText(/second distributor/).closest('[role=status]')!.textContent).toMatch(/did not answer, or has no record/);
+});
+
+test('packs can be removed in the window; the focus stays near, and without packs the window closes', async () => {
+    const { user } = await open([pack(1), pack(2), pack(3)]);
+    for (const number of [1, 2, 3]) {
+        await user.click(box(number));
+    }
+    await user.click(shipButton());
+    const remove = (number: number) => screen.getByRole('button', { name: `Remove pack ${code(number)}` });
+    await screen.findByLabelText('Receiver');
+    await user.click(remove(2));
+    expect(listed()).toEqual([code(1), code(3)]);
+    expect(document.activeElement).toBe(remove(3));
+    await user.click(remove(3));
+    expect(document.activeElement).toBe(remove(1));
+    expect(screen.getByRole('dialog', { name: 'Ship 1 pack' })).toBeDefined();
+    await user.click(remove(1));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(count()).toBe('0 of 100 selected');
+});
+
+test('no pack can be removed while the shipment is being sent', async () => {
+    const { user } = await open([pack(1)], 'MANUFACTURER', { [SEND]: () => later<Answer>().promise });
+    await user.click(box(1));
+    await send(user);
+    expect(screen.getByRole('button', { name: /^Remove pack/ }).matches(':disabled')).toBe(true);
+});
+
+test('buttons that remove themselves pass the focus on', async () => {
+    const { user } = await open([pack(1), pack(2, { batchId: 'batch-2', batchNo: 'EX-014' })]);
+    await user.click(box(1));
+    await user.click(screen.getByRole('button', { name: 'Clear' }));
+    const focused = () => document.activeElement === document.body ? 'nothing' : document.activeElement!.textContent;
+    expect(focused()).toContain('0 of 100 selected');
+    await user.click(screen.getByRole('link', { name: /EX-014/ }));
+    await screen.findByText('Only batch EX-014');
+    await waitFor(() => expect(focused()).toContain('Only batch EX-014'));
+    await user.click(screen.getByRole('button', { name: 'Show all batches' }));
+    await waitFor(() => expect(focused()).toContain('To see one batch only'));
+});
+
+test('an unknown state in the address counts as all states', async () => {
+    const { server } = await open([pack(1)], 'MANUFACTURER', {}, '/stock?status=LOST');
+    expect(server.to('GET /units')[0].path).not.toContain('status');
+    expect(screen.getByLabelText('State')).toHaveProperty('value', '');
+});
+
+test('a batch in the address that the API refuses can be taken away', async () => {
+    const { user } = await open([], 'MANUFACTURER', {
+        'GET /units': call => call.path.includes('batch_id') ? refusal(400, 'INVALID_INPUT') : stockOf([pack(1)])(call),
+    }, '/stock?batch_id=x');
+    await screen.findByText('The newest data could not be read');
+    await user.click(screen.getByRole('button', { name: 'Show all batches' }));
+    await screen.findByRole('link', { name: code(1) });
+});
+
+test('"Select all" takes the packs of this page that can be shipped, and knows all, some and none', async () => {
+    const { user } = await open([pack(1), pack(2), pack(3, { pending: true })]);
+    expect([all().checked, all().indeterminate]).toEqual([false, false]);
+    await user.click(box(1));
+    expect([all().checked, all().indeterminate]).toEqual([false, true]);
+    await user.click(all());
+    expect(count()).toBe('2 of 100 selected');
+    expect([all().checked, all().indeterminate]).toEqual([true, false]);
+    expect(box(3).checked).toBe(false);
+    await user.click(all());
+    expect(count()).toBe('0 of 100 selected');
+});
+
+test('"Select all" stops at 100 packs and says so', async () => {
+    const { user } = await open([...Array(160).keys()].map(at => pack(at)));
+    const next = async (first: number) => {
+        await user.click(screen.getByRole('button', { name: 'Next' }));
+        await screen.findByRole('checkbox', { name: new RegExp(code(first)) });
+    };
+    await user.click(box(0));
+    await next(50);
+    await user.click(all());
+    await next(100);
+    await user.click(all());
+    expect(count()).toBe('100 of 100 selected');
+    expect([all().checked, all().indeterminate]).toEqual([false, true]);
+    expect(screen.getByText(/at most 100 packs/)).toBeDefined();
+    // Nothing of the last page is selected and nothing fits.
+    await next(150);
+    expect(all().disabled).toBe(true);
+    expect(document.getElementById(all().getAttribute('aria-describedby')!)!.textContent).toMatch(/at most 100 packs/);
+});
+
+test('"Select all" is off when no pack of the page can be shipped', async () => {
+    await open([pack(1, { recalled: true })]);
+    expect(all().disabled).toBe(true);
+});
+
+test('leaving with selected packs asks first; a filter does not ask, and neither does a finished shipment', async () => {
+    const { user } = await open([pack(1), pack(2)]);
+    await user.click(box(1));
+    await user.selectOptions(screen.getByLabelText('State'), 'REGISTERED');
+    expect(leaving()).toBeNull();
+    await user.click(await screen.findByRole('link', { name: code(1) }));
+    expect(leaving()!.textContent).toMatch(/selected 1 pack.*selection is lost/);
+    await user.click(screen.getByRole('button', { name: 'Stay on this page' }));
+    expect(count()).toBe('1 of 100 selected');
+    await send(user);
+    await screen.findByText('The shipment is made.');
+    await user.click(screen.getByRole('link', { name: 'Shipments' }));
+    await screen.findByRole('heading', { name: 'Shipments' });
+    expect(leaving()).toBeNull();
+});
+
+test('a pack past its expiry date says so and can still be shipped; the last day is good', async () => {
+    await open([pack(1, { expiryDate: '2020-01-01' }), pack(2, { expiryDate: new Date().toISOString().slice(0, 10) })]);
+    expect(rowOf(1).textContent).toContain('Expired');
+    expect(rowOf(2).textContent).not.toContain('Expired');
+    expect(box(1).disabled).toBe(false);
+});
+
+test('an unread status is not called a refusal', async () => {
+    const { user } = await open([pack(1)], 'MANUFACTURER', { 'GET /organisations': { status: 200, json: organisations(null) } });
+    await user.click(box(1));
+    await user.click(shipButton());
+    await screen.findByText('There is no distributor to choose at the moment.');
+    expect(screen.getByRole('dialog').textContent).not.toMatch(/can receive|not approved/);
 });

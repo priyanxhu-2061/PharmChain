@@ -6,11 +6,11 @@ import { Notice } from './Notice';
 
 export interface Column<T> {
     head: string;
+    // In place of the name, which must then be the label of what stands here.
+    headCell?: ReactNode;
     cell: (row: T) => ReactNode;
     // For codes, which are compared letter by letter.
     mono?: boolean;
-    // Only for a screen reader, above a column that explains itself.
-    hideHead?: boolean;
     // Not on a phone, where another column shows the same.
     notOnPhone?: boolean;
 }
@@ -45,9 +45,9 @@ export function DataTable<T>({ label, columns, rowKey, list, empty }: {
                     <table aria-label={label} className="w-full border-collapse">
                         <thead>
                             <tr className="border-b border-line">
-                                {columns.map(({ head, hideHead, notOnPhone }) => (
-                                    <th key={head} scope="col" className={`relative px-4 py-3 text-left text-sm font-medium whitespace-nowrap text-quiet ${notOnPhone ? 'max-sm:hidden' : ''}`}>
-                                        {hideHead ? <span className="sr-only">{head}</span> : head}
+                                {columns.map(({ head, headCell, notOnPhone }) => (
+                                    <th key={head} scope="col" className={`px-4 py-3 text-left text-sm font-medium whitespace-nowrap text-quiet ${notOnPhone ? 'max-sm:hidden' : ''}`}>
+                                        {headCell ?? head}
                                     </th>
                                 ))}
                             </tr>

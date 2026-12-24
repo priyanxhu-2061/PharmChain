@@ -107,3 +107,15 @@ test('a ledger that does not answer can be asked again', async () => {
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(screen.getByText('matches the ledger', { exact: false })).toBeDefined());
 });
+
+test.each([
+    ['the text of a QR code', () => `https://localhost:5173/verify#${btoa(JSON.stringify({ u: CODE })).replaceAll('=', '')}.SIGNATURE`],
+    ['small letters', () => CODE.toLowerCase()],
+])('%s in the address is replaced by the plain code', async (_, text) => {
+    const before = window.history.length;
+    open(`/packs/${encodeURIComponent(text())}`);
+    await screen.findByText('matches the ledger', { exact: false });
+    expect(window.location.pathname).toBe(`/packs/${CODE}`);
+    expect(window.location.href).not.toContain('SIGNATURE');
+    expect(window.history.length).toBe(before);
+});

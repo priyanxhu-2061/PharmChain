@@ -24,6 +24,10 @@ test.each([
     ['too short', CODE.slice(1)],
     ['too long', `${CODE}A`],
     ['a character that no code has', `${CODE.slice(1)}1`],
+    // Their capitals are plain letters.
+    ['a letter without a dot', `ı${CODE.slice(1)}`],
+    ['a sharp s in place of two letters', `${CODE.slice(2)}ß`],
+    ['a long s', `ſ${CODE.slice(1)}`],
     ['another web address', `https://example.com/${CODE}`],
     ['a QR text without its signature', qrText(CODE).split('.')[0]],
     ['a QR text that is not base64', 'https://localhost:5173/verify#ab~c.def'],

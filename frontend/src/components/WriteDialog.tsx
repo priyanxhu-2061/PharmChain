@@ -27,6 +27,8 @@ export function useWriteDialog(write: Write<unknown>, clearForm: () => void, ope
             }
             setOpen(false);
         },
+        // Not possible any more. What became of the last request stays in the page.
+        close: () => setOpen(false),
         // After an outcome that only an operator can settle, once the user has noted it.
         startAnew() {
             write.reset();

@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import type { List } from '../../api/usePage';
 import { type Column, DataTable } from '../../components/DataTable';
@@ -19,6 +19,15 @@ function useBatchNumber(id: string, rows: Pack[] | undefined) {
 }
 
 function Filters({ list: { filters, setFilter }, batchNo }: { list: List<Pack>; batchNo: string | undefined }) {
+    // What chose the batch, or took it away, is gone from the page. The focus goes to what says so.
+    const place = useRef<HTMLDivElement>(null);
+    const before = useRef(filters.batch_id);
+    useEffect(() => {
+        if (before.current !== filters.batch_id && document.activeElement === document.body) {
+            place.current?.focus({ preventScroll: true });
+        }
+        before.current = filters.batch_id;
+    }, [filters.batch_id]);
     return (
         <div className="mb-5 flex flex-wrap items-end gap-x-4 gap-y-3">
             <div className="w-full sm:w-[210px]">
@@ -31,12 +40,12 @@ function Filters({ list: { filters, setFilter }, batchNo }: { list: List<Pack>; 
                     )}
                 </Field>
             </div>
-            {filters.batch_id ? (
+            <div ref={place} tabIndex={-1} className="min-w-0 outline-none">{filters.batch_id ? (
                 <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
                     <p className="min-w-0 wrap-anywhere font-medium">{batchNo ? `Only batch ${batchNo}` : 'Only one batch'}</p>
                     <button type="button" className="btn btn-secondary" onClick={() => setFilter('batch_id', '')}>Show all batches</button>
                 </div>
-            ) : <p className="text-sm text-quiet sm:pb-3">To see one batch only, choose its number in the list.</p>}
+            ) : <p className="text-sm text-quiet sm:pb-3">To see one batch only, choose its number in the list.</p>}</div>
         </div>
     );
 }

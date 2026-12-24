@@ -211,3 +211,75 @@ test('without the names of the organisations their IDs are shown', async () => {
     await open('DISTRIBUTOR', { 'GET /organisations': refusal(503, 'DATABASE_UNAVAILABLE') });
     expect(screen.getByText('MANUFACTURERMSP')).toBeDefined();
 });
+
+const NOT_READ = refusal(503, 'DATABASE_UNAVAILABLE');
+// What the browser does when the user comes back to the window.
+const comeBack = () => act(async () => void window.dispatchEvent(new Event('visibilitychange')));
+
+test.each<[string, Answer]>([['waits', waiting], ['is refused', refusal(409, 'CONFLICT')], ['is for the operator', refusal(409, 'NOT_ON_LEDGER')]])(
+    'when an answer %s and the shipment cannot be read again, nothing is offered until it can', async (_, result) => {
+        const { server, user } = await open('DISTRIBUTOR', { [ACCEPT]: result });
+        server.answers[GET] = NOT_READ;
+        await accept(user);
+        await screen.findAllByText(/newest (data|state).*could not be read/i);
+        if (button('I have noted this')) {
+            await user.click(button('I have noted this')!);
+        } else if (screen.queryByRole('dialog')) {
+            // The window stays, with a button that sends nothing.
+            fireEvent.click(dialog().getByRole('button', { name: 'Accept 2 packs' }));
+            await user.click(button('Close')!);
+        } else {
+            await user.click(button('Look again')!);
+        }
+        await screen.findByText('The newest data could not be read');
+        expect(server.to(ACCEPT)).toHaveLength(1);
+        expect(offered()).toEqual([]);
+        server.answers[GET] = answer();
+        await user.click(button('Try again')!);
+        await waitFor(() => expect(offered()).toEqual(['Accept', 'Reject']));
+    });
+
+test('after a refusal the window can read the shipment again and then send with the same content', async () => {
+    const { server, user } = await open('DISTRIBUTOR', { [REJECT]: refusal(409, 'CONFLICT') });
+    server.answers[GET] = NOT_READ;
+    await reject(user, 'one box was open');
+    server.answers[GET] = answer();
+    await user.click(await dialog().findByRole('button', { name: 'Read again' }));
+    await waitFor(() => expect(dialog().queryByRole('button', { name: 'Read again' })).toBeNull());
+    await user.click(dialog().getByRole('button', { name: 'Reject shipment' }));
+    await waitFor(() => expect(server.to(REJECT)).toHaveLength(2));
+});
+
+test('a background read that fails does not take the window away while the user types', async () => {
+    const { server, user } = await open();
+    await user.click(button('Reject')!);
+    await user.type(dialog().getByLabelText('Reason'), 'one box');
+    server.answers[GET] = NOT_READ;
+    await comeBack();
+    await screen.findByText('The newest data could not be read');
+    expect(dialog().getByLabelText('Reason')).toHaveProperty('value', 'one box');
+});
+
+test('a window whose action became impossible closes for good', async () => {
+    const { server, user } = await open('DISTRIBUTOR', { [ACCEPT]: refusal(409, 'CHANGE_PENDING') });
+    server.answers[GET] = answer({ pending: true });
+    await accept(user);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByText(/earlier change is still waiting/)).toBeDefined();
+    server.answers[GET] = answer();
+    await comeBack();
+    await waitFor(() => expect(offered()).toEqual(['Accept', 'Reject']));
+    expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+test.each<[string, Answer, string]>([['Look again', waiting, 'Look again'], ['I have noted this', refusal(409, 'NOT_ON_LEDGER'), 'I have noted this']])(
+    '"%s" offers nothing on the old data while the shipment is still being read', async (_, result, name) => {
+        const read = later<Answer>();
+        const { server, user } = await open('DISTRIBUTOR', { [ACCEPT]: result });
+        server.answers[GET] = () => read.promise;
+        await accept(user);
+        await user.click(await screen.findByRole('button', { name }));
+        expect(offered()).toEqual([]);
+        await act(async () => read.settle(answer()));
+        await waitFor(() => expect(offered()).toEqual(['Accept', 'Reject']));
+    });

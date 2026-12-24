@@ -7,6 +7,7 @@ import { DataTable } from './DataTable';
 import { Dialog } from './Dialog';
 import { Field } from './Field';
 import { Pager } from './Pager';
+import { useFormErrors } from './useFormErrors';
 import { WaitingForLedger } from './StatusBadge';
 import { WriteResult } from './WriteResult';
 
@@ -133,4 +134,32 @@ test('an unknown outcome after a new sign-in does not ask for another sign-in', 
     const { container } = render(<WriteResult write={write({ state: 'unknown', error })} done=""/>);
     expect(container.textContent).not.toContain('Sign in to go on');
     expect(screen.getByRole('button', { name: 'Ask again' })).toBeDefined();
+});
+
+test('an error goes when its field is changed, and comes back when the form is sent again', async () => {
+    function Form() {
+        const { form, errors, check } = useFormErrors<'name' | 'kind'>();
+        return (
+            <form ref={form} noValidate onSubmit={event => {
+                event.preventDefault();
+                check({ name: 'Enter a name.', kind: 'Choose a kind.' });
+            }}>
+                <Field label="Name" error={errors.name}>{props => <input {...props}/>}</Field>
+                <Field label="Kind" error={errors.kind}>{props => <select {...props}><option>a</option><option>b</option></select>}</Field>
+                <button>Send</button>
+            </form>
+        );
+    }
+    render(<Form/>);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    await user.type(screen.getByLabelText('Name'), 'x');
+    expect(screen.queryByText('Enter a name.')).toBeNull();
+    expect(screen.getByLabelText('Name').getAttribute('aria-invalid')).toBeNull();
+    expect(screen.getByText('Choose a kind.')).toBeDefined();
+    await user.selectOptions(screen.getByLabelText('Kind'), 'b');
+    expect(screen.queryByText('Choose a kind.')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    expect(screen.getByText('Enter a name.')).toBeDefined();
+    expect(document.activeElement).toBe(screen.getByLabelText('Name'));
 });

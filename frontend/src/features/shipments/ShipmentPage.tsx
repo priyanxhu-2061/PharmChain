@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { Link, useParams } from 'react-router';
-import { api, type Schemas } from '../../api/client';
+import { api, ApiError, type Schemas } from '../../api/client';
 import { sentence } from '../../api/errors';
 import { Details } from '../../components/Details';
 import { LeaveWarning, unsettled } from '../../components/LeaveWarning';
@@ -12,7 +12,7 @@ import { When } from '../../components/When';
 import { useSession } from '../../session/useSession';
 import { useOrganisationName } from '../organisations/useOrganisations';
 import { PackLink } from '../packs/PackLink';
-import { ACTIONS, type Action, ActionDialog, useDecision } from './decisions';
+import { ACTIONS, type Action, ActionDialog, isNewerThanAnswers, tick, useDecision } from './decisions';
 import { ShipmentState } from './ShipmentState';
 
 type Shipment = Schemas['ShipmentDetailOut'];
@@ -56,23 +56,30 @@ function ShipmentDetails({ shipment }: { shipment: Shipment }) {
 
 function OneShipment({ id }: { id: string }) {
     const { user } = useSession();
-    const { data: shipment, error, isFetching, refetch } = useQuery({
+    const { data, error, isFetching, refetch } = useQuery({
         queryKey: ['/shipments', id],
-        queryFn: async ({ signal }) => (await api<Shipment>('GET', `/shipments/${encodeURIComponent(id)}`, { signal })).data,
+        queryFn: async ({ signal }) => {
+            const begun = tick();
+            return { begun, shipment: (await api<Shipment>('GET', `/shipments/${encodeURIComponent(id)}`, { signal })).data };
+        },
     });
+    const shipment = data?.shipment;
     const decisions: Record<Action, ReturnType<typeof useDecision>> = {
         accept: useDecision(id, 'accept'), reject: useDecision(id, 'reject'), cancel: useDecision(id, 'cancel'),
     };
     const writes = Object.values(decisions).map(({ write }) => write);
 
-    // Also not after an answer, until the shipment has been read again: what is on screen is older.
-    const answered = writes.some(({ state }) => state === 'committed' || state === 'pending');
-    const mayDecide = (action: Action) => !!shipment && !error && !answered && shipment.status === 'OPEN' && !shipment.pending
+    // Until it has been read again after an answer, what is on screen is older than that answer.
+    const fresh = !!data && isNewerThanAnswers(id, data.begun);
+    // As the shipment was last read. A read that failed says nothing, unless the shipment is gone.
+    const gone = error instanceof ApiError && error.status === 404;
+    const possible = (action: Action) => !!shipment && !gone && shipment.status === 'OPEN' && !shipment.pending
         && user.mspId === (action === 'cancel' ? shipment.fromMsp : shipment.toMsp)
         // The outcome of another decision is open. Nobody may accept and reject at once.
         && ACTIONS.every(other => other === action || !['sending', 'unknown'].includes(decisions[other].write.state));
-    const offered = ACTIONS.filter(mayDecide);
-    const waiting = !!shipment?.pending || writes.some(({ state }) => state === 'pending');
+    const offered = fresh ? ACTIONS.filter(possible) : [];
+    const waiting = !!shipment?.pending || (!fresh && writes.some(({ state }) => state === 'pending'));
+    const reading = { fresh, failed: !!error && !isFetching, again: () => void refetch() };
 
     // The button that had the focus goes with the last decision.
     const top = useRef<HTMLDivElement>(null);
@@ -122,7 +129,7 @@ function OneShipment({ id }: { id: string }) {
                 </div>
             )}
             {ACTIONS.map(action => decisions[action].write.state !== 'pending' && (
-                <ActionDialog key={action} decision={decisions[action]} packs={shipment?.unitCodes.length ?? 0} possible={mayDecide(action)}/>
+                <ActionDialog key={action} decision={decisions[action]} packs={shipment?.unitCodes.length ?? 0} possible={possible(action)} reading={reading}/>
             ))}
             {shipment ? <ShipmentDetails shipment={shipment}/> : isFetching && <Loading/>}
         </>

@@ -10,9 +10,10 @@ import { useOrganisationName } from '../organisations/useOrganisations';
 import { ShipmentState } from './ShipmentState';
 
 type Shipment = Schemas['ShipmentOut'];
+const DIRECTIONS: Record<string, string> = { in: 'Incoming', out: 'Outgoing' };
 
 function ShipmentList({ filters, empty }: { filters: Record<string, string>; empty: string }) {
-    const list = usePage<Shipment>('/shipments', filters);
+    const list = usePage<Shipment>('/shipments', filters, { direction: Object.keys(DIRECTIONS) });
     const nameOf = useOrganisationName();
     const { direction } = list.filters;
     const from: Column<Shipment> = { head: 'From', cell: ({ fromMsp }) => nameOf(fromMsp) };
@@ -40,7 +41,7 @@ function ShipmentList({ filters, empty }: { filters: Record<string, string>; emp
 function Directions({ now }: { now: string }) {
     return (
         <nav aria-label="Direction of the shipments" className="mb-5 flex gap-1 border-b border-line">
-            {[['in', 'Incoming'], ['out', 'Outgoing']].map(([direction, name]) => (
+            {Object.entries(DIRECTIONS).map(([direction, name]) => (
                 <Link key={direction} to={`/shipments?direction=${direction}`} aria-current={direction === now ? 'page' : undefined}
                     className={`-mb-px flex min-h-11 items-center border-b-[3px] px-4 font-medium ${direction === now ? 'border-action text-action-dark' : 'border-transparent text-menu hover:bg-chosen'}`}>
                     {name}
@@ -54,7 +55,8 @@ function OwnShipments() {
     const { user } = useSession();
     // Nobody can ship to a manufacturer.
     const usual = user.role === 'MANUFACTURER' ? 'out' : 'in';
-    const direction = useSearchParams()[0].get('direction') ?? usual;
+    const wanted = useSearchParams()[0].get('direction') ?? '';
+    const direction = Object.hasOwn(DIRECTIONS, wanted) ? wanted : usual;
     return (
         <>
             <Directions now={direction}/>

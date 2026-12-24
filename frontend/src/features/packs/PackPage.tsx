@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Link, useParams } from 'react-router';
+import { Link, Navigate, useParams } from 'react-router';
 import { api, type Schemas } from '../../api/client';
 import { sentence } from '../../api/errors';
 import { readUnitCode } from '../../api/unitCode';
@@ -51,7 +51,12 @@ function PackHistory({ code }: { code: string }) {
 }
 
 export function PackPage() {
-    const code = readUnitCode(useParams().code ?? '');
+    const { code: inAddress = '' } = useParams();
+    const code = readUnitCode(inAddress);
+    if (code && code !== inAddress) {
+        // The rest of a QR text, its signature included, must not stay in the address.
+        return <Navigate to={`/packs/${code}`} replace/>;
+    }
     return (
         <>
             <PageTitle title="Pack history">

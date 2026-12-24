@@ -59,3 +59,10 @@ test('no shipments', async () => {
     await open('PHARMACY', []);
     await screen.findByText('No shipments to your organisation yet.');
 });
+
+test('an unknown direction in the address counts as the usual one', async () => {
+    const { server } = await open('PHARMACY', [shipment()], '/shipments?direction=up');
+    await screen.findByRole('table');
+    expect(direction(server)).toBe('in');
+    expect(tab('Incoming').getAttribute('aria-current')).toBe('page');
+});

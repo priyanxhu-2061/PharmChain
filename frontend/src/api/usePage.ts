@@ -22,12 +22,16 @@ export interface List<T> {
     goTo(page: number): void;
 }
 
-// "filters" names each filter as the API does, with its value when the URL has none.
-export function usePage<T>(path: string, filters: Record<string, string> = {}): List<T> {
+// "filters" names each filter as the API does, with its value when the URL has none. "known" lists
+// the values of a filter that has only some: any other in the URL counts as none.
+export function usePage<T>(path: string, filters: Record<string, string> = {}, known: Record<string, readonly string[]> = {}): List<T> {
     const [params, setParams] = useSearchParams();
     const inUrl = params.get('page') ?? '';
     const page = /^[1-9]\d{0,5}$/.test(inUrl) && Number(inUrl) <= LAST_PAGE ? Number(inUrl) : 1;
-    const values = Object.fromEntries(Object.entries(filters).map(([name, usual]) => [name, params.get(name) ?? usual]));
+    const values = Object.fromEntries(Object.entries(filters).map(([name, usual]) => {
+        const value = params.get(name);
+        return [name, value === null || (known[name] && !known[name].includes(value)) ? usual : value];
+    }));
 
     const query = new URLSearchParams();
     for (const [name, value] of Object.entries(values)) {

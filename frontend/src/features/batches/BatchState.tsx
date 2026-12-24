@@ -1,6 +1,7 @@
 import { CircleCheck, TriangleAlert } from 'lucide-react';
 import type { Schemas } from '../../api/client';
 import { StatusBadge, WaitingForLedger } from '../../components/StatusBadge';
+import { isExpired } from './expiry';
 
 export type Batch = Schemas['BatchOut'];
 
@@ -31,8 +32,7 @@ export function whyNoPacks({ status, pending, recallStatus, expiryDate }: Batch)
     if (pending) {
         return 'A change of this batch is waiting for the ledger. Packs can be made once it is settled.';
     }
-    // As the contract counts: in UTC, and the expiry date itself is still allowed.
-    if (new Date().toISOString().slice(0, 10) > expiryDate) {
+    if (isExpired(expiryDate)) {
         return 'This batch has expired, so no more packs can be made.';
     }
     return null;

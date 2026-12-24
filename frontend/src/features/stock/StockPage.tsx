@@ -2,7 +2,7 @@ import { usePage } from '../../api/usePage';
 import { PageTitle } from '../../components/PageTitle';
 import { useSession } from '../../session/useSession';
 import { useOrganisationName } from '../organisations/useOrganisations';
-import type { Pack } from '../packs/PackState';
+import { PACK_STATES, type Pack } from '../packs/PackState';
 import { ROUTES } from '../shipments/routes';
 import { ShippingStock } from './ShippingStock';
 import { StockList } from './StockList';
@@ -16,7 +16,7 @@ function AllStock({ list }: { list: ReturnType<typeof usePage<Pack>> }) {
 export function StockPage() {
     const { user } = useSession();
     // Named as the API names them.
-    const list = usePage<Pack>('/units', { status: '', batch_id: '' });
+    const list = usePage<Pack>('/units', { status: '', batch_id: '' }, { status: Object.keys(PACK_STATES) });
     const route = ROUTES[user.role];
     if (route) {
         return <ShippingStock list={list} holds={route.holds}/>;
