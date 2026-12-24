@@ -1,6 +1,6 @@
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useBlocker } from 'react-router';
-import type { Write } from '../api/useWrite';
+import { operatorDecides, type Write } from '../api/useWrite';
 import { Dialog } from './Dialog';
 
 // What leaving the page would lose, for the user.
@@ -8,7 +8,11 @@ export type LeaveReason = string;
 
 // The key of a write lives in the page. Once the page is gone, nobody can ask what became of it.
 export function unsettled(...writes: Write<unknown>[]): LeaveReason | null {
-    if (writes.some(({ state }) => state === 'unknown')) {
+    const unknown = writes.filter(({ state }) => state === 'unknown');
+    if (unknown.some(({ error }) => operatorDecides(error))) {
+        return 'An operator of MediShield must check your last request, and only this page says so. Tell the operator before you leave, and do not enter it a second time.';
+    }
+    if (unknown.length) {
         return 'Nobody knows yet whether your last request was done. If you leave, this page can no longer ask. Look in the lists before you enter it again.';
     }
     if (writes.some(({ state }) => state === 'sending')) {
@@ -35,10 +39,15 @@ export function LeaveWarning({ reason }: { reason: LeaveReason | null }) {
         return () => window.removeEventListener('beforeunload', ask);
     }, [reason]);
 
-    // Settled while the question was open: stay, so that the user sees the outcome.
-    useEffect(() => {
-        if (reason === null && state === 'blocked') {
-            reset();
+    // Something was settled while the question was open. Stay, so that the user sees the outcome, and
+    // "Leave" never answers another question than the one that was read. Before the browser paints.
+    const last = useRef(reason);
+    useLayoutEffect(() => {
+        if (last.current !== reason) {
+            last.current = reason;
+            if (state === 'blocked') {
+                reset();
+            }
         }
     }, [reason, state, reset]);
 

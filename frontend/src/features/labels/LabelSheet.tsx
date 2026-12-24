@@ -17,7 +17,7 @@ function Label({ label: { unitCode, qrText, scratchCode }, medicine, batch, conf
         <li className="label">
             <div className="flex gap-[3mm]">
                 <div className="shrink-0">
-                    {qrSvg(qrText)}
+                    {qrSvg(qrText, `QR code of pack ${unitCode}`)}
                     {!confirmed && <p className="mt-[1mm] w-[34mm] border-2 text-center text-[11.5px] leading-[1.15] font-semibold">NOT CONFIRMED, <span className="whitespace-nowrap">DO NOT USE</span></p>}
                 </div>
                 <div className="min-w-0">

@@ -9,20 +9,25 @@ const SIGNED_IN_ANEW = 'Your sign-in had ended or changed.';
 interface Props {
     write: Write<unknown>;
     done: string;
+    // The form is on screen, and its own button sends again: "Send again" would send what the form
+    // held before.
+    inForm?: boolean;
+    // After an outcome for the operator, when the user has noted it. Without it the result is cleared.
+    onNoted?: () => void;
 }
 
 // What became of a write, for every form alike. "done" says what is now true.
-export function WriteResult({ write, done }: Props) {
+export function WriteResult(props: Props) {
     // On a phone the end of a long form is often below what can be seen.
     const place = useRef<HTMLDivElement>(null);
-    const { state, error } = write;
+    const { state, error } = props.write;
     useEffect(() => {
         place.current?.scrollIntoView({ block: 'nearest' });
     }, [state, error]);
-    return state === 'idle' || state === 'sending' ? null : <div ref={place}><Outcome write={write} done={done}/></div>;
+    return state === 'idle' || state === 'sending' ? null : <div ref={place}><Outcome {...props}/></div>;
 }
 
-function Outcome({ write: { state, error, perhapsDone, retry }, done }: Props) {
+function Outcome({ write: { state, error, perhapsDone, retry, reset }, done, inForm, onNoted = reset }: Props) {
     switch (state) {
         case 'committed':
             return <Notice tone="success" title={done}/>;
@@ -41,14 +46,17 @@ function Outcome({ write: { state, error, perhapsDone, retry }, done }: Props) {
                 );
             }
             return (
-                <Notice tone="error" title="Not done" action={canSendAgain(error) ? { label: 'Send again', run: retry } : undefined}>
-                    {canSendAgain(error) ? `${SIGNED_IN_ANEW} Once you are signed in, send this again.` : sentence(error)}
+                <Notice tone="error" title="Not done" action={canSendAgain(error) && !inForm ? { label: 'Send again', run: retry } : undefined}>
+                    {canSendAgain(error) ? `${SIGNED_IN_ANEW} Once you are signed in, ${inForm ? 'use the button of the form again' : 'send this again'}.` : sentence(error)}
                 </Notice>
             );
         case 'unknown':
-            // The server would repeat this answer for ever, so there is nothing to ask it.
+            // The server would repeat this answer for ever, so there is nothing to ask it. The notice
+            // goes only when the user says so.
             if (operatorDecides(error)) {
-                return <Notice tone="warning" title="Outcome not known">{sentence(error)}</Notice>;
+                return (
+                    <Notice tone="warning" title="Outcome not known" action={{ label: 'I have noted this', run: onNoted }}>{sentence(error)}</Notice>
+                );
             }
             return (
                 <Notice tone="warning" title="Outcome not known" action={{ label: 'Ask again', run: retry }}>

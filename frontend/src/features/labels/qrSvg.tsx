@@ -4,7 +4,8 @@ import qrcode from 'qrcode-generator';
 const QUIET = 4;
 
 // The QR code of a text as one path, each run of dark modules as one bar. Error correction M.
-export function qrSvg(text: string) {
+// "name" is what a screen reader says: never the text, which belongs in the code only.
+export function qrSvg(text: string, name: string) {
     const code = qrcode(0, 'M');
     code.addData(text, 'Byte');
     code.make();
@@ -23,7 +24,7 @@ export function qrSvg(text: string) {
     }
     const size = count + 2 * QUIET;
     return (
-        <svg viewBox={`0 0 ${size} ${size}`} shapeRendering="crispEdges" role="img" aria-label="QR code" className="label-qr">
+        <svg viewBox={`0 0 ${size} ${size}`} shapeRendering="crispEdges" role="img" aria-label={name} className="label-qr">
             <path d={path}/>
         </svg>
     );

@@ -31,6 +31,10 @@ async function make(user: User, count: string) {
     await user.type(dialog.getByLabelText('Number of packs'), count);
     await user.click(dialog.getByRole('button', { name: 'Make packs' }));
 }
+async function sayPrinted(user: User) {
+    await user.click(screen.getByRole('button', { name: 'I have printed them' }));
+    await user.click(screen.getByRole('button', { name: 'Yes, all are printed' }));
+}
 const keys = (server: Server) => server.to(UNITS).map(({ headers }) => headers.get('Idempotency-Key'));
 const warning = () => screen.queryByRole('dialog', { name: 'Leave this page?' });
 // What a browser does before a page is closed or reloaded: true if it would ask.
@@ -53,6 +57,15 @@ test('new packs show their labels once, and nothing is asked after they are prin
     expect(asksBeforeClosing()).toBe(true);
 
     await user.click(screen.getByRole('button', { name: 'I have printed them' }));
+    // One wrong click must not cost the labels.
+    const question = within(screen.getByRole('dialog', { name: 'Are all labels printed?' }));
+    expect(question.getByText(/never shown again/)).toBeDefined();
+    expect(document.activeElement).toBe(question.getByRole('button', { name: 'Not yet' }));
+    await user.click(question.getByRole('button', { name: 'Not yet' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText(SCRATCH)).toBeDefined();
+    expect(asksBeforeClosing()).toBe(true);
+    await sayPrinted(user);
     await screen.findByRole('heading', { name: 'Batch DEMO-001' });
     expect(document.body.innerHTML).not.toContain('SCR');
     expect(asksBeforeClosing()).toBe(false);
@@ -169,7 +182,7 @@ test('closing the window keeps an unclear outcome on the page, with its warning'
     await user.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.getByRole('button', { name: 'Ask again' })).toBeDefined();
     await user.click(screen.getByRole('link', { name: 'Batches' }));
-    expect(warning()!.textContent).toMatch(/Nobody knows yet/);
+    expect(warning()!.textContent).toMatch(/Nobody knows yet.*scratch codes/);
 });
 
 test('an answer that comes while the question is open keeps the user on the page', async () => {
@@ -177,7 +190,7 @@ test('an answer that comes while the question is open keeps the user on the page
     const { server, user } = await open({ [UNITS]: () => answer.promise });
     await make(user, '2');
     await user.click(screen.getByRole('link', { name: 'Batches', hidden: true }));
-    expect(warning()!.textContent).toMatch(/still being sent/);
+    expect(warning()!.textContent).toMatch(/still being sent.*scratch codes/);
     await act(async () => answer.settle(refusal(409, 'RECALLED')));
     expect(warning()).toBeNull();
     expect(screen.getByText('Not done')).toBeDefined();
@@ -189,6 +202,68 @@ test('an answer that comes while the question is open keeps the user on the page
     expect(warning()).toBeNull();
 });
 
+test('a question about leaving is closed when its reason changes, so that "Leave" answers no other question', async () => {
+    const answer = later<Answer>();
+    const { user } = await open({ [UNITS]: () => answer.promise });
+    await make(user, '2');
+    await user.click(screen.getByRole('link', { name: 'Batches', hidden: true }));
+    expect(warning()).not.toBeNull();
+    await act(async () => answer.settle({ status: 201, json: group(2) }));
+    expect(screen.getByText(SCRATCH)).toBeDefined();
+    expect(warning()).toBeNull();
+    await user.click(screen.getByRole('link', { name: 'Batches' }));
+    expect(warning()!.textContent).toMatch(/labels are not marked as printed/);
+});
+
+test.each([['an ended session', signedOut], ['a changed session', refusal(403, 'CSRF_FAILED')]])(
+    'after %s the number in the form is sent, not the one from before', async (_, answer) => {
+        const { server, user } = await open({ [UNITS]: answer, 'POST /auth/login': person('MANUFACTURER') });
+        await make(user, '20');
+        await screen.findByText('Not done');
+        if (answer === signedOut) {
+            await user.type(await screen.findByLabelText('Password'), 'a password');
+            await user.click(screen.getByRole('button', { name: 'Sign in' }));
+        }
+        const dialog = within(screen.getByRole('dialog', { name: 'Make packs' }));
+        // It would send 20 whatever the field says.
+        expect(dialog.queryByRole('button', { name: 'Send again' })).toBeNull();
+        // Unchanged content keeps its key.
+        await user.click(dialog.getByRole('button', { name: 'Make packs' }));
+        const [first, unchanged] = keys(server);
+        expect(unchanged).toBe(first);
+        if (answer === signedOut) {
+            await user.type(await screen.findByLabelText('Password'), 'a password');
+            await user.click(screen.getByRole('button', { name: 'Sign in' }));
+        }
+        server.answers[UNITS] = { status: 201, json: group(2) };
+        await user.clear(dialog.getByLabelText('Number of packs'));
+        await user.type(dialog.getByLabelText('Number of packs'), '2');
+        await user.click(dialog.getByRole('button', { name: 'Make packs' }));
+        await screen.findByText(SCRATCH);
+        expect(server.to(UNITS).map(({ body }) => (body as { count: number }).count)).toEqual([20, 20, 2]);
+    });
+
+test('packs that an operator must check: the notice stays until it is noted, then the same number is a new request', async () => {
+    const { server, user } = await open({ [UNITS]: refusal(409, 'NOT_ON_LEDGER') });
+    await make(user, '2');
+    await screen.findByText(/tell the operator/);
+    await user.click(screen.getByRole('button', { name: 'I have noted this' }));
+    expect(screen.queryByText('Outcome not known')).toBeNull();
+    expect(asksBeforeClosing()).toBe(false);
+    server.answers[UNITS] = { status: 201, json: group(2) };
+    await make(user, '2');
+    await screen.findByText(SCRATCH);
+    const [first, second] = keys(server);
+    expect(second).not.toBe(first);
+});
+
+test('a batch whose medicine is not in the list says so', async () => {
+    window.history.replaceState(null, '', '/batches/batch-1');
+    fakeApi({ 'GET /auth/me': person('REGULATOR'), 'GET /batches/batch-1': { status: 200, json: batch() }, 'GET /medicines': { status: 200, json: [] } });
+    render(<App client={createQueryClient()}/>);
+    await screen.findByText(/medicine of this batch is not in the list/);
+});
+
 test('202: every label is marked, and the next set of the same size gets its own key', async () => {
     const pending = { status: 202, json: group(2, { status: 'PENDING', message: 'not yet' }) };
     const { server, user } = await open({ [UNITS]: pending });
@@ -197,7 +272,7 @@ test('202: every label is marked, and the next set of the same size gets its own
     for (const label of screen.getAllByRole('listitem')) {
         expect(label.textContent).toContain('NOT CONFIRMED, DO NOT USE');
     }
-    await user.click(screen.getByRole('button', { name: 'I have printed them' }));
+    await sayPrinted(user);
     await make(user, '2');
     await screen.findByText(SCRATCH);
     const [first, second] = keys(server);

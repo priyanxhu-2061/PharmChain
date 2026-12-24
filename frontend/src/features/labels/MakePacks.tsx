@@ -2,21 +2,20 @@ import { PackagePlus } from 'lucide-react';
 import { useId, useState } from 'react';
 import { api, type Schemas } from '../../api/client';
 import { useRefreshAfter } from '../../api/useRefreshAfter';
-import { useWrite } from '../../api/useWrite';
-import { Dialog } from '../../components/Dialog';
+import { operatorDecides, useWrite } from '../../api/useWrite';
 import { Field } from '../../components/Field';
 import { LeaveWarning, unsettled } from '../../components/LeaveWarning';
 import { Notice } from '../../components/Notice';
 import { PageTitle } from '../../components/PageTitle';
 import { useFormErrors } from '../../components/useFormErrors';
-import { useWriteDialog } from '../../components/useWriteDialog';
-import { WriteResult } from '../../components/WriteResult';
+import { useWriteDialog, WriteDialog } from '../../components/WriteDialog';
 import { BatchDetails } from '../batches/BatchDetails';
 import { type Batch, whyNoPacks } from '../batches/BatchState';
 import type { Medicine } from '../medicines/useAllMedicines';
 import { LabelsView } from './LabelsView';
 
 const UNPRINTED = 'The labels are not marked as printed. If you leave this page, they are lost: their scratch codes are never shown again, and you must make new packs.';
+const CODES_LOST = 'The answer to it holds the scratch codes of the new packs. They would be lost, and you would have to make new packs.';
 type Group = Schemas['UnitGroupOut'];
 
 function CountForm({ count, onChange, sending, onSend }: { count: string; onChange: (count: string) => void; sending: boolean; onSend: () => void }) {
@@ -68,13 +67,15 @@ export function MakePacks({ batch, medicine, again, askAtOnce, onReload, onFinis
     useRefreshAfter(write);
     const reason = whyNoPacks(batch);
     const reasonId = useId();
-    const dialog = useWriteDialog(write, () => undefined, askAtOnce && !reason);
+    // Also after an outcome for the operator: the next packs, even as many, need a key of their own.
+    const dialog = useWriteDialog(write, () => onFinished(false), askAtOnce && !reason);
     const { state, data: group } = write;
-    const result = <WriteResult write={write} done=""/>;
+    const open = unsettled(write);
+    const leaving = group?.labels ? UNPRINTED : open && !operatorDecides(write.error) ? `${open} ${CODES_LOST}` : open;
 
     return (
         <>
-            <LeaveWarning reason={group?.labels ? UNPRINTED : unsettled(write)}/>
+            <LeaveWarning reason={leaving}/>
             {group?.labels ? (
                 <LabelsView labels={group.labels} confirmed={state === 'committed'} batch={batch} medicine={medicine} onPrinted={() => onFinished(false)}/>
             ) : (
@@ -89,20 +90,13 @@ export function MakePacks({ batch, medicine, again, askAtOnce, onReload, onFinis
                     </PageTitle>
                     {reason && <p id={reasonId} className="mb-5">{reason}</p>}
                     {group && <LostLabels group={group} onMakeNew={() => onFinished(true)} onClose={() => onFinished(false)}/>}
-                    {!dialog.shown && !group && <div className="mb-5 empty:hidden">{result}</div>}
+                    {!group && (
+                        <WriteDialog title="Make packs" write={write} dialog={dialog} done="">
+                            <CountForm count={count} onChange={setCount} sending={state === 'sending'} onSend={() => write.submit({ count: Number(count) })}/>
+                        </WriteDialog>
+                    )}
                     <BatchDetails batch={batch} medicine={medicine} onReload={onReload}/>
                 </>
-            )}
-            {dialog.shown && (
-                <Dialog title="Make packs" onClose={dialog.hide}>
-                    {/* No form while the outcome is not known: another number would make a second set. */}
-                    {state === 'unknown' ? result : (
-                        <>
-                            <CountForm count={count} onChange={setCount} sending={state === 'sending'} onSend={() => write.submit({ count: Number(count) })}/>
-                            <div className="mt-4 empty:hidden">{result}</div>
-                        </>
-                    )}
-                </Dialog>
             )}
         </>
     );

@@ -48,7 +48,7 @@ export function BatchPage() {
             <PageTitle title="Batch"/>
             {batches.isFetching || medicines.isFetching ? <Loading/> : (
                 <Notice tone="error" title="This batch could not be read" action={{ label: 'Try again', run: reload }}>
-                    {sentence(error)} <Link to="/batches" className="font-medium text-action-dark underline">All batches</Link>
+                    {error ? sentence(error) : 'The medicine of this batch is not in the list of medicines.'} <Link to="/batches" className="font-medium text-action-dark underline">All batches</Link>
                 </Notice>
             )}
         </>

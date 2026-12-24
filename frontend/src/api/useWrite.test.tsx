@@ -159,6 +159,21 @@ test('two unknown outcomes keep their own keys, and retry repeats the latest', a
     expect(form.bodies()).toEqual(['A', 'B', 'B', 'A']);
 });
 
+test('a value taken after a lost answer is most likely our own, but no longer once that attempt is done', async () => {
+    const server = fakeApi({ 'POST /sales': noConnection });
+    const { result } = renderHook(() => useWrite(() => api('POST', '/sales')));
+    const send = () => act(async () => result.current.submit('A', 'A'));
+    await send();
+    server.answers['POST /sales'] = refusal(409, 'ALREADY_USED');
+    await send();
+    expect(result.current.perhapsDone).toBe(true);
+    server.answers['POST /sales'] = DONE;
+    await send();
+    server.answers['POST /sales'] = refusal(409, 'ALREADY_USED');
+    await send();
+    expect(result.current).toMatchObject({ state: 'refused', perhapsDone: false });
+});
+
 test('a write without content has a key too', async () => {
     const server = fakeApi({ 'POST /sales': noConnection });
     const { result } = renderHook(() => useWrite(key => api('POST', '/sales', { key })));

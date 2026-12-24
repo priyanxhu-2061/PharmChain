@@ -125,7 +125,7 @@ test.each([['NOT_ON_LEDGER', 409], ['OPERATOR_CHECK_NEEDED', 500]])(
         const { container } = render(<WriteResult write={write({ state: 'unknown', error: new ApiError(status, code, '') })} done=""/>);
         expect(container.textContent).toMatch(/^Outcome not known.*tell the operator/);
         expect(container.textContent).not.toMatch(/ask again/i);
-        expect(screen.queryByRole('button')).toBeNull();
+        expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual(['I have noted this']);
     });
 
 test('an unknown outcome after a new sign-in does not ask for another sign-in', () => {

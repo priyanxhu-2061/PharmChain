@@ -69,6 +69,7 @@ export function useWrite<T>(send: (key: string) => Promise<Answer<T>>): Write<T>
                 keep(true);
             } else {
                 unsettled.current.delete(now.content);
+                lost.current.delete(now.unique ?? '');
             }
             setResult({ state: pending ? 'pending' : 'committed', data });
         } catch (error) {

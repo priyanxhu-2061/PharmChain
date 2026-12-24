@@ -22,7 +22,7 @@ test('a text as long as that of a label can be read back, with the empty border 
     const start = 'https://localhost:5173/verify#';
     // Base64url, as in a real label: small letters force the byte mode.
     const text = start + Array.from({ length: 264 - start.length }, (_, at) => 'abcXYZ019-_.'[(at * 7) % 12]).join('');
-    const { container } = render(qrSvg(text));
+    const { container } = render(qrSvg(text, 'QR code'));
     const svg = container.querySelector('svg')!;
     const { image, wide, size } = pixels(svg);
     expect(text).toHaveLength(264);

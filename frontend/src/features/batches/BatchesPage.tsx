@@ -6,13 +6,11 @@ import { type List, usePage } from '../../api/usePage';
 import { useRefreshAfter } from '../../api/useRefreshAfter';
 import { useWrite } from '../../api/useWrite';
 import { DataTable } from '../../components/DataTable';
-import { Dialog } from '../../components/Dialog';
 import { Field } from '../../components/Field';
 import { LeaveWarning, unsettled } from '../../components/LeaveWarning';
 import { PageTitle } from '../../components/PageTitle';
 import { Pager } from '../../components/Pager';
-import { useWriteDialog } from '../../components/useWriteDialog';
-import { WriteResult } from '../../components/WriteResult';
+import { useWriteDialog, WriteDialog } from '../../components/WriteDialog';
 import { useSession } from '../../session/useSession';
 import { BatchForm, EMPTY } from './BatchForm';
 import { type Batch, BatchState } from './BatchState';
@@ -62,20 +60,15 @@ function OwnBatches({ list }: { list: List<Batch> }) {
     const write = useWrite<Batch>(key => api('POST', '/batches', { body: form, key }));
     useRefreshAfter(write);
     const dialog = useWriteDialog(write, () => setForm(EMPTY));
-    const result = <WriteResult write={write} done="The batch is registered."/>;
     return (
         <>
             <PageTitle title="Batches">
                 <button type="button" className="btn" onClick={dialog.show}><Plus size={20} aria-hidden/>Register batch</button>
             </PageTitle>
-            {!dialog.shown && <div className="mb-5 empty:hidden">{result}</div>}
+            <WriteDialog title="Register batch" write={write} dialog={dialog} done="The batch is registered.">
+                <BatchForm form={form} onChange={setForm} sending={write.state === 'sending'} onSend={() => write.submit(form)}/>
+            </WriteDialog>
             <BatchList list={list}/>
-            {dialog.shown && (
-                <Dialog title="Register batch" onClose={dialog.hide}>
-                    <BatchForm form={form} onChange={setForm} sending={write.state === 'sending'} onSend={() => write.submit(form)}/>
-                    <div className="mt-4 empty:hidden">{result}</div>
-                </Dialog>
-            )}
             <LeaveWarning reason={unsettled(write)}/>
         </>
     );

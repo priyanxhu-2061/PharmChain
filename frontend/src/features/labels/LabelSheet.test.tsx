@@ -22,7 +22,7 @@ test('a label shows all that is on the drawing', () => {
     // The signed part is in the QR code only.
     expect(text).not.toContain('payload');
     expect(text).not.toContain('NOT CONFIRMED');
-    expect(screen.getByRole('img', { name: 'QR code' })).toBeDefined();
+    expect(screen.getByRole('img').getAttribute('aria-label')).toBe(`QR code of pack ${label.unitCode}`);
 });
 
 test('every label of unconfirmed packs says so', () => {

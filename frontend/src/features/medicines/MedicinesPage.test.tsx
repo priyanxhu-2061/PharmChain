@@ -64,6 +64,8 @@ test('a code that is taken after a lost answer was most likely added by the firs
     await add(user);
     const dialog = within(screen.getByRole('dialog'));
     await dialog.findByText('Outcome not known');
+    // What "Ask again" sends must not differ from what is on screen.
+    expect(dialog.queryByLabelText('Code')).toBeNull();
     server.answers['POST /medicines'] = refusal(409, 'ALREADY_USED');
     await user.click(dialog.getByRole('button', { name: 'Ask again' }));
     await dialog.findByText('This exists already');

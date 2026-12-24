@@ -1,10 +1,10 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test } from 'vitest';
 import { App } from '../../App';
 import { createQueryClient } from '../../api/queryClient';
 import { batch, medicine } from '../../test/catalogue';
-import { fakeApi, person, refusal } from '../../test/fakeApi';
+import { fakeApi, later, noConnection, person, refusal } from '../../test/fakeApi';
 
 async function open(answers: Parameters<typeof fakeApi>[0] = {}, role = 'MANUFACTURER', url = '/batches') {
     window.history.replaceState(null, '', url);
@@ -63,6 +63,49 @@ test('a batch is sent with its dates as written and a key, and 202 is neither do
     const [sent] = server.to('POST /batches');
     expect(sent.body).toEqual({ medicineId: 'medicine-1', batchNo: 'B-1', manufactureDate: '2026-01-01', expiryDate: '2028-01-01' });
     expect(sent.headers.get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/);
+});
+
+test('while the outcome is unknown there is no form, so that "Ask again" cannot differ from what is on screen', async () => {
+    const { server, user } = await open({ 'POST /batches': noConnection });
+    await fill(user, '2026-01-01', '2028-01-01');
+    await screen.findByText('Outcome not known');
+    expect(screen.queryByLabelText('Expiry date')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Register' })).toBeNull();
+    // Closed and opened again it is the same.
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.getByRole('button', { name: 'Ask again' })).toBeDefined();
+    await user.click(screen.getByRole('button', { name: 'Register batch' }));
+    expect(screen.queryByLabelText('Expiry date')).toBeNull();
+    server.answers['POST /batches'] = { status: 201, json: batch() };
+    await user.click(screen.getByRole('button', { name: 'Ask again' }));
+    await screen.findByText('The batch is registered.');
+    const [first, second] = server.to('POST /batches');
+    expect(second.body).toEqual(first.body);
+    expect(second.headers.get('Idempotency-Key')).toBe(first.headers.get('Idempotency-Key'));
+});
+
+test('nothing can be typed while a batch is being sent', async () => {
+    const answer = later<{ status: number; json: unknown }>();
+    const { user } = await open({ 'POST /batches': () => answer.promise });
+    await fill(user, '2026-01-01', '2028-01-01');
+    expect(screen.getByLabelText('Batch number').matches(':disabled')).toBe(true);
+    await act(async () => answer.settle(refusal(400, 'INVALID_INPUT') as { status: number; json: unknown }));
+    expect(screen.getByLabelText('Batch number').matches(':disabled')).toBe(false);
+});
+
+test('an outcome for the operator can be closed, stays on the page until it is noted, and then the form is empty', async () => {
+    const { user } = await open({ 'POST /batches': refusal(409, 'NOT_ON_LEDGER') });
+    await fill(user, '2026-01-01', '2028-01-01');
+    await screen.findByText(/tell the operator/);
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.getByText(/tell the operator/)).toBeDefined();
+    await user.click(screen.getByRole('link', { name: 'Stock' }));
+    expect(screen.getByRole('dialog', { name: 'Leave this page?' }).textContent).toMatch(/operator/);
+    await user.click(screen.getByRole('button', { name: 'Stay on this page' }));
+    await user.click(screen.getByRole('button', { name: 'I have noted this' }));
+    expect(screen.queryByText(/tell the operator/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Register batch' }));
+    expect(await screen.findByLabelText('Batch number')).toHaveProperty('value', '');
 });
 
 test('a taken batch number is a plain refusal in the window', async () => {

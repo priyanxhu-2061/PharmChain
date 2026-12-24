@@ -1,0 +1,61 @@
+import { type ReactNode, useState } from 'react';
+import type { Write } from '../api/useWrite';
+import { Dialog } from './Dialog';
+import { WriteResult } from './WriteResult';
+
+// The window for a form, whose write belongs to the page. So an unclear outcome survives closing it.
+// It closes by itself once the write is answered.
+export function useWriteDialog(write: Write<unknown>, clearForm: () => void, openAtFirst = false) {
+    const [open, setOpen] = useState(openAtFirst);
+    const { state } = write;
+    const answered = state === 'committed' || state === 'pending';
+    return {
+        shown: open && !answered,
+        show() {
+            if (answered) {
+                clearForm();
+            }
+            if (state !== 'sending' && state !== 'unknown') {
+                write.reset();
+            }
+            setOpen(true);
+        },
+        // Not while it is being sent: the page would not show that.
+        hide: state === 'sending' ? undefined : () => {
+            if (state === 'refused') {
+                write.reset();
+            }
+            setOpen(false);
+        },
+        // After an outcome that only an operator can settle, once the user has noted it.
+        startAnew() {
+            write.reset();
+            clearForm();
+            setOpen(false);
+        },
+    };
+}
+
+// The window with the form (children) and what became of the write; while the window is closed, the
+// result alone, in the page.
+export function WriteDialog({ title, write, dialog, done, children }: {
+    title: string; write: Write<unknown>; dialog: ReturnType<typeof useWriteDialog>; done: string; children: ReactNode;
+}) {
+    const result = <WriteResult write={write} done={done} inForm={dialog.shown} onNoted={dialog.startAnew}/>;
+    if (!dialog.shown) {
+        return <div className="mb-5 empty:hidden">{result}</div>;
+    }
+    return (
+        <Dialog title={title} onClose={dialog.hide}>
+            {/* No form while the outcome is not known: "Ask again" repeats what was sent, and that must
+                not differ from what is on screen. For the same reason nothing can be typed while it
+                is being sent. */}
+            {write.state === 'unknown' ? result : (
+                <>
+                    <fieldset disabled={write.state === 'sending'} className="min-w-0">{children}</fieldset>
+                    <div className="mt-4 empty:hidden">{result}</div>
+                </>
+            )}
+        </Dialog>
+    );
+}
