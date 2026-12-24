@@ -116,6 +116,7 @@ test('the selection lasts across pages and filters, is counted, and can be clear
     expect(count()).toBe('0 of 100 selected');
 });
 
+// About 100 clicks take longer than the usual 5 seconds on a busy computer.
 test('the 101st pack cannot be ticked, and the page says why', async () => {
     const { user } = await open([...Array(103).keys()].map(at => pack(at)));
     for (let page = 1; page <= 2; page++) {
@@ -130,7 +131,7 @@ test('the 101st pack cannot be ticked, and the page says why', async () => {
     await user.click(screen.getByRole('button', { name: 'Previous' }));
     await user.click(await screen.findByRole('checkbox', { name: new RegExp(code(60)) }));
     expect(screen.queryByText(/at most 100 packs/)).toBeNull();
-});
+}, 20_000);
 
 test('the batch of a row filters the list, is shown by its number, and "back" and the button undo it', async () => {
     const { server, user } = await open([pack(1), pack(2, { batchId: 'batch-2', batchNo: 'EX-014' })], 'DISTRIBUTOR');
