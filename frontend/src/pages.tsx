@@ -1,0 +1,44 @@
+// Every page of the signed-in application, in the order of the menu. The menu, the check of the
+// role and the first page of each role (its first entry) are all read from this one table.
+// It hides what a role may not do, for convenience only: the API and the contract decide.
+import { Box, Building2, Clock, type LucideIcon, ShoppingCart, TriangleAlert, Truck, User } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { ComingLater } from './components/ComingLater';
+import type { Role, SessionUser } from './session/useSession';
+
+export interface Page {
+    path: string;
+    label: string;
+    icon: LucideIcon;
+    roles: Role[];
+    adminOnly?: boolean;
+    view: ReactNode;
+    // One entry of the list, such as /batches/:id.
+    detail?: { path: string; view: ReactNode };
+}
+
+const ALL: Role[] = ['MANUFACTURER', 'DISTRIBUTOR', 'PHARMACY', 'REGULATOR'];
+
+export const PAGES: Page[] = [
+    { path: '/medicines', label: 'Medicines', icon: Box, roles: ['MANUFACTURER'], view: <ComingLater title="Medicines"/> },
+    {
+        path: '/batches', label: 'Batches', icon: Box, roles: ['MANUFACTURER', 'REGULATOR'], view: <ComingLater title="Batches"/>,
+        detail: { path: ':id', view: <ComingLater title="Batch"/> },
+    },
+    { path: '/stock', label: 'Stock', icon: Box, roles: ALL, view: <ComingLater title="Stock"/> },
+    {
+        path: '/shipments', label: 'Shipments', icon: Truck, roles: ALL, view: <ComingLater title="Shipments"/>,
+        detail: { path: ':id', view: <ComingLater title="Shipment"/> },
+    },
+    { path: '/sales', label: 'Sales', icon: ShoppingCart, roles: ['PHARMACY'], view: <ComingLater title="Sales"/> },
+    { path: '/recalls', label: 'Recalls', icon: TriangleAlert, roles: ALL, view: <ComingLater title="Recalls"/> },
+    {
+        path: '/packs', label: 'Pack history', icon: Clock, roles: ALL, view: <ComingLater title="Pack history"/>,
+        detail: { path: ':code', view: <ComingLater title="Pack"/> },
+    },
+    { path: '/organisations', label: 'Organisations', icon: Building2, roles: ALL, view: <ComingLater title="Organisations"/> },
+    { path: '/users', label: 'Users', icon: User, roles: ALL, adminOnly: true, view: <ComingLater title="Users"/> },
+];
+
+export const pagesFor = (user: SessionUser) =>
+    PAGES.filter(({ roles, adminOnly }) => roles.includes(user.role) && (!adminOnly || user.isAdmin));

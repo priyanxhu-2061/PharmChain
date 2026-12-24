@@ -1,0 +1,90 @@
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, test } from 'vitest';
+import { App } from './App';
+import { createQueryClient } from './api/queryClient';
+import { fakeApi, person } from './test/fakeApi';
+
+function open(url: string, role = 'PHARMACY', more?: object) {
+    window.history.replaceState(null, '', url);
+    const server = fakeApi({ 'GET /auth/me': person(role, more) });
+    render(<App client={createQueryClient()}/>);
+    return { server, user: userEvent.setup() };
+}
+const menu = async () => within(await screen.findByRole('navigation')).getAllByRole('link').map(link => link.textContent);
+
+const COMMON = ['Recalls', 'Pack history', 'Organisations'];
+const MENUS: [string, string[]][] = [
+    ['MANUFACTURER', ['Medicines', 'Batches', 'Stock', 'Shipments', ...COMMON]],
+    ['DISTRIBUTOR', ['Stock', 'Shipments', ...COMMON]],
+    ['PHARMACY', ['Stock', 'Shipments', 'Sales', ...COMMON]],
+    ['REGULATOR', ['Batches', 'Stock', 'Shipments', ...COMMON]],
+];
+
+test.each(MENUS)('%s sees exactly its menu and starts on its first entry', async (role, entries) => {
+    open('/', role);
+    expect(await menu()).toEqual([...entries, 'Users']);
+    await screen.findByRole('heading', { name: entries[0] });
+    expect(screen.getByRole('link', { name: entries[0] }).getAttribute('aria-current')).toBe('page');
+});
+
+test.each(MENUS)('%s without admin rights has no Users entry and no Users page', async (role, entries) => {
+    open('/users', role, { isAdmin: false });
+    expect(await menu()).toEqual(entries);
+    await screen.findByText('This page is not for your account');
+});
+
+test('every menu entry opens its page', async () => {
+    const { user } = open('/', 'MANUFACTURER');
+    for (const label of await menu()) {
+        await user.click(screen.getByRole('link', { name: label! }));
+        await screen.findByRole('heading', { name: label! });
+        expect(screen.getByText('This page comes in a later step.')).toBeDefined();
+    }
+});
+
+test('a page of another role is not shown, and the way back leads to the own first page', async () => {
+    const { user } = open('/sales', 'DISTRIBUTOR');
+    await screen.findByText('This page is not for your account');
+    expect(screen.queryByText('This page comes in a later step.')).toBeNull();
+    await user.click(screen.getByRole('link', { name: 'Go to your first page' }));
+    await screen.findByRole('heading', { name: 'Stock' });
+});
+
+test.each([['/batches/1', 'Batches'], ['/shipments/1', 'Shipments'], ['/packs/ABC', 'Pack history']])(
+    '%s belongs to the menu entry %s', async (url, label) => {
+        open(url, 'MANUFACTURER');
+        await waitFor(() => expect(screen.getByRole('link', { name: label }).getAttribute('aria-current')).toBe('page'));
+        expect(screen.getByText('This page comes in a later step.')).toBeDefined();
+    });
+
+test('an unknown address says so', async () => {
+    open('/no-such-page');
+    await screen.findByText('This page does not exist');
+});
+
+test('on a small screen the menu opens as a drawer and closes after a choice', async () => {
+    const { user } = open('/', 'PHARMACY');
+    await user.click(await screen.findByRole('button', { name: 'Open menu' }));
+    const drawer = screen.getByRole('dialog', { name: 'Menu' });
+    await user.click(within(drawer).getByRole('link', { name: 'Sales' }));
+    await screen.findByRole('heading', { name: 'Sales' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    // A window made wide while the drawer is open must not stay blocked behind it.
+    await user.click(screen.getByRole('button', { name: 'Open menu' }));
+    act(() => {
+        window.innerWidth = 1024;
+        window.dispatchEvent(new Event('resize'));
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+test.each(['/verify', '/verify/'])('%s is open without sign-in and leaves the label in the address alone', path => {
+    const { server } = open(`${path}#secret-of-a-label`);
+    expect(screen.getByRole('heading', { name: 'Checking packs is not available yet' })).toBeDefined();
+    expect(server.calls).toEqual([]);
+    expect(document.documentElement.innerHTML).not.toContain('secret-of-a-label');
+    expect(window.history.state).toBeNull();
+    expect(window.location.hash).toBe('#secret-of-a-label');
+});

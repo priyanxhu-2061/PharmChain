@@ -1,0 +1,103 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, test, vi } from 'vitest';
+import { ApiError } from '../api/client';
+import type { Write } from '../api/useWrite';
+import { DataTable } from './DataTable';
+import { Dialog } from './Dialog';
+import { Field } from './Field';
+import { Pager } from './Pager';
+import { WaitingForLedger } from './StatusBadge';
+import { WriteResult } from './WriteResult';
+
+const list = { rows: undefined, loading: false, error: null, reload: vi.fn() };
+const table = (more: object) => (
+    <DataTable label="Batches" empty="No batches yet." rowKey={(row: { id: number }) => row.id}
+        columns={[{ head: 'Number', cell: row => `B-${row.id}` }]} list={{ ...list, ...more }}/>
+);
+
+test('a table shows that it is loading, empty, filled or failed', async () => {
+    const reload = vi.fn();
+    const { rerender } = render(table({ loading: true }));
+    expect(screen.getByRole('status').textContent).toBe('Loading');
+    rerender(table({ rows: [] }));
+    expect(screen.getByText('No batches yet.')).toBeDefined();
+    rerender(table({ rows: [{ id: 1 }, { id: 2 }] }));
+    expect(screen.getByRole('table', { name: 'Batches' })).toBeDefined();
+    expect(screen.getAllByRole('row').map(row => row.textContent)).toEqual(['Number', 'B-1', 'B-2']);
+    rerender(table({ error: new ApiError(503, 'DATABASE_UNAVAILABLE', ''), reload }));
+    expect(screen.getByRole('alert').textContent).toMatch(/database does not answer/);
+    expect(screen.queryByText('No batches yet.')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(reload).toHaveBeenCalledOnce();
+});
+
+test('rows already read stay when reading them again fails, below the error', () => {
+    render(table({ rows: [{ id: 1 }], error: new ApiError(500, 'INTERNAL', '') }));
+    expect(screen.getByRole('alert')).toBeDefined();
+    expect(screen.getByText('B-1')).toBeDefined();
+});
+
+test('the pager moves one page and stops at both ends', async () => {
+    const goTo = vi.fn();
+    const { rerender } = render(<Pager list={{ page: 1, hasNext: true, goTo }}/>);
+    expect(screen.getByRole('button', { name: 'Previous' })).toHaveProperty('disabled', true);
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(goTo).toHaveBeenLastCalledWith(2);
+    rerender(<Pager list={{ page: 2, hasNext: false, goTo }}/>);
+    expect(screen.getByText('Page 2')).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Next' })).toHaveProperty('disabled', true);
+    await userEvent.click(screen.getByRole('button', { name: 'Previous' }));
+    expect(goTo).toHaveBeenLastCalledWith(1);
+    rerender(<Pager list={{ page: 1, hasNext: false, goTo }}/>);
+    expect(screen.queryByRole('button')).toBeNull();
+});
+
+test('a dialog has the name of its title and closes with Escape and with its button', async () => {
+    const onClose = vi.fn();
+    render(<Dialog title="Reject the shipment" onClose={onClose}>text</Dialog>);
+    const dialog = screen.getByRole('dialog', { name: 'Reject the shipment' }) as HTMLDialogElement;
+    expect(dialog.open).toBe(true);
+    dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalledTimes(2);
+    // Some browsers close it themselves on a second Escape. The page must hear of that too.
+    dialog.close();
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(3));
+});
+
+test('a field ties its label, hint and error to the input', () => {
+    render(<Field label="Reason" hint="At most 200 characters." error="Enter a reason.">{props => <input {...props}/>}</Field>);
+    const input = screen.getByLabelText('Reason');
+    const described = input.getAttribute('aria-describedby')!.split(' ').map(id => document.getElementById(id)!.textContent);
+    expect(described).toEqual(['At most 200 characters.', 'Enter a reason.']);
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+});
+
+test('the waiting badge has the fixed words and an icon', () => {
+    const { container } = render(<WaitingForLedger/>);
+    expect(container.textContent).toBe('Waiting for ledger');
+    expect(container.querySelector('svg')).not.toBeNull();
+});
+
+const write = (more: Partial<Write<unknown>>): Write<unknown> =>
+    ({ state: 'idle', submit: vi.fn(), retry: vi.fn(), reset: vi.fn(), ...more });
+
+test('a write shows its outcome in words', async () => {
+    const retry = vi.fn();
+    const { container, rerender } = render(<WriteResult write={write({})} done="The pack is sold."/>);
+    expect(container.textContent).toBe('');
+    rerender(<WriteResult write={write({ state: 'committed' })} done="The pack is sold."/>);
+    expect(container.textContent).toBe('The pack is sold.');
+    rerender(<WriteResult write={write({ state: 'pending' })} done="The pack is sold."/>);
+    expect(container.textContent).toMatch(/^Waiting for ledger/);
+    expect(container.textContent).not.toContain('sold');
+    rerender(<WriteResult write={write({ state: 'refused', error: new ApiError(409, 'ALREADY_SOLD', '') })} done=""/>);
+    expect(container.textContent).toMatch(/^Not done.*already been sold/);
+    expect(screen.queryByRole('button')).toBeNull();
+    rerender(<WriteResult write={write({ state: 'unknown', retry })} done=""/>);
+    expect(container.textContent).toMatch(/^Outcome not known/);
+    await userEvent.click(screen.getByRole('button', { name: 'Ask again' }));
+    expect(retry).toHaveBeenCalledOnce();
+});

@@ -1,0 +1,74 @@
+@import "tailwindcss";
+
+/* The colours of the approved drawings, by what they are for. No other file names a colour. */
+@theme {
+    --color-*: initial;
+    --color-white: #ffffff;
+    --color-page: #f4f7fa;
+    --color-ink: #0f2742;
+    --color-quiet: #4c6078;
+    --color-menu: #3d536c;
+    --color-line: #d5dee8;
+    --color-line-soft: #e6ecf2;
+    --color-edge: #8fa4b8;
+    --color-edge-soft: #9db4c9;
+    --color-off: #eef2f6;
+    --color-action: #0369a1;
+    --color-action-dark: #03598a;
+    --color-chosen: #e3f0f8;
+    --color-good: #17663f;
+    --color-bad: #a3231f;
+    --color-bad-soft: #fdf0ef;
+    --color-bad-line: #e3aaa7;
+    --color-wait: #7a4b00;
+    --color-warn-ink: #5e3a00;
+    --color-warn: #fff6e0;
+    --color-warn-line: #e5c778;
+    --font-sans: "Fira Sans", sans-serif;
+    --font-mono: "Liberation Mono", "Cousine", ui-monospace, monospace;
+}
+
+@layer base {
+    body {
+        @apply bg-page font-sans text-ink;
+    }
+
+    :focus-visible {
+        outline: 2px solid var(--color-action);
+        outline-offset: 2px;
+    }
+
+    dialog::backdrop {
+        background: rgb(15 39 66 / 0.5);
+    }
+}
+
+@layer components {
+    .btn {
+        @apply inline-flex min-h-[46px] cursor-pointer items-center justify-center gap-2 rounded-md bg-action px-[18px] font-medium text-white hover:bg-action-dark;
+    }
+
+    .btn-secondary {
+        @apply border border-edge-soft bg-white text-action-dark hover:bg-chosen;
+    }
+
+    .btn:disabled {
+        @apply cursor-not-allowed border border-line bg-off text-quiet;
+    }
+
+    /* Inputs, selects and text areas. */
+    .input {
+        @apply mt-1 block min-h-[44px] w-full rounded-md border border-edge bg-white px-3 py-[9px] text-ink;
+    }
+
+    .input[aria-invalid="true"] {
+        @apply border-bad;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *, ::before, ::after, ::backdrop {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+    }
+}
