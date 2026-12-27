@@ -51,3 +51,11 @@ test('a value that is deleted while the page is open is stored again', async () 
     expect(device()).toEqual(first);
     expect(localStorage.getItem(PLACE)).toBe(first.secret);
 });
+
+test('the stored secret wins over the one in memory, so that two tabs are one device', async () => {
+    const device = await openPage();
+    device();
+    const other = 'B'.repeat(43);
+    localStorage.setItem(PLACE, other);
+    expect(device()).toEqual({ secret: other, kept: true });
+});

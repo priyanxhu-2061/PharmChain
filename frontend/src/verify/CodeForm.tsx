@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Notice } from '../components/Notice';
 import type { Check, Problem } from './ask';
 import { CODE_LENGTH, normalise, wrongLetters } from './code';
@@ -35,13 +35,18 @@ interface Props {
 export function CodeForm({ check, kept, problem, code, sending, onCode, onSend }: Props) {
     const id = useId();
     const input = useRef<HTMLInputElement>(null);
-    const [mistake, setMistake] = useState<string | null>(null);
+    const [mistake, setMistake] = useState<{ text: string; inField: boolean } | null>(null);
+    // After the drawing, so that a screen reader finds the message as the field's description.
+    useEffect(() => {
+        if (mistake) {
+            input.current?.focus();
+        }
+    }, [mistake]);
 
     function send() {
         const found = mistakeIn(code);
-        setMistake(found);
         if (found) {
-            input.current?.focus();
+            setMistake({ text: found, inField: document.activeElement === input.current });
         } else {
             onSend();
         }
@@ -68,7 +73,9 @@ export function CodeForm({ check, kept, problem, code, sending, onCode, onSend }
                         onCode(event.target.value);
                         setMistake(null);
                     }}/>
-                {mistake && <p id={`${id}-mistake`} className="mt-1 font-semibold text-bad">{mistake}</p>}
+                {/* Read out with the field when the focus moves there. After Enter it is there already, so the
+                    message has to speak for itself; both would read it twice. */}
+                {mistake && <p id={`${id}-mistake`} role={mistake.inField ? 'alert' : undefined} className="mt-1 font-semibold text-bad">{mistake.text}</p>}
                 {problem && !sending && <div className="mt-4"><Notice tone="error" title={TEXTS.failed.title}>{TEXTS.problems[problem]}</Notice></div>}
                 {/* aria-disabled keeps the focus on the button, which "disabled" would lose. */}
                 <button type="submit" className="btn btn-wide mt-4" aria-disabled={sending}>{sending ? words.checking : words.check}</button>

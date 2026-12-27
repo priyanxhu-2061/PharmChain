@@ -1,7 +1,6 @@
 // Sends the two questions of this page. Not api() of the staff pages: that one belongs to a session,
 // with its CSRF token and its "session ended". Answers that are not JSON are treated as there.
 import type { components } from '../api/schema';
-import { TEXTS } from './texts';
 
 export type Check = components['schemas']['CheckOut'];
 export type ResultCode = Exclude<Check['result'], 'READY'>;
@@ -9,14 +8,31 @@ export type ResultCode = Exclude<Check['result'], 'READY'>;
 // NO_ANSWER: nothing came that can be read, so nobody knows what the server did.
 export type Problem = 'NO_ANSWER' | 'BUSY' | 'BAD_CODE' | 'FAILED';
 
+// How long to wait for the whole answer. A connection can die without a word, and the buyer would wait
+// for ever. The code takes longer, because the ledger has to confirm its use.
+const LIMIT_MS = { scan: 30_000, redeem: 60_000 };
+
+// What each question can be answered with.
+const FOR_LABEL: Check['result'][] = ['READY', 'NOT_REGISTERED', 'RECORD_MISMATCH', 'RECALLED'];
+const FOR_CODE: Check['result'][] = [
+    'NOT_REGISTERED', 'RECORD_MISMATCH', 'RECALLED', 'TRY_LATER', 'WRONG_CODE', 'NO_SALE', 'ALREADY_CHECKED', 'ALREADY_USED', 'WAITING', 'PASSED',
+];
+const RESULTS = { scan: FOR_LABEL, redeem: FOR_CODE };
+
 const field = (body: unknown, name: string): unknown =>
     typeof body === 'object' && body !== null ? (body as Record<string, unknown>)[name] : undefined;
+
+// Without a word on expiry or recall, a pack could look like a clean pass.
+const isCheck = (body: unknown, results: Check['result'][]): body is Check =>
+    (results as unknown[]).includes(field(body, 'result')) && typeof field(body, 'expired') === 'boolean' && typeof field(body, 'recallRequested') === 'boolean';
 
 export async function ask(
     path: 'scan' | 'redeem', body: { label: string; device: string; code?: string }, key?: string,
 ): Promise<Check | Problem> {
     let response: Response;
     let answer: unknown;
+    const limit = new AbortController();
+    const timer = setTimeout(() => limit.abort(), LIMIT_MS[path]);
     try {
         response = await fetch(`/api/v1/verify/${path}`, {
             method: 'POST',
@@ -24,15 +40,17 @@ export async function ask(
             // The buyer's check has nothing to do with a member of staff who is signed in on this computer.
             credentials: 'omit',
             body: JSON.stringify(body),
+            signal: limit.signal,
         });
+        // Under the same limit: the body can stop halfway.
         answer = JSON.parse(await response.text());
     } catch {
         return 'NO_ANSWER';
+    } finally {
+        clearTimeout(timer);
     }
     if (response.ok) {
-        const result = field(answer, 'result');
-        const isKnown = typeof result === 'string' && (Object.hasOwn(TEXTS.results, result) || (path === 'scan' && result === 'READY'));
-        return isKnown ? answer as Check : 'NO_ANSWER';
+        return isCheck(answer, RESULTS[path]) ? answer : 'NO_ANSWER';
     }
     if (typeof field(answer, 'code') !== 'string') {
         return 'NO_ANSWER';

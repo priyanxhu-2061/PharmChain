@@ -61,10 +61,10 @@ export function Result({ check, unanswered = false, sending, onAgain, onLeave }:
     return (
         <>
             {remarkLeads ? headOf(first) : <Head tone={tone} icon={icon} title={title} lines={lines}/>}
+            <Remarks remarks={remarkLeads ? others : remarks}/>
             {onAgain && (
                 <button type="button" className="btn btn-wide mt-4" aria-disabled={sending} onClick={onAgain}>{sending ? words.asking : again}</button>
             )}
-            <Remarks remarks={remarkLeads ? others : remarks}/>
             {remarkLeads && (
                 <div className="mt-4 flex gap-3 rounded-md border border-line bg-white px-[18px] py-[14px]">
                     <Info size={24} className="shrink-0" aria-hidden/>

@@ -1,9 +1,10 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { fakeApi, later, noConnection, refusal } from '../test/fakeApi';
 import { check, label, told } from './testing';
+import { useCheck } from './useCheck';
 import { VerifyApp } from './VerifyApp';
 
 // The scanner has its own tests. This one finds a label when its button is pressed.
@@ -180,7 +181,10 @@ test('a double click sends one request', async () => {
     expect(server.to(REDEEM)).toHaveLength(1);
 });
 
-test.each([['no connection', noConnection], ['an answer that is no JSON', { status: 502, text: '<html>' }], ['a success that is no result', { status: 200, json: {} }]] as const)(
+test.each([['no connection', noConnection], ['an answer that is no JSON', { status: 502, text: '<html>' }], ['a success that is no result', { status: 200, json: {} }],
+    ['an unknown result', { status: 200, json: { ...check('PASSED'), result: 'SOMETHING_NEW' } }], ['a result of the label alone', { status: 200, json: check('READY') }],
+    ['a pass that says nothing of the expiry', { status: 200, json: { ...check('PASSED'), expired: undefined } }],
+    ['a pass that says nothing of a recall', { status: 200, json: { ...check('PASSED'), recallRequested: undefined } }]] as const)(
     'a lost answer (%s) shows "Not confirmed yet", and "Ask again" repeats the key', async (_, lost) => {
         const { server, user } = open({ [REDEEM]: lost });
         await enter(user);
@@ -263,6 +267,134 @@ test('no answer about the label names the connection', async () => {
     server.answers[SCAN] = told('RECALLED');
     await user.click(press('Try again'));
     await heading('Recalled: do not use');
+});
+
+test.each(['PASSED', 'ALREADY_CHECKED', 'ALREADY_USED', 'WAITING', 'NO_SALE', 'WRONG_CODE', 'TRY_LATER'] as const)('%s is no answer to a label', async result => {
+    open({ [SCAN]: { status: 200, json: check(result) } });
+    await heading('The check did not work');
+});
+
+// As the browser does it: an aborted request fails, and so does the reading of its body.
+const never = (signal: AbortSignal) => new Promise<never>((_, fail) => signal.addEventListener('abort', () => fail(signal.reason)));
+const SILENT: [string, (signal: AbortSignal) => Promise<Response>][] = [
+    ['a request that is never answered', never],
+    ['an answer that never ends', async signal => new Response(new ReadableStream({
+        start: body => {
+            body.enqueue(new TextEncoder().encode('{"result":'));
+            signal.addEventListener('abort', () => body.error(signal.reason));
+        },
+    }))],
+];
+
+test.each(SILENT)('%s ends after 30 seconds for a label and 60 for a code', async (_, silent) => {
+    vi.useFakeTimers();
+    try {
+        const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+        const title = () => screen.getByRole('heading', { level: 1 }).textContent;
+        const { server } = open();
+        const answered = window.fetch;
+        const keys: (string | null)[] = [];
+        const silence = async (_url: unknown, init?: RequestInit) => {
+            keys.push(new Headers(init!.headers).get('Idempotency-Key'));
+            return silent(init!.signal!);
+        };
+        await pass(0);
+        expect(title()).toBe('Enter the scratch code');
+
+        vi.stubGlobal('fetch', silence);
+        act(() => {
+            window.location.hash = label(2);
+        });
+        await pass(29_000);
+        expect(title()).toBe('Checking the label');
+        await pass(1_100);
+        expect(title()).toBe('The check did not work');
+
+        vi.stubGlobal('fetch', answered);
+        fireEvent.click(press('Try again'));
+        await pass(0);
+        fireEvent.change(screen.getByLabelText('Scratch code'), { target: { value: 'ABCDEFGHJK' } });
+        vi.stubGlobal('fetch', silence);
+        fireEvent.click(press('Check this pack'));
+        await pass(59_000);
+        expect(title()).toBe('Enter the scratch code');
+        await pass(1_100);
+        expect(title()).toBe('Not confirmed yet');
+
+        vi.stubGlobal('fetch', answered);
+        server.answers[REDEEM] = told('PASSED');
+        fireEvent.click(press('Ask again'));
+        await pass(0);
+        expect(title()).toBe('Registered pack: checks passed');
+        expect(keyOf(server.to(REDEEM)[0])).toBe(keys.at(-1));
+    } finally {
+        vi.useRealTimers();
+    }
+});
+
+test('a late result is not shown for the pack that was scanned meanwhile', async () => {
+    const answer = later<ReturnType<typeof told>>();
+    const { server, user } = open({ [REDEEM]: () => answer.promise });
+    await enter(user);
+    act(() => {
+        window.location.hash = label(2);
+    });
+    await waitFor(() => expect(server.to(SCAN)).toHaveLength(2));
+    await waitFor(async () => expect((await field()).value).toBe(''));
+    await act(async () => answer.settle(told('PASSED')));
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Enter the scratch code');
+    expect(screen.queryByText('Registered pack: checks passed')).toBeNull();
+});
+
+test('a late result does not come up after the buyer went back', async () => {
+    const answer = later<ReturnType<typeof told>>();
+    const { user } = open({ [REDEEM]: () => answer.promise }, '/verify');
+    await user.click(press('Scan QR code'));
+    await user.click(press('find'));
+    await enter(user);
+    act(() => window.history.back());
+    await heading('Check a medicine pack');
+    await act(async () => answer.settle(told('PASSED')));
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Check a medicine pack');
+});
+
+test('a remark that is new with the answer to the code stays when the code is entered again', async () => {
+    const { user } = open({ [REDEEM]: told('WRONG_CODE', { recallRequested: true }) });
+    await enter(user);
+    await user.click(await screen.findByRole('button', { name: 'Enter the code again' }));
+    await heading('Enter the scratch code');
+    expect(screen.getByText('A recall of this batch is being examined')).toBeDefined();
+});
+
+// Nothing on the screen shows it any more, so this looks at what is held.
+test.each([['PASSED', ''], ['ALREADY_USED', ''], ['RECALLED', ''], ['TRY_LATER', ''], ['WRONG_CODE', 'ABCDEFGHJK'], ['WAITING', 'ABCDEFGHJK']] as const)(
+    'after %s the code held is %j', async (result, left) => {
+        fakeApi({ [SCAN]: told('READY'), [REDEEM]: told(result) });
+        const { result: held } = renderHook(useCheck);
+        await act(async () => held.current.begin(label()));
+        act(() => held.current.setCode('ABCDEFGHJK'));
+        await act(() => held.current.sendCode());
+        expect(held.current.screen).toMatchObject({ at: 'result', check: { result } });
+        expect(held.current.code).toBe(left);
+    });
+
+test('a mistake is read out once: as an alert, or with the field when the focus moves there', async () => {
+    const { user } = open();
+    await user.type(await field(), 'ABC{Enter}');
+    expect(screen.getByRole('alert').textContent).toMatch(/You entered 3/);
+    await user.type(await field(), 'D');
+    expect(screen.queryByRole('alert')).toBeNull();
+    // The field has its description before it gets the focus.
+    let described: string | null = null;
+    (await field()).addEventListener('focus', event => {
+        described = (event.target as HTMLElement).getAttribute('aria-describedby');
+    });
+    press('Check this pack').focus();
+    await user.keyboard('{Enter}');
+    expect(document.activeElement).toBe(await field());
+    expect(described).toMatch(/mistake/);
+    expect(screen.getByText(/You entered 4/)).toBeDefined();
+    expect(screen.queryByRole('alert')).toBeNull();
 });
 
 test('a code that the server finds malformed is told as such', async () => {

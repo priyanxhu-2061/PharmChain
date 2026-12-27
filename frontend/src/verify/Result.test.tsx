@@ -80,6 +80,15 @@ test.each(TITLES.map(([result]) => result).filter(result => !['PASSED', 'ALREADY
         expect(text).toContain('A recall of this batch is being examined');
     });
 
+test.each(['WAITING', 'NO_SALE', 'WRONG_CODE'] as const)('with %s the remarks come before the button', result => {
+    const { container } = show(check(result, { expired: true, recallRequested: true }), { onAgain: () => {} });
+    const [again] = screen.getAllByRole('button');
+    for (const title of ['Expired', 'A recall of this batch is being examined']) {
+        expect(screen.getByText(title).compareDocumentPosition(again) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect(container.querySelectorAll('button')).toHaveLength(2);
+});
+
 test('no text promises anything about the medicine', () => {
     const all: string[] = [];
     const collect = (value: unknown): void => {
