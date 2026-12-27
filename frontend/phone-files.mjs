@@ -7,12 +7,34 @@ import { basename, join, relative } from 'node:path';
 const built = readdirSync('dist', { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile())
     .map(entry => relative('dist', join(entry.parentPath, entry.name)));
-const needed = new Set(['verify.html']);
-// The loop also reaches what is added on the way.
-for (const file of needed) {
+const namedIn = file => {
     const text = readFileSync(join('dist', file), 'latin1');
-    built.filter(name => text.includes(basename(name))).forEach(name => needed.add(name));
+    return built.filter(name => text.includes(basename(name)));
+};
+// These files, and all that they lead to.
+const reachedFrom = files => {
+    const reached = new Set(files);
+    // The loop also reaches what is added on the way.
+    for (const file of reached) {
+        namedIn(file).forEach(name => reached.add(name));
+    }
+    return reached;
+};
+
+const needed = reachedFrom(['verify.html']);
+
+// One file that names a staff page would bring all of that page along, so the build stops then.
+const forBuyers = namedIn('verify.html');
+const forStaff = namedIn('index.html');
+const shared = reachedFrom(forStaff.filter(name => forBuyers.includes(name)));
+const staffStart = ['index.html', ...forStaff.filter(name => !forBuyers.includes(name))];
+const staffOnly = new Set([...staffStart, ...[...reachedFrom(staffStart)].filter(name => !shared.has(name))]);
+const wrong = [...needed].filter(name => staffOnly.has(name));
+if (wrong.length) {
+    console.error(`Files of the staff pages would be offered to phones: ${wrong.join(', ')}`);
+    process.exit(1);
 }
+
 for (const file of needed) {
     cpSync(join('dist', file), join('phone', file));
 }

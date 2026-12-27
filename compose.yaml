@@ -249,6 +249,9 @@ services:
       - {<<: *file, source: ./secrets/phone-ca.pem, target: /run/medishield/phone-ca.pem}
     labels:
       medishield.keys: ${PHONE_KEYS_HASH-}
+    # Short, so that a slow client cannot keep the port open. The page of a check that is cut off
+    # says "Not confirmed yet", and asking again is safe.
+    stop_grace_period: 10s
 
   # Run by app.sh before the API starts, then removed. The only container of ours that gets
   # the password of the database's owner.

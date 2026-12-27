@@ -4,7 +4,9 @@
 # It replaces the API container three times. It leaves behind four deactivated users and one medicine
 # with four batches, ten units, their shipments, sales and buyers' checks, one rejected and one
 # approved recall.
-# It opens port 5174 to the network for about half a minute, and closes it again.
+# It opens port 5174 to the network for about half a minute, and closes it again. For that time the
+# three phone-* files in secrets/ are others, for an address of Docker's. Yours are then put back, so a
+# phone that trusts your authority still does.
 # It suspends the distributor for a moment (it is approved again).
 set -euo pipefail
 
@@ -45,8 +47,11 @@ stopped_gateway=""
 # Set while this script has removed the API container.
 api_removed=""
 # Set while the way in for phones may be open.
+# Set while the way in for phones may be open.
 phone_open=""
-edited_medicine=""
+# Where the user's own files for phones are kept while this script has others in their place.
+phone_kept=""
+_medicine=""
 # The distributor's ID while it may be suspended.
 suspended=""
 # Set at the very end. The exit status does not say it: after a signal it can be 0.
@@ -103,6 +108,32 @@ report_pending() {
     echo "$count writes of this run are still PENDING: wait five minutes, then run: bash app.sh reconcile" >&2
 }
 
+keep_phone_files() {
+  local file
+  mkdir "$tmp/phone-kept"
+  for file in secrets/phone-ca.pem secrets/phone-cert.pem secrets/phone-private.pem; do
+    [[ ! -e $file ]] || cp -p "$file" "$tmp/phone-kept/"
+  done
+  phone_kept="$tmp/phone-kept"
+}
+# Exactly the files that were there, or none, and no copy of them is left. Not to be interrupted.
+restore_phone_files() {
+  local file name status=0
+  trap '' INT TERM HUP
+  for name in phone-ca.pem phone-cert.pem phone-private.pem; do
+    file="secrets/$name"
+    if [[ -e $phone_kept/$name ]]; then
+      { cp -p "$phone_kept/$name" "$file.tmp" && mv "$file.tmp" "$file"; } || status=1
+    else
+      rm -f "$file" || status=1
+    fi
+  done
+  rm -rf "${phone_kept:?}" || status=1
+  phone_kept=""
+  trap - INT TERM HUP
+  return "$status"
+}
+
 # Through the application's own code. Test users cannot be deleted: the audit log names them.
 deactivate_users='
 import sys
@@ -121,6 +152,9 @@ with Session(get_engine()) as session:
 cleanup() {
   local status=$?
   trap - EXIT
+  # First, before anything that takes long. A server that still runs keeps the files it has.
+  [[ -z $phone_kept ]] || restore_phone_files ||
+    { echo "FAIL: your files for phones are not back: run up --phone again, and install the authority anew" >&2; status=1; }
   docker rm -f "$client" >/dev/null 2>&1 || true
   # After the line above: the placeholder holds the address and would otherwise stay.
   if [[ -n $api_removed || -n $phone_open ]]; then
@@ -733,6 +767,8 @@ cat >"$tmp/bin/docker" <<'EOF'
 #!/usr/bin/env bash
 [[ " $* " != *" build "* ]] || { echo "the stand-in refuses to build" >&2; exit 1; }
 [[ -z ${NO_MIGRATE-} || " $* " != *" migrate "* ]] || { echo "the stand-in refuses to migrate" >&2; exit 1; }
+[[ -z ${NO_LABEL_KEY-} || " $* " != *" app.label_key "* ]] || { echo "the stand-in refuses the label key" >&2; exit 1; }
+[[ -z ${NO_LIST-} || " $* " != *" ps "* ]] || { echo "the stand-in lists no containers" >&2; exit 1; }
 [[ -z ${MISSING_IMAGE-} || "$*" != "image inspect $MISSING_IMAGE" ]] || exit 1
 exec "$REAL_DOCKER" "$@"
 EOF
@@ -776,6 +812,12 @@ done
 [[ $(sha256sum secrets/*) == "$hashes_before" ]] || fail "up with a wrong address made or changed a file"
 [[ $(docker ps -aq --no-trunc | sort) == "$containers_before" ]] || fail "up with a wrong address changed a container"
 echo "ok: up --phone refuses public, malformed and missing addresses and names, and changes nothing"
+
+refused=0
+said=$(NO_LIST=1 offline_up 2>&1) || refused=$?
+[[ $refused == 1 && $said == *"port 5174"*"could not be closed"* ]] ||
+  fail "up went on although it could not see whether port 5174 is open (status $refused): $said"
+echo "ok: up stops when it cannot tell whether port 5174 is open"
 
 # A file that is lost must stop up before a new one is made. In a copy of the project, so that the
 # real files stay where they are. Should up go on all the same, the stand-in ends it before any
@@ -884,6 +926,7 @@ X509v3 Subject Alternative Name:|IP Address:$2" ]] || fail "the certificate for 
 }
 # The order of the two options does not matter.
 TMPDIR="$tmp/scratch" copy_up --phone 10.0.0.1
+absent -q 'may be open' "$tmp/up.log" || fail "up says that port 5174 may be open before it was"
 good_phone_files "$copy/secrets" 10.0.0.1
 kept=$(phone_files)
 REAL_DOCKER="$real_docker" NO_MIGRATE=1 PATH="$tmp/bin:$PATH" bash "$copy/app.sh" up --no-build --phone 10.0.0.1 >"$tmp/up.log" 2>&1 || true
@@ -1547,7 +1590,14 @@ echo "ok: two devices at the same moment make one use on the ledger, and only on
 
 # Phones. The address is one that this computer has on a network of Docker's.
 web_hash=$(sha256sum secrets/web-cert.pem secrets/web-private.pem)
+keep_phone_files
+kept_before=$(cd secrets && stat -c '%n %y %a' phone-* 2>/dev/null; sha256sum phone-* 2>/dev/null) || true
 phone_open=yes
+# First with a failure at the very end, when the port is open already.
+refused=0
+said=$(NO_LABEL_KEY=1 offline_up --phone "$other" 2>&1) || refused=$?
+[[ $refused == 1 && -n $(service web-phone) && $said == *"Port 5174 may be open"*"bash app.sh up" ]] ||
+  fail "a late failure of up --phone does not say how to close the port (status $refused): $said"
 bash app.sh up --no-build --phone "$other" >"$tmp/up.log" 2>&1 || { tail -30 "$tmp/up.log" >&2; fail "up --phone failed"; }
 api=$(service api)
 phone=$(service web-phone)
@@ -1563,6 +1613,8 @@ for line in "https://$other:5174/verify" "https://$other:5174/medishield-ca.crt"
 done
 [[ $(docker inspect -f '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.HostConfig.SecurityOpt}} {{json .HostConfig.Dns}}' "$phone") == \
   "$(id -u):$(id -g) true [ALL] [no-new-privileges:true] [\"127.0.0.1\"]" ]] || fail "web-phone is not locked down"
+# So that a slow client cannot hold up the closing of the port.
+[[ $(docker inspect -f '{{.Config.StopTimeout}}' "$phone") == 10 ]] || fail "web-phone may take longer than 10 s to stop"
 [[ $(docker inspect -f '{{json .HostConfig.PortBindings}}' "$phone") == \
   '{"8443/tcp":[{"HostIp":"0.0.0.0","HostPort":"5174"}]}' ]] || fail "web-phone is not published on 0.0.0.0:5174 only"
 [[ $(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' "$phone") == "medishield-web " ]] ||
@@ -1709,6 +1761,34 @@ answer 400 no-store "$WEB/api/v1/verify/scan" -X POST
 phone_answer 400 no-store /api/v1/verify/scan -X POST
 echo "ok: both servers allow 5 checks a second and 20 at once for an address, answer 429 above that, and let the staff work"
 
+# With no API, neither server writes the address of a buyer down. Two containers of their own, on a
+# network where nothing is called "api"; the log line of another path shows that the search works.
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$tmp/alone-key.pem" -out "$tmp/alone-cert.pem" \
+  -days 1 -subj /CN=test 2>/dev/null
+for config in web:nginx.conf phone:nginx-phone.conf; do
+  docker run -d --name "$client" --network medishield --dns 127.0.0.1 --user "$(id -u):$(id -g)" --read-only --cap-drop ALL \
+    --tmpfs /tmp -v "$tmp/alone-cert.pem:/run/medishield/${config%:*}-cert.pem:ro" \
+    -v "$tmp/alone-key.pem:/run/medishield/${config%:*}-private.pem:ro" \
+    medishield-web:1.0.0 nginx -c "/etc/nginx/${config#*:}" -e stderr -g "daemon off;" >/dev/null
+  alone="https://$(address_of "$client" medishield):8443"
+  for ((i = 0; ; i++)); do
+    ! request -k -o /dev/null "$alone/verify" 2>/dev/null || break
+    ((i < 10)) || fail "the server of $config does not start"
+    sleep 1
+  done
+  status=$(request -k -o /dev/null -w '%{http_code}' -X POST "$alone/api/v1/verify/scan")
+  docker logs "$client" >"$tmp/alone-log" 2>&1
+  [[ $status == 502 ]] && grep -qF 'POST /api/v1/verify/scan 502' "$tmp/alone-log" ||
+    fail "$config without an API gave $status, or did not log it"
+  absent -qE 'client:|could not be resolved' "$tmp/alone-log" || fail "$config logs the address of a buyer when the API fails"
+  if [[ $config == web:* ]]; then
+    request -k -o /dev/null "$alone/api/v1/health"
+    docker logs "$client" 2>&1 | grep -q 'could not be resolved.*client:' || fail "the search for addresses proves nothing"
+  fi
+  docker rm -f "$client" >/dev/null
+done
+echo "ok: when the API fails, the log of a check has no address"
+
 docker logs "$phone" >"$tmp/phone-log" 2>&1
 grep -qF 'POST /api/v1/verify/redeem 200' "$tmp/phone-log" || fail "the log of web-phone does not hold the checks"
 grep -qF 'POST /api/v1/verify/scan 429' "$tmp/phone-log" || fail "the log of web-phone does not hold the refused checks"
@@ -1724,6 +1804,9 @@ docker inspect -f '{{json .Config.Env}}' "$api" | grep -qF '"VERIFY_URL=https://
   fail "labels do not open the address on this computer again"
 [[ $(sha256sum secrets/*) == "$kept" ]] || fail "up without --phone changed a file in secrets/"
 [[ $(sha256sum secrets/web-cert.pem secrets/web-private.pem) == "$web_hash" ]] || fail "the web server's own certificate has changed"
+restore_phone_files || fail "the files for phones are not as they were"
+[[ $(cd secrets && stat -c '%n %y %a' phone-* 2>/dev/null; sha256sum phone-* 2>/dev/null || true) == "$kept_before" ]] ||
+  fail "the files for phones are not those from before"
 echo "ok: a plain up closes port 5174 again"
 
 expect 403 "a pharmacy user registering a batch" pha POST /batches "$(batch_body P)"

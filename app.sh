@@ -254,6 +254,22 @@ check_images() {
   done
 }
 
+# phone_container : the ID of the container for phones, or nothing. Fails if Docker does not say.
+phone_container() { app_compose --profile phone ps --all --quiet web-phone; }
+
+close_phone_port() {
+  local container
+  container=$(phone_container) || return
+  [[ -z $container ]] || app_compose --profile phone rm --stop --force web-phone
+}
+
+# After an "up --phone" that did not end well. Silent only if there surely is no container for phones.
+warn_open_port() {
+  local container
+  ! container=$(phone_container 2>/dev/null) || [[ -n $container ]] || return 0
+  echo "Port 5174 may be open to other computers. To close it, run: bash app.sh up" >&2
+}
+
 # print_phone_help ADDRESS
 print_phone_help() {
   cat <<EOF
@@ -296,12 +312,12 @@ up() {
   if [[ -n $phone ]]; then
     # Read by compose.yaml: starts web-phone too, and new labels open its address.
     export COMPOSE_PROFILES=phone VERIFY_URL="https://$phone:5174/verify"
+    # On every way out before the end, a signal included.
+    trap warn_open_port EXIT
   else
     export COMPOSE_PROFILES=""
     # First, so that the port is closed even if something below goes wrong.
-    [[ -z $(app_compose --profile phone ps --all --quiet web-phone) ]] ||
-      app_compose --profile phone rm --stop --force web-phone ||
-      fail "The way in for phones (port 5174) could not be closed."
+    close_phone_port || fail "The way in for phones (port 5174) could not be closed. It may still be open."
   fi
   check_fabric
   command -v openssl >/dev/null || fail "openssl is missing. Run: sudo apt install openssl"
@@ -350,6 +366,7 @@ up() {
     fail "The application is running, but no labels can be made (see the line above)."
   if [[ -n $phone ]]; then
     print_phone_help "$phone"
+    trap - EXIT
   else
     echo "The application is at https://localhost:5173"
   fi
