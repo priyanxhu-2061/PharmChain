@@ -321,6 +321,7 @@ def test_every_route_refuses_a_gateway_token(app, client, admin):
     public = {
         ("get", "/api/v1/health"),
         ("post", LOGIN),
+        ("get", "/api/v1/verify/offline-bundle"),
         ("post", "/api/v1/verify/redeem"),
         ("post", "/api/v1/verify/scan"),
     }

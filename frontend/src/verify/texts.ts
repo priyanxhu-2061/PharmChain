@@ -1,5 +1,5 @@
 // Every word that a buyer reads, so that a second language needs one more object of this form. The
-// plain sentence in verify.html is the only other text.
+// plain sentence in verify.html and the name in public/manifest.webmanifest are the only other texts.
 import type { CameraProblem } from './useCamera';
 import type { Problem, ResultCode } from './ask';
 
@@ -93,6 +93,28 @@ export const TEXTS = {
     },
     results: RESULTS,
     problems: PROBLEMS,
+    // The check without a connection.
+    limited: {
+        title: 'Limited check, not current',
+        why: (time: string) => `MediShield did not answer. This page could only compare the label with a list that it stored earlier. The list is from ${time}.`,
+        again: 'Try again',
+        next: 'When you have a connection, try again for the full check. You will need the scratch code then.',
+        unconfirmedTitle: 'Label not confirmed',
+        unconfirmed: 'This label could not be confirmed with the stored list. The manufacturer may be newer than the list, or something is wrong with the label. Ask the pharmacy before you use the medicine.',
+        signedTitle: 'Signed by a known manufacturer',
+        signed: (maker: string) => `${maker} signed what this label says. A copied label looks the same: this check cannot notice a copy.`,
+        inDateTitle: 'Expiry date not passed',
+        inDate: (date: string) => `The label says ${date}. This was compared with the clock of this phone.`,
+        expiredTitle: 'Expired: do not use',
+        expired: (date: string) => `The label says ${date}. By the clock of this phone, that date has passed.`,
+        notListedTitle: 'Not on the stored recall list',
+        notListed: (time: string) => `The list is from ${time}. A later recall is not on it.`,
+        recalledTitle: RESULTS.RECALLED.title,
+        recalled: (time: string) => `${RESULTS.RECALLED.advice} It is on the recall list of ${time}.`,
+        noCodeTitle: 'Scratch code not checked',
+        noCode: 'Whether the code was used before can only be checked with a connection.',
+        noName: 'The name of the medicine cannot be shown without a connection. Compare the batch and the expiry date with the pack in your hand.',
+    },
     result: {
         expiredTitle: 'Expired',
         expired: (date: string) => `The expiry date was ${date}. Do not use this medicine.`,

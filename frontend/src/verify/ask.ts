@@ -11,6 +11,9 @@ export type Problem = 'NO_ANSWER' | 'BUSY' | 'BAD_CODE' | 'FAILED';
 // How long to wait for the whole answer. A connection can die without a word, and the buyer would wait
 // for ever. The code takes longer, because the ledger has to confirm its use.
 const LIMIT_MS = { scan: 30_000, redeem: 60_000 };
+// For a label while the browser says that there is no connection. It is asked all the same, because a
+// server on this computer still answers. That it says there is one means nothing.
+const OFFLINE_MS = 5_000;
 
 // What each question can be answered with.
 const FOR_LABEL: Check['result'][] = ['READY', 'NOT_REGISTERED', 'RECORD_MISMATCH', 'RECALLED'];
@@ -32,7 +35,7 @@ export async function ask(
     let response: Response;
     let answer: unknown;
     const limit = new AbortController();
-    const timer = setTimeout(() => limit.abort(), LIMIT_MS[path]);
+    const timer = setTimeout(() => limit.abort(), path === 'scan' && !navigator.onLine ? OFFLINE_MS : LIMIT_MS[path]);
     try {
         response = await fetch(`/api/v1/verify/${path}`, {
             method: 'POST',

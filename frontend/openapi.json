@@ -286,6 +286,29 @@
         "title": "HistoryOut",
         "type": "object"
       },
+      "LabelMaker": {
+        "properties": {
+          "labelPublicKey": {
+            "title": "Labelpublickey",
+            "type": "string"
+          },
+          "mspId": {
+            "title": "Mspid",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mspId",
+          "name",
+          "labelPublicKey"
+        ],
+        "title": "LabelMaker",
+        "type": "object"
+      },
       "LabelOut": {
         "properties": {
           "qrText": {
@@ -418,6 +441,37 @@
           "dosageForm"
         ],
         "title": "MedicineOut",
+        "type": "object"
+      },
+      "OfflineBundle": {
+        "description": "What a phone keeps, to check a label when it has no connection.",
+        "properties": {
+          "generatedAt": {
+            "format": "date-time",
+            "title": "Generatedat",
+            "type": "string"
+          },
+          "manufacturers": {
+            "items": {
+              "$ref": "#/components/schemas/LabelMaker"
+            },
+            "title": "Manufacturers",
+            "type": "array"
+          },
+          "recalledBatches": {
+            "items": {
+              "$ref": "#/components/schemas/RecalledBatch"
+            },
+            "title": "Recalledbatches",
+            "type": "array"
+          }
+        },
+        "required": [
+          "generatedAt",
+          "manufacturers",
+          "recalledBatches"
+        ],
+        "title": "OfflineBundle",
         "type": "object"
       },
       "OrganisationOut": {
@@ -683,6 +737,30 @@
           "decidedAt"
         ],
         "title": "RecallOut",
+        "type": "object"
+      },
+      "RecalledBatch": {
+        "description": "A batch as its labels name it.",
+        "properties": {
+          "batchNo": {
+            "title": "Batchno",
+            "type": "string"
+          },
+          "medicineCode": {
+            "title": "Medicinecode",
+            "type": "string"
+          },
+          "mspId": {
+            "title": "Mspid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mspId",
+          "medicineCode",
+          "batchNo"
+        ],
+        "title": "RecalledBatch",
         "type": "object"
       },
       "RedeemRequest": {
@@ -3960,6 +4038,24 @@
           }
         },
         "summary": "Change User"
+      }
+    },
+    "/api/v1/verify/offline-bundle": {
+      "get": {
+        "operationId": "offline_bundle_api_v1_verify_offline_bundle_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfflineBundle"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Offline Bundle"
       }
     },
     "/api/v1/verify/redeem": {

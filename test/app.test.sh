@@ -640,6 +640,24 @@ for path in "${files[@]}"; do
   esac
 done
 answer 404 no-store "$WEB/assets/none.js"
+# What lets the page of the buyer open without a connection. Each file once with its type.
+offline_files=(/verify-sw.js:application/javascript /manifest.webmanifest:application/manifest+json
+  /icon-192.png:image/png /icon-512.png:image/png)
+# has_type TYPE PATH : the last answer names this type, once.
+has_type() {
+  [[ $(grep -ic '^content-type:' "$tmp/headers") == 1 && $(tr -d '\r' <"$tmp/headers") == *[Cc]ontent-[Tt]ype:\ "$1"* ]] ||
+    fail "$2 has the wrong type: $(grep -i '^content-type:' "$tmp/headers")"
+}
+for file in "${offline_files[@]}"; do
+  answer 200 no-store "$WEB${file%%:*}"
+  has_type "${file#*:}" "${file%%:*}"
+  cp "$body" "$tmp/offline-$(basename "${file%%:*}")"
+done
+# The service worker names the scripts and styles of its page, and no file that only the staff pages have.
+for path in $(grep -o '/assets/[^"]*' "$tmp/verify" | sort -u); do
+  grep -qF "\"$path\"" "$tmp/offline-verify-sw.js" || fail "the service worker does not keep $path"
+done
+absent -qF "$script_path" "$tmp/offline-verify-sw.js" || fail "the service worker keeps a file of the staff pages"
 # compressed URL [CURL_ARGS...] : how often the answer says that it is compressed, for a client that
 # takes that.
 compressed() {
@@ -1590,6 +1608,18 @@ told "200 RECALLED" "the code of a recalled pack" redeem "$tmp/units-r" "${r[0]}
 [[ $(uses "${r[0]}") == "0||" ]] || fail "the code of a recalled pack was sent to the ledger"
 echo "ok: through the web server, a scratch code passes once, and a second device is told that it was used"
 
+# What a phone keeps for a check without a connection. No session, and no cookie comes back.
+answer 200 no-store "$WEB/api/v1/verify/offline-bundle"
+absent -qi '^set-cookie:' "$tmp/headers" || fail "the list for phones sets a cookie"
+python3 -c 'import json, sys
+bundle = json.load(open(sys.argv[1]))
+recalled = [each["batchNo"] for each in bundle["recalledBatches"]]
+keys = {each["mspId"]: each["labelPublicKey"] for each in bundle["manufacturers"]}
+sys.exit(not (keys["ManufacturerMSP"].strip() == open("secrets/label-public.pem").read().strip()
+    and recalled.count(sys.argv[2]) == 1 and sys.argv[3] not in recalled))' "$body" "R-$run" "A-$run" ||
+  fail "the list for phones does not hold the key of the manufacturer, or the wrong recalled batches"
+echo "ok: the list for phones holds the label key of the manufacturer and the recalled batch, and no other batch of this run"
+
 # Both devices at the same moment, with the other sold pack.
 at_once() { buyer redeem "$tmp/units-a" "${a[1]}" "$1" >"$tmp/at-once-$1"; }
 together "at_once one" "at_once two"
@@ -1659,9 +1689,15 @@ mapfile -t files < <(grep -o '/assets/[^"]*' "$tmp/verify" | sort -u)
 for path in "${files[@]}"; do
   phone_answer 200 "$year" "$path"
 done
+for file in "${offline_files[@]}"; do
+  phone_answer 200 no-store "${file%%:*}"
+  has_type "${file#*:}" "${file%%:*}"
+  cmp -s "$body" "$tmp/offline-$(basename "${file%%:*}")" || fail "${file%%:*} on port 5174 is another file"
+done
+phone_answer 200 no-store /api/v1/verify/offline-bundle
 # Everything else is missing, the files of the staff pages too. Some paths are written so that a
 # careless server would take them for the check.
-for path in / /index.html /verify.html /verify/other /batches /assets/ /assets/none.js "$script_path" /api /api/ \
+for path in / /index.html /verify.html /verify/other /batches /assets/ /assets/none.js "$script_path" /icon-1.png /verify-sw.js/ /api /api/ \
   /api/v1/health /api/v1/auth/login /api/v1/medicines /api/v1/verify /api/v1/verifying /openapi.json \
   /api/v1/verify/../auth/login /api/v1/verify/%2e%2e/auth/login /api/v1/verify/..%2fauth/login \
   /api/v1/auth/login/../../verify/scan /api//v1/auth/login //api/v1/auth/login /medishield-ca.crt/; do

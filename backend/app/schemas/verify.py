@@ -64,3 +64,27 @@ class CheckOut(Output):
     # When the scratch code was first used, with ALREADY_CHECKED and ALREADY_USED only. None with
     # ALREADY_USED if the ledger alone knows of the use.
     first_used_at: datetime | None
+
+
+class LabelMaker(Output):
+    msp_id: str
+    name: str
+    # PEM, from the ledger.
+    label_public_key: str
+
+
+class RecalledBatch(Output):
+    """A batch as its labels name it."""
+
+    msp_id: str
+    medicine_code: str
+    batch_no: str
+
+
+class OfflineBundle(Output):
+    """What a phone keeps, to check a label when it has no connection."""
+
+    # The server's time, just before the lists were read.
+    generated_at: datetime
+    manufacturers: list[LabelMaker]
+    recalled_batches: list[RecalledBatch]

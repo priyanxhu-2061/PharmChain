@@ -11,6 +11,7 @@ RUN --mount=type=secret,id=build_ca \
     npm ci
 COPY index.html verify.html tsconfig.json vite.config.ts phone-files.mjs ./
 COPY src src
+COPY public public
 RUN npm run build && node phone-files.mjs
 
 # Final stage: nginx and the built files.

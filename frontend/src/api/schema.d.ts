@@ -435,6 +435,23 @@ export interface paths {
         patch: operations["change_user_api_v1_users__user_id__patch"];
         trace?: never;
     };
+    "/api/v1/verify/offline-bundle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Offline Bundle */
+        get: operations["offline_bundle_api_v1_verify_offline_bundle_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/verify/redeem": {
         parameters: {
             query?: never;
@@ -593,6 +610,15 @@ export interface components {
             /** Unitcode */
             unitCode: string;
         };
+        /** LabelMaker */
+        LabelMaker: {
+            /** Labelpublickey */
+            labelPublicKey: string;
+            /** Mspid */
+            mspId: string;
+            /** Name */
+            name: string;
+        };
         /** LabelOut */
         LabelOut: {
             /** Qrtext */
@@ -641,6 +667,21 @@ export interface components {
             manufacturerMsp: string;
             /** Strength */
             strength: string;
+        };
+        /**
+         * OfflineBundle
+         * @description What a phone keeps, to check a label when it has no connection.
+         */
+        OfflineBundle: {
+            /**
+             * Generatedat
+             * Format: date-time
+             */
+            generatedAt: string;
+            /** Manufacturers */
+            manufacturers: components["schemas"]["LabelMaker"][];
+            /** Recalledbatches */
+            recalledBatches: components["schemas"]["RecalledBatch"][];
         };
         /** OrganisationOut */
         OrganisationOut: {
@@ -763,6 +804,18 @@ export interface components {
             requestedBy: string;
             /** Status */
             status: string;
+        };
+        /**
+         * RecalledBatch
+         * @description A batch as its labels name it.
+         */
+        RecalledBatch: {
+            /** Batchno */
+            batchNo: string;
+            /** Medicinecode */
+            medicineCode: string;
+            /** Mspid */
+            mspId: string;
         };
         /** RedeemRequest */
         RedeemRequest: {
@@ -2162,6 +2215,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    offline_bundle_api_v1_verify_offline_bundle_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfflineBundle"];
                 };
             };
         };

@@ -26,7 +26,7 @@ const LOOKS: Record<ResultCode, [Tone, LucideIcon]> = {
     PASSED: ['good', CircleCheck],
 };
 
-const Head = ({ tone, icon: Icon, title, lines }: { tone: Tone; icon: LucideIcon; title: string; lines: string[] }) => (
+export const Head = ({ tone, icon: Icon, title, lines }: { tone: Tone; icon: LucideIcon; title: string; lines: string[] }) => (
     <div className={`rounded-md border-2 px-4 py-4 ${COLOURS[tone].box}`}>
         <Icon size={44} className={COLOURS[tone].title} aria-hidden/>
         <Heading className={`mt-2 ${COLOURS[tone].title}`}>{title}</Heading>

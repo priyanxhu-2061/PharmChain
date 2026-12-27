@@ -7,6 +7,7 @@ import { useRef, useState } from 'react';
 import { ask, type Check, type Problem } from './ask';
 import { normalise } from './code';
 import { type Device, device } from './device';
+import { type Limited, limitedCheck } from './offline/limited';
 
 export type Screen =
     | { at: 'start'; noLabel: boolean }
@@ -14,6 +15,8 @@ export type Screen =
     | { at: 'asking' }
     // The label was not judged.
     | { at: 'failed'; problem: Problem }
+    // Neither, but the stored list says a little about it.
+    | { at: 'limited'; limited: Limited }
     | { at: 'code'; check: Check; kept: boolean; problem?: Problem }
     // unanswered: no answer came, and WAITING is this page's own word for it.
     | { at: 'result'; check: Check; unanswered: boolean };
@@ -57,12 +60,14 @@ export function useCheck() {
         busy.current = true;
         show({ at: 'asking' });
         const answer = await ask('scan', { label: about.label, device: about.device.secret });
+        // Only for a label: a code that got no answer may be used up, so nothing else is said of it.
+        const limited = answer === 'NO_ANSWER' && subject.current === about ? await limitedCheck(about.label) : null;
         if (subject.current !== about) {
             return;
         }
         busy.current = false;
         if (typeof answer === 'string') {
-            show({ at: 'failed', problem: answer });
+            show(limited ? { at: 'limited', limited } : { at: 'failed', problem: answer });
             return;
         }
         about.known = answer;

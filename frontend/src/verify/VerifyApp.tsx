@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react';
 import { Notice } from '../components/Notice';
 import { CodeForm } from './CodeForm';
 import { labelFrom } from './label';
+import { LimitedResult } from './offline/LimitedResult';
 import { Result } from './Result';
 import { Scanner } from './Scanner';
 import { Screen } from './Screen';
@@ -91,6 +92,8 @@ export function VerifyApp() {
                         <button type="button" className="btn btn-wide mt-6" onClick={check.askLabelAgain}>{TEXTS.failed.again}</button>
                     </Screen>
                 );
+            case 'limited':
+                return <LimitedResult limited={screen.limited} onAgain={check.askLabelAgain} onLeave={leave}/>;
             case 'code':
                 return (
                     <CodeForm check={screen.check} kept={screen.kept} problem={screen.problem} code={check.code} sending={check.sending}

@@ -1,6 +1,6 @@
 // The test function of all specs: people who sign in, each in a browser context of their own, and
 // a watch on the browser's console.
-import { type BrowserContext, expect, type Page, test as base } from '@playwright/test';
+import { type BrowserContext, type ConsoleMessage, expect, type Page, test as base } from '@playwright/test';
 import { accountOf, quietly, type Role } from './accounts';
 import { type Hand, mouse } from './hand';
 
@@ -15,6 +15,10 @@ interface Office {
 
 // The page asks who is signed in before it shows the form, and the answer is 401.
 const isFirstQuestion = (path: string, status: number) => path === '/api/v1/auth/me' && status === 401;
+// Chromium registers no service worker while it does not trust the certificate. It writes this itself,
+// so the page of the buyer cannot prevent it. On any other page it would still be a fault.
+const isRefusedWorker = (message: ConsoleMessage) =>
+    message.text() === 'An SSL certificate error occurred when fetching the script.' && new URL(message.page()?.url() || 'about:blank').pathname === '/verify';
 
 export const test = base.extend<{ office: Office }>({
     office: async ({ browser }, use) => {
@@ -37,7 +41,7 @@ export const test = base.extend<{ office: Office }>({
                 const expected = refusals.indexOf(`${path} ${status}`);
                 if (expected >= 0) {
                     refusals.splice(expected, 1);
-                } else if (!isFirstQuestion(path, status)) {
+                } else if (!isFirstQuestion(path, status) && !isRefusedWorker(message)) {
                     // Not the text: nobody knows what it would hold.
                     faults.push(`${kind} in the console, from ${path}${status ? `, status ${status}` : ''}`);
                 }

@@ -23,8 +23,15 @@ from app.core import codes, labels
 from app.core.errors import ApiError
 from app.models import Medicine, MedicineBatch, Organisation, Role, ScanRecord
 from app.schemas.units import UnitStatus
-from app.schemas.verify import CheckOut, PackOut, ScanRequest
-from app.services import ledger, units
+from app.schemas.verify import (
+    CheckOut,
+    LabelMaker,
+    OfflineBundle,
+    PackOut,
+    RecalledBatch,
+    ScanRequest,
+)
+from app.services import ledger, recalls, units
 from app.services.gateway import GatewayClient, LedgerRefused, LedgerUnavailable
 from app.services.users import service_actor
 
@@ -301,3 +308,37 @@ def scan(session: Session, gateway: GatewayClient, asked: ScanRequest) -> CheckO
         session, check, asked.device, stage="SCAN", code_result="NONE", result=check.result
     )
     return told(check, check.result, reference)
+
+
+def offline_bundle(session: Session, gateway: GatewayClient) -> OfflineBundle:
+    """The keys of all manufacturers and the recalled batches. A ledger that cannot be read is an
+    error: a shorter list would look complete. The contract has no list of recalled batches, so
+    that one is from our records."""
+    now = datetime.now(UTC)
+    makers = session.execute(
+        select(Organisation.msp_id, Organisation.name)
+        .join(Role, Role.id == Organisation.role_id)
+        .where(Role.name == "MANUFACTURER")
+    ).all()
+    recalled = session.execute(
+        select(Organisation.msp_id, Medicine.code, MedicineBatch.batch_no)
+        .join(Medicine, Medicine.manufacturer_id == Organisation.id)
+        .join(MedicineBatch, MedicineBatch.medicine_id == Medicine.id)
+        .where(recalls.in_force(MedicineBatch.id))
+    ).all()
+    session.rollback()  # no transaction while the ledger is read
+    keys = {msp_id: label_key(session, gateway, msp_id) for msp_id, _ in makers}
+    return OfflineBundle(
+        generated_at=now,
+        manufacturers=[
+            LabelMaker(msp_id=msp_id, name=name, label_public_key=keys[msp_id])
+            for msp_id, name in sorted(map(tuple, makers))
+            # Without a key it has signed no label.
+            if keys[msp_id] is not None
+        ],
+        # Sorted here, because the database's order depends on its language.
+        recalled_batches=[
+            RecalledBatch(msp_id=msp_id, medicine_code=code, batch_no=batch_no)
+            for msp_id, code, batch_no in sorted(map(tuple, recalled))
+        ],
+    )
