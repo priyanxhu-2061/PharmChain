@@ -1,6 +1,7 @@
-"""The buyer's check of a pack. What it says is read from the ledger, never from our copy.
+"""The buyer's check of a label, and the record of every check. What it says is read from the
+ledger, never from our copy. The scratch code: services/redemption.py.
 
-A check that cannot be decided is an error, never a result.
+A label that cannot be judged is an error, never a result.
 """
 
 import hashlib
@@ -264,15 +265,34 @@ def try_to_store(
     try:
         return store(session, check, device, stage=stage, code_result=code_result, result=result)
     except SQLAlchemyError as error:
-        # Never the message: it can quote the row.
-        state = getattr(getattr(error, "orig", None), "sqlstate", None) or "no SQLSTATE"
-        log.error("a check was not stored: %s (%s)", type(error).__name__, state)
+        let_go(session, error)
+        return None
+
+
+def let_go(session: Session, error: SQLAlchemyError) -> None:
+    """After a check could not be stored: logs it, and leaves the session usable."""
+    # Never the message: it can quote the row.
+    state = getattr(getattr(error, "orig", None), "sqlstate", None) or "no SQLSTATE"
+    log.error("a check was not stored: %s (%s)", type(error).__name__, state)
     try:
         session.rollback()
     except SQLAlchemyError:
         # The connection is gone. Without this, closing the session would try it once more.
         session.invalidate()
-    return None
+
+
+def told(
+    check: LabelCheck, result: str, reference: str | None, first_used_at: datetime | None = None
+) -> CheckOut:
+    return CheckOut(
+        result=result,
+        pack=check.pack,
+        expired=check.expired,
+        recall_requested=check.recall_requested,
+        reference=reference,
+        checked_at=check.checked_at,
+        first_used_at=first_used_at,
+    )
 
 
 def scan(session: Session, gateway: GatewayClient, asked: ScanRequest) -> CheckOut:
@@ -280,12 +300,4 @@ def scan(session: Session, gateway: GatewayClient, asked: ScanRequest) -> CheckO
     reference = try_to_store(
         session, check, asked.device, stage="SCAN", code_result="NONE", result=check.result
     )
-    return CheckOut(
-        result=check.result,
-        pack=check.pack,
-        expired=check.expired,
-        recall_requested=check.recall_requested,
-        reference=reference,
-        checked_at=check.checked_at,
-        first_used_at=None,
-    )
+    return told(check, check.result, reference)

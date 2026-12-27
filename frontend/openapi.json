@@ -120,7 +120,7 @@
         "type": "object"
       },
       "CheckOut": {
-        "description": "The answer to a check. Whether a pack is sold or used is not told for its label alone:\nwho copies QR codes could otherwise find out which packs are worth copying.",
+        "description": "The answer to a check. Whether a pack is sold or used is told only after the right scratch\ncode: who copies QR codes could otherwise find out which packs are worth copying.",
         "properties": {
           "checkedAt": {
             "format": "date-time",
@@ -173,7 +173,14 @@
               "NOT_REGISTERED",
               "RECORD_MISMATCH",
               "RECALLED",
-              "READY"
+              "READY",
+              "TRY_LATER",
+              "WRONG_CODE",
+              "NO_SALE",
+              "ALREADY_CHECKED",
+              "ALREADY_USED",
+              "WAITING",
+              "PASSED"
             ],
             "title": "Result",
             "type": "string"
@@ -676,6 +683,32 @@
           "decidedAt"
         ],
         "title": "RecallOut",
+        "type": "object"
+      },
+      "RedeemRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "device": {
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "title": "Device",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 1000,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "device",
+          "code"
+        ],
+        "title": "RedeemRequest",
         "type": "object"
       },
       "SaleChangeOut": {
@@ -3927,6 +3960,56 @@
           }
         },
         "summary": "Change User"
+      }
+    },
+    "/api/v1/verify/redeem": {
+      "post": {
+        "operationId": "redeem_api_v1_verify_redeem_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RedeemRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Redeem"
       }
     },
     "/api/v1/verify/scan": {

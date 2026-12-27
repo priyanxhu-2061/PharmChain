@@ -8,8 +8,12 @@ from pydantic import ConfigDict, Field
 from app.core.labels import MAX_LENGTH
 from app.schemas.auth import Input, Output
 
-# READY: the label is right, and the page asks for the scratch code.
-CheckResult = Literal["NOT_REGISTERED", "RECORD_MISMATCH", "RECALLED", "READY"]
+# In order of precedence. READY: the label is right, and the page asks for the scratch code.
+# WAITING: not known yet, so neither a pass nor a failure.
+CheckResult = Literal[
+    "NOT_REGISTERED", "RECORD_MISMATCH", "RECALLED", "READY",
+    "TRY_LATER", "WRONG_CODE", "NO_SALE", "ALREADY_CHECKED", "ALREADY_USED", "WAITING", "PASSED",
+]  # fmt: skip
 
 
 class ScanRequest(Input):
@@ -20,6 +24,11 @@ class ScanRequest(Input):
     label: Annotated[str, Field(max_length=MAX_LENGTH, repr=False)]
     # A secret of 32 random bytes in base64url, which the browser made. Only its hash is kept.
     device: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{43}$", repr=False)]
+
+
+class RedeemRequest(ScanRequest):
+    # As it was typed. The service checks its form, so that a slip has an answer of its own.
+    code: Annotated[str, Field(repr=False)]
 
 
 class PackOut(Output):
@@ -37,8 +46,8 @@ class PackOut(Output):
 
 
 class CheckOut(Output):
-    """The answer to a check. Whether a pack is sold or used is not told for its label alone:
-    who copies QR codes could otherwise find out which packs are worth copying."""
+    """The answer to a check. Whether a pack is sold or used is told only after the right scratch
+    code: who copies QR codes could otherwise find out which packs are worth copying."""
 
     result: CheckResult
     # None if the pack is not registered, or if our record of it cannot be trusted.
@@ -52,5 +61,6 @@ class CheckOut(Output):
     reference: str | None
     # The server's time.
     checked_at: datetime
-    # When the scratch code was first used, where the result says that it was.
+    # When the scratch code was first used, with ALREADY_CHECKED and ALREADY_USED only. None with
+    # ALREADY_USED if the ledger alone knows of the use.
     first_used_at: datetime | None

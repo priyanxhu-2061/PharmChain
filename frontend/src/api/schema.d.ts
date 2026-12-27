@@ -435,6 +435,23 @@ export interface paths {
         patch: operations["change_user_api_v1_users__user_id__patch"];
         trace?: never;
     };
+    "/api/v1/verify/redeem": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Redeem */
+        post: operations["redeem_api_v1_verify_redeem_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/verify/scan": {
         parameters: {
             query?: never;
@@ -519,8 +536,8 @@ export interface components {
         };
         /**
          * CheckOut
-         * @description The answer to a check. Whether a pack is sold or used is not told for its label alone:
-         *     who copies QR codes could otherwise find out which packs are worth copying.
+         * @description The answer to a check. Whether a pack is sold or used is told only after the right scratch
+         *     code: who copies QR codes could otherwise find out which packs are worth copying.
          */
         CheckOut: {
             /**
@@ -541,7 +558,7 @@ export interface components {
              * Result
              * @enum {string}
              */
-            result: "NOT_REGISTERED" | "RECORD_MISMATCH" | "RECALLED" | "READY";
+            result: "NOT_REGISTERED" | "RECORD_MISMATCH" | "RECALLED" | "READY" | "TRY_LATER" | "WRONG_CODE" | "NO_SALE" | "ALREADY_CHECKED" | "ALREADY_USED" | "WAITING" | "PASSED";
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -746,6 +763,15 @@ export interface components {
             requestedBy: string;
             /** Status */
             status: string;
+        };
+        /** RedeemRequest */
+        RedeemRequest: {
+            /** Code */
+            code: string;
+            /** Device */
+            device: string;
+            /** Label */
+            label: string;
         };
         /**
          * SaleChangeOut
@@ -2127,6 +2153,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    redeem_api_v1_verify_redeem_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RedeemRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckOut"];
                 };
             };
             /** @description Validation Error */

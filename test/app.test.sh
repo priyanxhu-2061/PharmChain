@@ -2,7 +2,8 @@
 # Checks the running application. Run it after "bash app.sh up" and "bash app.sh seed".
 # Nothing is skipped: every check below either passes or stops the script with FAIL.
 # It replaces the API container once. It leaves behind four deactivated users and one medicine
-# with four batches, nine units, their shipments and sales, one rejected and one approved recall.
+# with four batches, nine units, their shipments, sales and buyers' checks, one rejected and one
+# approved recall.
 # It suspends the distributor for a moment (it is approved again).
 set -euo pipefail
 
@@ -88,9 +89,12 @@ report_pending() {
   # A write that is on its way is usually settled in a moment.
   sleep 3
   count=$(sql "SELECT count(*) FROM blockchain_transactions t
-    WHERE t.status = 'PENDING' AND EXISTS (
+    WHERE t.status = 'PENDING' AND (EXISTS (
       SELECT 1 FROM audit_logs a JOIN users u ON u.id = a.user_id
-      WHERE a.entity_id = t.entity_id AND u.email LIKE 'apitest-%-$run@medishield.example')") ||
+      WHERE a.entity_id = t.entity_id AND u.email LIKE 'apitest-%-$run@medishield.example')
+      OR (t.function_name = 'RedeemUnit' AND EXISTS (
+      SELECT 1 FROM medicine_units m JOIN medicine_batches b ON b.id = m.batch_id
+      WHERE m.unit_code = t.entity_id AND b.batch_no LIKE '%-$run')))") ||
     count="an unknown number of"
   [[ $count == 0 ]] ||
     echo "$count writes of this run are still PENDING: wait five minutes, then run: bash app.sh reconcile" >&2
@@ -1317,6 +1321,84 @@ expect 200 "the units after the cancellation" mfr GET "/units?batch_id=$batch&st
 [[ $(<"$body") == "[]" ]] || fail "a pack of the cancelled shipment is still on its way"
 echo "ok: a recalled pack is not accepted, shipped or sold, but can be rejected; a shipment is cancelled"
 
+# Buyers check packs through the web server, without signing in. The codes and the secrets of two
+# devices stay in files, and the logs and the database are searched for them at the end.
+for device in one two; do
+  openssl rand 32 | base64 | tr '+/' '-_' | tr -d '=\n' >"$tmp/device-$device"
+  printf 'device %s\n' "$(<"$tmp/device-$device")" >>"$tmp/session-secrets"
+done
+# buyer PATH FILE UNIT DEVICE [wrong] : checks this pack, whose label is in FILE. Prints the status
+# and the result. "wrong" changes the last character of the code.
+buyer() {
+  local status result
+  python3 -c 'import json, sys
+path, labels, unit, device, mode = sys.argv[1:6]
+label = next(each for each in json.load(open(labels))["labels"] if each["unitCode"] == unit)
+asked = {"label": label["qrText"].split("#")[1], "device": open(device).read()}
+if path == "redeem":
+    code = label["scratchCode"]
+    if mode == "wrong":
+        code = code[:-1] + ("3" if code[-1] == "2" else "2")
+        with open(sys.argv[6], "a") as secrets:
+            print("wrong-code", code, file=secrets)
+    asked["code"] = code
+print(json.dumps(asked))' "$1" "$2" "$3" "$tmp/device-$4" "${5-right}" "$tmp/session-secrets" >"$body.asked"
+  status=$(request -o "$body" -w '%{http_code}' -H 'Content-Type: application/json' \
+    -H "Idempotency-Key: $(</proc/sys/kernel/random/uuid)" --data "@$body.asked" "$WEB/api/v1/verify/$1") ||
+    fail "no answer to a buyer's check"
+  result=$(field result 2>/dev/null) || fail "a buyer's check gave $status ($(problem))"
+  echo "$status $result"
+}
+# told WANTED WHAT ARGS... : "buyer ARGS" must print WANTED.
+told() {
+  local wanted="$1" what="$2" seen
+  shift 2
+  seen=$(buyer "$@")
+  [[ $seen == "$wanted" ]] || fail "$what gave $seen instead of $wanted"
+}
+# uses UNIT : how many writes used the code of this pack, and what became of them.
+uses() {
+  sql "SELECT count(*), min(status), max(status) FROM blockchain_transactions
+    WHERE function_name = 'RedeemUnit' AND entity_id = '$1'"
+}
+# used_once UNIT : the ledger's history of this pack ends with its one use, and we sent one write.
+used_once() {
+  [[ $(uses "$1") == "1|COMMITTED|COMMITTED" ]] || fail "the writes for one pack are: $(uses "$1")"
+  expect 200 "the history of a used pack" reg GET "/units/$1/history"
+  python3 -c 'import json, sys
+answer = json.load(open(sys.argv[1]))
+states = [entry["status"] for entry in answer["entries"]]
+sys.exit(not (answer["recordMatches"] and states[-1] == "REDEEMED" and states.count("REDEEMED") == 1))' "$body" ||
+    fail "the ledger does not show exactly one use of the pack"
+}
+told "200 READY" "the label of a sold pack" scan "$tmp/units-a" "${a[0]}" one
+[[ $(field pack.batchNo) == "A-$run" ]] || fail "the label shows another batch"
+told "200 WRONG_CODE" "a wrong code" redeem "$tmp/units-a" "${a[0]}" one wrong
+[[ $(uses "${a[0]}") == "0||" ]] || fail "a wrong code was sent to the ledger"
+told "200 PASSED" "the right code" redeem "$tmp/units-a" "${a[0]}" one
+[[ $(field firstUsedAt) == None && $(field reference) != None ]] || fail "the pass has a time of first use, or no reference"
+told "200 ALREADY_CHECKED" "the same code from the same device" redeem "$tmp/units-a" "${a[0]}" one
+[[ $(field firstUsedAt) != None ]] || fail "the second check does not say when the first was"
+told "200 ALREADY_USED" "the same code from another device" redeem "$tmp/units-a" "${a[0]}" two
+[[ $(field firstUsedAt) != None ]] || fail "the other device is not told when the code was used"
+used_once "${a[0]}"
+told "200 NO_SALE" "the code of a pack that is not sold" redeem "$tmp/units-a" "${a[2]}" one
+[[ $(uses "${a[2]}") == "0||" ]] || fail "the code of a pack that is not sold was sent to the ledger"
+told "200 RECALLED" "the code of a recalled pack" redeem "$tmp/units-r" "${r[0]}" one
+[[ $(uses "${r[0]}") == "0||" ]] || fail "the code of a recalled pack was sent to the ledger"
+echo "ok: through the web server, a scratch code passes once, and a second device is told that it was used"
+
+# Both devices at the same moment, with the other sold pack.
+at_once() { buyer redeem "$tmp/units-a" "${a[1]}" "$1" >"$tmp/at-once-$1"; }
+together "at_once one" "at_once two"
+seen=$(sort "$tmp/at-once-one" "$tmp/at-once-two")
+[[ $seen == $'200 PASSED\n202 WAITING' || $seen == $'200 ALREADY_USED\n200 PASSED' ]] ||
+  fail "two devices at the same moment were told: $seen"
+used_once "${a[1]}"
+docker logs "$web" >"$tmp/web-log" 2>&1
+grep -qF 'POST /api/v1/verify/redeem 200' "$tmp/web-log" || fail "the web server's log does not hold the checks"
+echo "ok: two devices at the same moment make one use on the ledger, and only one passes"
+
 
 expect 403 "a pharmacy user registering a batch" pha POST /batches "$(batch_body P)"
 [[ $(field code) == FORBIDDEN ]] || fail "a pharmacy user was refused with $(field code)"
@@ -1376,8 +1458,10 @@ echo "ok: X-Forwarded-For does not get around the limit on failed logins"
 docker exec "$db" pg_dump -U medishield medishield >"$tmp/dump" || fail "could not read the database"
 grep -qF "A-$run" "$tmp/dump" || fail "the copy of the database does not even hold this run's batch"
 absent -qiF -f <(sed -n 's/^code //p' "$tmp/session-secrets") "$tmp/dump" || fail "a scratch code is in the database"
+absent -qiF -f <(sed -n 's/^\(wrong-code\|device\) //p' "$tmp/session-secrets") "$tmp/dump" ||
+  fail "a wrong code or a device secret is in the database"
 absent -qF -f "$tmp/file-secrets" "$tmp/dump" || fail "a key, a password or the pepper is in the database"
-echo "ok: the database holds no scratch code, no pepper, no password in plain text and no key"
+echo "ok: the database holds no scratch code, no device secret, no pepper, no password in plain text and no key"
 
 # Last, so that the logs hold everything done above. Every container of both projects.
 {
@@ -1388,6 +1472,8 @@ echo "ok: the database holds no scratch code, no pepper, no password in plain te
 # Four from the temporary client and six logins; eight labels, each code in its two forms.
 [[ $(grep -c '^token ' "$tmp/secrets") == 10 ]] || fail "not every token is in the list to search for"
 [[ $(grep -c '^code ' "$tmp/secrets") == 16 ]] || fail "not every scratch code is in the list to search for"
+[[ $(grep -c '^device ' "$tmp/secrets") == 2 && $(grep -c '^wrong-code ' "$tmp/secrets") == 1 ]] ||
+  fail "a device secret or the wrong code is not in the list to search for"
 for project in medishield medishield-app; do
   docker ps -aq --filter "label=com.docker.compose.project=$project"
 done >"$tmp/containers"
@@ -1397,6 +1483,7 @@ while read -r container; do
 done <"$tmp/containers"
 # That the search looks in the right place.
 grep -q 'POST /api/v1/auth/login' "$tmp/logs" || fail "the logs gathered do not even hold the logins"
+grep -q 'POST /api/v1/verify/redeem' "$tmp/logs" || fail "the logs gathered do not hold the buyers' checks"
 while read -r kind value; do
   [[ -n $value ]] || fail "an empty $kind would match everything"
   absent -qF -f <(printf '%s\n' "$value") "$tmp/logs" || fail "a secret ($kind) is in the logs"
@@ -1407,7 +1494,7 @@ absent -qE 'eyJ[A-Za-z0-9_-]+\.eyJ' "$tmp/logs" || fail "a token is in the logs"
 # The first passwords are not known here, so their line as app.sh seed prints it is searched.
 absent -qE 'admin@[a-z]+\.medishield\.example +[A-Za-z0-9_-]{24}' "$tmp/logs" ||
   fail "a password printed by seed is in the logs"
-echo "ok: the logs of $(wc -l <"$tmp/containers") containers hold no password, no key, no pepper, no scratch code and no token"
+echo "ok: the logs of $(wc -l <"$tmp/containers") containers hold no password, no key, no pepper, no scratch code, no device secret and no token"
 
 passed=yes
 echo "PASS: ${#ORGS[@]} gateways, one organisation each, and the complete system behind them"
