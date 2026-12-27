@@ -50,6 +50,8 @@ api_removed=""
 phone_open=""
 # Where the user's own files for phones are kept while this script has others in their place.
 phone_kept=""
+# Set when that copy is still in $tmp, and is the only one.
+keep_tmp=""
 edited_medicine=""
 # The distributor's ID while it may be suspended.
 suspended=""
@@ -139,9 +141,13 @@ restore_phone_files() {
   if [[ $status == 0 ]]; then
     rm -rf "${phone_kept:?}"
   else
-    # Out of the folder that the clean-up deletes.
-    mv "$phone_kept" "$tmp-phone-files"
-    echo "FAIL: your files for phones are not back in secrets/. They are in $tmp-phone-files: move them there by hand" >&2
+    # Out of the folder that the clean-up deletes, or that folder stays.
+    if mv "$phone_kept" "$tmp-phone-files"; then
+      phone_kept="$tmp-phone-files"
+    else
+      keep_tmp=yes
+    fi
+    echo "FAIL: your files for phones are not back in secrets/. They are in $phone_kept: move them there by hand" >&2
   fi
   phone_kept=""
   trap - INT TERM HUP
@@ -194,7 +200,11 @@ cleanup() {
     [[ $status != 0 ]] || status=1
     [[ -z ${run-} ]] || report_pending
   fi
-  rm -rf "$tmp"
+  if [[ -z $keep_tmp ]]; then
+    rm -rf "$tmp"
+  else
+    find "$tmp" -mindepth 1 -maxdepth 1 ! -name phone-kept -exec rm -rf {} +
+  fi
   exit "$status"
 }
 trap cleanup EXIT
@@ -1814,10 +1824,13 @@ echo "ok: both servers allow 5 checks a second and 20 at once for an address, an
 # network where nothing is called "api"; the log line of another path shows that the search works.
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$tmp/alone-key.pem" -out "$tmp/alone-cert.pem" \
   -days 1 -subj /CN=test 2>/dev/null
-for config in web:nginx.conf phone:nginx-phone.conf; do
+# alone CONFIG [DOCKER_ARGS...] : starts one, and sets $alone to its address.
+alone() {
+  local config="$1" i
+  shift
   docker run -d --name "$client" --network medishield --dns 127.0.0.1 --user "$(id -u):$(id -g)" --read-only --cap-drop ALL \
     --tmpfs /tmp -v "$tmp/alone-cert.pem:/run/medishield/${config%:*}-cert.pem:ro" \
-    -v "$tmp/alone-key.pem:/run/medishield/${config%:*}-private.pem:ro" \
+    -v "$tmp/alone-key.pem:/run/medishield/${config%:*}-private.pem:ro" "$@" \
     medishield-web:1.0.0 nginx -c "/etc/nginx/${config#*:}" -e stderr -g "daemon off;" >/dev/null
   alone="https://$(address_of "$client" medishield):8443"
   for ((i = 0; ; i++)); do
@@ -1825,6 +1838,9 @@ for config in web:nginx.conf phone:nginx-phone.conf; do
     ((i < 10)) || fail "the server of $config does not start"
     sleep 1
   done
+}
+for config in web:nginx.conf phone:nginx-phone.conf; do
+  alone "$config"
   status=$(request -k -o /dev/null -w '%{http_code}' -X POST "$alone/api/v1/verify/scan")
   docker logs "$client" >"$tmp/alone-log" 2>&1
   [[ $status == 502 ]] && grep -qF 'POST /api/v1/verify/scan 502' "$tmp/alone-log" ||
@@ -1837,6 +1853,22 @@ for config in web:nginx.conf phone:nginx-phone.conf; do
   docker rm -f "$client" >/dev/null
 done
 echo "ok: when the API fails, the log of a check has no address"
+
+# A caller who hangs up counts until the API is done. The same containers, now with something called
+# "api" that takes a check and never answers. After 20 callers who gave up, one more is one too many.
+for config in web:nginx.conf phone:nginx-phone.conf; do
+  alone "$config" --network-alias api
+  docker exec -d "$client" nc -lk -p 8000 -e sleep 60
+  for ((i = 0; i < 20; i++)); do
+    status=0
+    request -k -o /dev/null --max-time 0.5 -X POST "$alone/api/v1/verify/scan" 2>/dev/null || status=$?
+    [[ $status == 28 ]] || fail "$config: a check that nobody answers ended with $status, not by its time"
+  done
+  status=$(request -k -o /dev/null --max-time 5 -w '%{http_code}' -X POST "$alone/api/v1/verify/scan" 2>/dev/null) || true
+  [[ $status == 429 ]] || fail "$config forgets the callers who hang up, and the API still works for them: $status"
+  docker rm -f "$client" >/dev/null
+done
+echo "ok: in both servers, a caller who hangs up counts until the API is done"
 
 docker logs "$phone" >"$tmp/phone-log" 2>&1
 grep -qF 'POST /api/v1/verify/redeem 200' "$tmp/phone-log" || fail "the log of web-phone does not hold the checks"

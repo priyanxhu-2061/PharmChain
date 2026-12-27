@@ -21,7 +21,8 @@ const reachedFrom = files => {
     return reached;
 };
 
-const needed = reachedFrom(['verify.html']);
+// The service worker too, even if no file names it: a phone keeps the one it has until it gets another.
+const needed = reachedFrom(['verify.html', 'verify-sw.js']);
 
 // One file that names a staff page would bring all of that page along, so the build stops then.
 const forBuyers = namedIn('verify.html');

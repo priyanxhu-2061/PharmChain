@@ -40,6 +40,13 @@ test('copies the page of the buyer and what it needs, and no file of the staff p
     });
 });
 
+test('copies a service worker that no file names, so that it replaces the one on the phones', () => {
+    expect(run({ 'assets/verify-1.js': 'shared-1.js' })).toMatchObject({
+        status: 0,
+        copied: ['assets/font-1.woff2', 'assets/shared-1.js', 'assets/verify-1.js', 'verify-sw.js', 'verify.html'],
+    });
+});
+
 test.each([
     ['the staff page itself', 'index.html', { 'verify-sw.js': 'verify.html index.html' }],
     ['the staff page, named by a shared file', 'index.html', { 'assets/shared-1.js': 'index.html' }],
