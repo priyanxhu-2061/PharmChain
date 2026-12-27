@@ -13,7 +13,7 @@ networks:
   app:
     name: medishield-app
     internal: true
-  # For the API and the web server, because an internal network cannot publish a port. Without
+  # For the API and the web servers, because an internal network cannot publish a port. Without
   # masquerade their packets to other computers keep a private address, so no answer comes back
   # and no connection is made. It does not stop every outgoing packet: one can still leave.
   web:
@@ -65,6 +65,33 @@ x-backend: &backend
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
+
+# The web server of the application, and the one for phones.
+x-web: &web
+  image: medishield-web:1.0.0
+  pull_policy: never
+  # The private key can be read by its owner only, as for the gateways.
+  user: "${APP_UID:?start this with app.sh}:${APP_GID:?start this with app.sh}"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  # Only here, so they reach no database and no gateway.
+  networks: [web]
+  # As for the API: no outside name is looked up.
+  dns: [127.0.0.1]
+  # Where nginx keeps its process ID and temporary files.
+  tmpfs: [/tmp]
+  healthcheck:
+    # A page that both have, and not the API: the server is not ill because the API is. The
+    # certificate is not checked: this asks only whether the server answers.
+    test: [CMD, curl, -ksf, -o, /dev/null, https://127.0.0.1:8443/verify]
+    interval: 10s
+    timeout: 5s
+    retries: 3
+    start_period: 30s
+    start_interval: 1s
+  # A stop lets running requests finish; one may wait 150 s for the API.
+  stop_grace_period: 160s
 
 # What the application database and the test database share.
 x-postgres: &postgres
@@ -193,42 +220,35 @@ services:
     stop_grace_period: 130s
 
   # The web server: the pages over HTTPS, and /api passed on to the API (frontend/nginx.conf).
-  # On "web" only, so it reaches no database and no gateway.
   web:
-    image: medishield-web:1.0.0
-    pull_policy: never
+    <<: *web
     build:
       context: ./frontend
       secrets: [build_ca]
-    # The private key can be read by its owner only, as for the gateways.
-    user: "${APP_UID:?start this with app.sh}:${APP_GID:?start this with app.sh}"
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    networks: [web]
     ports: ["127.0.0.1:5173:8443"]
-    # As for the API: no outside name is looked up.
-    dns: [127.0.0.1]
     volumes:
       - {<<: *file, source: ./secrets/web-cert.pem, target: /run/medishield/web-cert.pem}
       - {<<: *file, source: ./secrets/web-private.pem, target: /run/medishield/web-private.pem}
-    # Where nginx keeps its process ID and temporary files.
-    tmpfs: [/tmp]
     # Read once, at start, like the gateways' files. The private key changes only together
     # with the certificate.
     labels:
       medishield.keys: ${WEB_KEYS_HASH-}
-    healthcheck:
-      # Its own page only: the server is not ill because the API is. The certificate is not
-      # checked: this asks only whether the server answers.
-      test: [CMD, curl, -ksf, -o, /dev/null, https://127.0.0.1:8443/]
-      interval: 10s
-      timeout: 5s
-      retries: 3
-      start_period: 30s
-      start_interval: 1s
-    # A stop lets running requests finish; one may wait 150 s for the API.
-    stop_grace_period: 160s
+
+  # The way in for phones on the same network: the check of a pack and nothing else
+  # (frontend/nginx-phone.conf). The only port that other computers can reach. Started only by
+  # "app.sh up --phone", with "--profile phone", and removed by a plain "app.sh up".
+  web-phone:
+    <<: *web
+    profiles: [phone]
+    command: [nginx, -c, /etc/nginx/nginx-phone.conf, -e, stderr, -g, "daemon off;"]
+    ports: ["0.0.0.0:5174:8443"]
+    volumes:
+      - {<<: *file, source: ./secrets/phone-cert.pem, target: /run/medishield/phone-cert.pem}
+      - {<<: *file, source: ./secrets/phone-private.pem, target: /run/medishield/phone-private.pem}
+      # Public: phones download it.
+      - {<<: *file, source: ./secrets/phone-ca.pem, target: /run/medishield/phone-ca.pem}
+    labels:
+      medishield.keys: ${PHONE_KEYS_HASH-}
 
   # Run by app.sh before the API starts, then removed. The only container of ours that gets
   # the password of the database's owner.

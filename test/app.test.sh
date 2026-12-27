@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Checks the running application. Run it after "bash app.sh up" and "bash app.sh seed".
 # Nothing is skipped: every check below either passes or stops the script with FAIL.
-# It replaces the API container once. It leaves behind four deactivated users and one medicine
-# with four batches, nine units, their shipments, sales and buyers' checks, one rejected and one
+# It replaces the API container three times. It leaves behind four deactivated users and one medicine
+# with four batches, ten units, their shipments, sales and buyers' checks, one rejected and one
 # approved recall.
+# It opens port 5174 to the network for about half a minute, and closes it again.
 # It suspends the distributor for a moment (it is approved again).
 set -euo pipefail
 
@@ -43,6 +44,8 @@ client="medishield-app-test-$$"
 stopped_gateway=""
 # Set while this script has removed the API container.
 api_removed=""
+# Set while the way in for phones may be open.
+phone_open=""
 edited_medicine=""
 # The distributor's ID while it may be suspended.
 suspended=""
@@ -120,13 +123,13 @@ cleanup() {
   trap - EXIT
   docker rm -f "$client" >/dev/null 2>&1 || true
   # After the line above: the placeholder holds the address and would otherwise stay.
-  if [[ -n $api_removed ]]; then
-    echo "the API container was removed by this script: starting the application again" >&2
+  if [[ -n $api_removed || -n $phone_open ]]; then
+    echo "this script removed the API container or opened port 5174: starting the application again" >&2
     if bash app.sh up --no-build >"$tmp/restore.log" 2>&1; then
-      echo "the API is running again" >&2
+      echo "the application is as it was before" >&2
     else
       tail -30 "$tmp/restore.log" >&2
-      echo "FAIL: the API is NOT running. Start it with: bash app.sh up --no-build" >&2
+      echo "FAIL: the API may not run, or port 5174 may be open. Run: bash app.sh up --no-build" >&2
       status=1
     fi
   fi
@@ -179,6 +182,7 @@ for file in secrets/token-private.pem secrets/token-public.pem secrets/db-passwo
   git check-ignore -q "$file" || fail "Git does not ignore $file"
 done
 
+[[ -z $(service web-phone) ]] || fail "port 5174 is open to phones: run app.sh up without --phone first"
 [[ $(docker network inspect -f '{{.Internal}}' medishield-app) == true ]] ||
   fail "the network medishield-app is missing or not internal"
 
@@ -399,8 +403,8 @@ actual=$(docker inspect -f '{{range .Mounts}}{{println .Source .Destination .RW}
 [[ $actual == "$expected" ]] || fail "api has the wrong mounts:
 $actual"
 
-# curl, never through a web proxy. The certificate is that of the web server.
-request() { curl --noproxy '*' --cacert secrets/web-cert.pem -sS --max-time 150 "$@"; }
+# curl, never through a web proxy. The certificate is that of the web server, or CA before it.
+request() { curl --noproxy '*' --cacert "${CA:-secrets/web-cert.pem}" -sS --max-time 150 "$@"; }
 API=http://127.0.0.1:8000/api/v1
 [[ $(request -o /dev/null -w '%{http_code}' "$API/health") == 200 ]] || fail "the API does not answer on 127.0.0.1:8000"
 # An address of this computer that is not 127.0.0.1.
@@ -548,13 +552,14 @@ WEB=https://localhost:5173
 year="public, max-age=31536000, immutable"
 # answer STATUS CACHE URL [CURL_ARGS...] : the answer of the web server has this status, and each
 # of these headers exactly once. CAMERA=(self) before it: for the page that may use the camera.
+policy="default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 answer() {
   local wanted="$1" cache="$2" url="$3" camera="${CAMERA-()}" status line
   shift 3
   status=$(request -D "$tmp/headers" -o "$body" -w '%{http_code}' "$@" "$url") || fail "no answer from $url"
   [[ $status == "$wanted" ]] || fail "$url: $status instead of $wanted"
   for line in "Server: nginx" "Cache-Control: $cache" \
-    "Content-Security-Policy: default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" \
+    "Content-Security-Policy: $policy" \
     "X-Content-Type-Options: nosniff" "Referrer-Policy: no-referrer" \
     "Permissions-Policy: camera=$camera, microphone=(), geolocation=()"; do
     [[ $(grep -ic "^${line%%:*}:" "$tmp/headers") == 1 && $(tr -d '\r' <"$tmp/headers" | grep -icxF "$line") == 1 ]] ||
@@ -588,6 +593,15 @@ for path in "${files[@]}"; do
   esac
 done
 answer 404 no-store "$WEB/assets/none.js"
+# compressed URL [CURL_ARGS...] : how often the answer says that it is compressed, for a client that
+# takes that.
+compressed() {
+  request -o /dev/null -D "$tmp/headers" -H 'Accept-Encoding: gzip' "$@" || fail "no answer from $1"
+  tr -d '\r' <"$tmp/headers" | grep -icxF 'content-encoding: gzip' || true
+}
+for path in / /verify "${files[@]}"; do
+  [[ $(compressed "$WEB$path") == 1 ]] || fail "$path is not compressed"
+done
 # A range is ignored: nginx's own answer to one it cannot give would carry every header twice,
 # and on a built file the year.
 answer 200 "$year" "$WEB$script_path" -H 'Range: bytes=99999999-'
@@ -724,9 +738,9 @@ exec "$REAL_DOCKER" "$@"
 EOF
 chmod 700 "$tmp/bin/docker"
 real_docker=$(command -v docker)
-# offline_up [MISSING_IMAGE]
+# offline_up [OPTIONS...] : MISSING_IMAGE=NAME before it reports that image as missing.
 offline_up() {
-  REAL_DOCKER="$real_docker" MISSING_IMAGE="${1-}" PATH="$tmp/bin:$PATH" bash app.sh up --no-build
+  REAL_DOCKER="$real_docker" MISSING_IMAGE="${MISSING_IMAGE-}" PATH="$tmp/bin:$PATH" bash app.sh up --no-build "$@"
 }
 # The public half of the label key is removed first: up derives it from the private one again.
 hashes_before=$(sha256sum secrets/*)
@@ -737,14 +751,31 @@ offline_up >"$tmp/up.log" 2>&1 || { tail -30 "$tmp/up.log" >&2; fail "up --no-bu
 [[ $(service api) == "$api" && $(service db) == "$db" ]] || fail "up --no-build replaced a container"
 for image in medishield-api:1.0.0 medishield-gateway:1.0.0 medishield-web:1.0.0 postgres:17-alpine; do
   refused=0
-  said=$(offline_up "$image" 2>&1) || refused=$?
+  said=$(MISSING_IMAGE="$image" offline_up 2>&1) || refused=$?
   [[ $refused != 0 && $said == *"The image $image is missing"* ]] ||
     fail "up --no-build without $image did not say so: $said"
 done
-refused=0
-bash app.sh up --nobuild >/dev/null 2>&1 || refused=$?
-[[ $refused == 2 ]] || fail "up with an unknown option did not show the usage (status $refused)"
+for options in --nobuild --phone "--phone 10.0.0.1 --phone 10.0.0.2"; do
+  refused=0
+  # shellcheck disable=SC2086
+  bash app.sh up $options >/dev/null 2>&1 || refused=$?
+  [[ $refused == 2 ]] || fail "up $options did not show the usage (status $refused)"
+done
 echo "ok: up --no-build starts without building, derives a lost public key again, and names a missing image"
+
+# Only a private IPv4 address is taken for phones, and any other stops up before it does anything.
+containers_before=$(docker ps -aq --no-trunc | sort)
+for address in 8.8.8.8 172.15.0.1 172.32.0.1 192.169.0.1 127.0.0.1 169.254.1.1 0.0.0.0 192.168.1 192.168.1.1.1 \
+  192.168.1.256 192.168.01.20 012.0.0.1 0x0a.0.0.1 -10.0.0.1 10.0.0.1/24 10.0.0.1:5174 fd00::1 localhost \
+  my-computer.local "" " 10.0.0.1" $'10.0.0.1\n' '10.0.0.1,DNS:example.com' --no-build; do
+  refused=0
+  said=$(offline_up --phone "$address" 2>&1) || refused=$?
+  [[ $refused == 1 && $said == *"is not a private IPv4 address"* ]] ||
+    fail "up --phone \"$address\" was not refused (status $refused): $said"
+done
+[[ $(sha256sum secrets/*) == "$hashes_before" ]] || fail "up with a wrong address made or changed a file"
+[[ $(docker ps -aq --no-trunc | sort) == "$containers_before" ]] || fail "up with a wrong address changed a container"
+echo "ok: up --phone refuses public, malformed and missing addresses and names, and changes nothing"
 
 # A file that is lost must stop up before a new one is made. In a copy of the project, so that the
 # real files stay where they are. Should up go on all the same, the stand-in ends it before any
@@ -774,9 +805,9 @@ echo "ok: up stops and names the file when the pepper, the label key or the data
 self_signed() {
   openssl req -x509 -new -key "$copy/secrets/web-private.pem" -subj /CN=localhost -days "$1" -out "$copy/secrets/web-cert.pem"
 }
-# copy_up : what up does to the copy's files.
+# copy_up [OPTIONS...] : what up does to the copy's files.
 copy_up() {
-  REAL_DOCKER="$real_docker" NO_MIGRATE=1 PATH="$tmp/bin:$PATH" bash "$copy/app.sh" up --no-build >"$tmp/up.log" 2>&1 || true
+  REAL_DOCKER="$real_docker" NO_MIGRATE=1 PATH="$tmp/bin:$PATH" bash "$copy/app.sh" up "$@" --no-build >"$tmp/up.log" 2>&1 || true
   grep -q "the stand-in refuses to migrate" "$tmp/up.log" || { tail -30 "$tmp/up.log" >&2; fail "up in the copy stopped early"; }
 }
 other_secrets() { (cd "$copy/secrets" && find . -type f ! -name 'web-*' -exec sha256sum {} + | sort); }
@@ -810,6 +841,109 @@ rm -rf "$copy"
 [[ $(service api) == "$api" && $(service db) == "$db" && $(service web) == "$web" ]] ||
   fail "up in the copy replaced a container"
 echo "ok: up replaces the web certificate when it runs out, is lost or does not match, and nothing else"
+
+# The certificate for phones, also in a copy. Its authority's key must be left nowhere: every
+# temporary file would go to $tmp/scratch.
+mkdir "$copy" "$tmp/scratch"
+cp app.sh compose.yaml "$copy"
+ln -s "$PWD/network" "$copy/network"
+cp -Rp secrets "$copy/secrets"
+rm -f "$copy"/secrets/phone-*
+not_phone() { (cd "$copy/secrets" && find . -type f ! -name 'phone-*' -exec sha256sum {} + | sort); }
+phone_files() { (cd "$copy/secrets" && sha256sum phone-ca.pem phone-cert.pem phone-private.pem 2>&1) || true; }
+before=$(not_phone)
+# extensions_of FILE : one line for each extension, "name|value", in any order.
+extensions_of() {
+  openssl x509 -in "$1" -noout -ext basicConstraints,keyUsage,extendedKeyUsage,subjectAltName |
+    sed 's/^ *//; s/ *$//' | paste -d'|' - - | sort
+}
+# days FILE : for how many days this certificate is valid.
+days() {
+  local from to
+  from=$(openssl x509 -in "$1" -noout -startdate | cut -d= -f2)
+  to=$(openssl x509 -in "$1" -noout -enddate | cut -d= -f2)
+  echo $((($(date -d "$to" +%s) - $(date -d "$from" +%s)) / 86400))
+}
+# good_phone_files FOLDER ADDRESS : the three belong together and are what a phone asks for.
+good_phone_files() {
+  local ca="$1/phone-ca.pem" cert="$1/phone-cert.pem" key="$1/phone-private.pem"
+  [[ $(stat -c %a "$ca" "$cert" "$key") == $'600\n600\n600' ]] || fail "the files for phones do not have mode 600"
+  openssl verify -x509_strict -purpose sslserver -verify_ip "$2" -CAfile "$ca" "$cert" >/dev/null ||
+    fail "the certificate for phones is not accepted with its authority for $2"
+  [[ $(openssl x509 -in "$cert" -noout -pubkey) == "$(openssl pkey -in "$key" -pubout)" ]] ||
+    fail "the certificate for phones does not belong to its key"
+  [[ $(extensions_of "$ca") == "X509v3 Basic Constraints: critical|CA:TRUE, pathlen:0
+X509v3 Key Usage: critical|Certificate Sign" ]] || fail "the authority has other extensions: $(extensions_of "$ca")"
+  [[ $(extensions_of "$cert") == "X509v3 Basic Constraints: critical|CA:FALSE
+X509v3 Extended Key Usage:|TLS Web Server Authentication
+X509v3 Key Usage: critical|Digital Signature
+X509v3 Subject Alternative Name:|IP Address:$2" ]] || fail "the certificate for phones has other extensions: $(extensions_of "$cert")"
+  [[ $(openssl x509 -in "$ca" -noout -subject) == *MediShield*demonstration* ]] ||
+    fail "the name of the authority does not say what it is"
+  [[ $(days "$cert") == 397 && $(days "$ca") == 398 ]] || fail "the certificates for phones have another lifetime"
+}
+# The order of the two options does not matter.
+TMPDIR="$tmp/scratch" copy_up --phone 10.0.0.1
+good_phone_files "$copy/secrets" 10.0.0.1
+kept=$(phone_files)
+REAL_DOCKER="$real_docker" NO_MIGRATE=1 PATH="$tmp/bin:$PATH" bash "$copy/app.sh" up --no-build --phone 10.0.0.1 >"$tmp/up.log" 2>&1 || true
+grep -q "the stand-in refuses to migrate" "$tmp/up.log" || fail "up --no-build --phone stopped early"
+[[ $(phone_files) == "$kept" ]] || fail "up made a new certificate for the same address"
+copy_up
+[[ $(phone_files) == "$kept" ]] || fail "up without --phone changed the certificate for phones"
+# No private key but the ones known, and no file left over.
+[[ -z $(ls -A "$tmp/scratch") ]] || fail "up left temporary files: $(ls -A "$tmp/scratch")"
+[[ $(cd "$copy/secrets" && grep -l 'PRIVATE KEY' ./* | sort | tr '\n' ' ') == \
+  "./label-private.pem ./phone-private.pem ./token-private.pem ./web-private.pem " ]] || fail "secrets/ holds another private key"
+[[ $(openssl x509 -in "$copy/secrets/phone-ca.pem" -noout -pubkey) != "$(openssl pkey -in "$copy/secrets/phone-private.pem" -pubout)" ]] ||
+  fail "the key of the authority is the one that was kept"
+# signed DAYS : another pair of authority and certificate for the copy's key, valid for this long.
+signed() {
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$tmp/ca-key" -subj /CN=test -days 400 \
+    -out "$copy/secrets/phone-ca.pem" 2>/dev/null
+  openssl req -x509 -new -key "$copy/secrets/phone-private.pem" -CA "$copy/secrets/phone-ca.pem" -CAkey "$tmp/ca-key" \
+    -subj /CN=test -days "$1" -addext subjectAltName=IP:10.0.0.1 -addext basicConstraints=critical,CA:FALSE \
+    -out "$copy/secrets/phone-cert.pem"
+}
+for change in "signed 29" "rm $copy/secrets/phone-ca.pem" "rm $copy/secrets/phone-cert.pem" "rm $copy/secrets/phone-private.pem" \
+  "openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out $copy/secrets/phone-private.pem" \
+  "cp $copy/secrets/web-cert.pem $copy/secrets/phone-ca.pem" "cp /dev/null $copy/secrets/phone-cert.pem"; do
+  $change
+  broken=$(phone_files)
+  copy_up --phone 10.0.0.1
+  [[ $(phone_files) != "$broken" ]] || fail "up kept the certificate for phones after: $change"
+  good_phone_files "$copy/secrets" 10.0.0.1
+done
+signed 31
+kept=$(phone_files)
+copy_up --phone 10.0.0.1
+[[ $(phone_files) == "$kept" ]] || fail "up replaced a certificate for phones with more than 30 days left"
+# 10.0.0.1 is the beginning of this one.
+copy_up --phone 10.0.0.10
+[[ $(phone_files) != "$kept" ]] || fail "up kept the certificate for phones when the address changed"
+good_phone_files "$copy/secrets" 10.0.0.10
+for address in 172.16.0.1 172.31.255.254 192.168.1.20; do
+  copy_up --phone "$address"
+  good_phone_files "$copy/secrets" "$address"
+done
+[[ $(not_phone) == "$before" ]] || fail "up --phone changed another file in secrets/"
+rm -rf "$copy"
+[[ $(service api) == "$api" && $(service web) == "$web" && -z $(service web-phone) ]] || fail "up --phone in the copy replaced a container"
+echo "ok: up --phone makes a certificate for the address, again when it must, and keeps no key of the authority"
+
+# down and clean must also take the container for phones. Read from the command: a stand-in for
+# docker writes it down and removes nothing.
+mkdir "$tmp/recorder"
+cat >"$tmp/recorder/docker" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"$RECORD"
+EOF
+chmod 700 "$tmp/recorder/docker"
+RECORD="$tmp/down" PATH="$tmp/recorder:$PATH" bash app.sh down
+grep -q -- '--profile phone.* down' "$tmp/down" || fail "down leaves the container for phones: $(<"$tmp/down")"
+printf 'yes\n' | RECORD="$tmp/clean" PATH="$tmp/recorder:$PATH" script -qec "bash app.sh clean" /dev/null >/dev/null
+grep -q -- '--profile phone.* down --volumes' "$tmp/clean" || fail "clean leaves the container for phones: $(<"$tmp/clean")"
+echo "ok: down and clean also remove the container for phones"
 
 refused=0
 said=$(bash app.sh clean </dev/null 2>&1) || refused=$?
@@ -941,6 +1075,7 @@ log_in dst "$dst_email" "$dst_password"
 # The same through the web server: log_in checks the three flags of the cookie.
 API="$WEB/api/v1" log_in web "$mfr_email" "$mfr_password"
 API="$WEB/api/v1" expect 200 "reading medicines through the web server" web GET /medicines
+[[ $(compressed "$WEB/api/v1/medicines" -H "@$tmp/web.headers") == 0 ]] || fail "an answer of the API is compressed"
 API="$WEB/api/v1" expect 400 "a query that must arrive" web GET "/medicines?limit=0"
 API="$WEB/api/v1" expect 204 "logging out through the web server" web POST /auth/logout
 # Its log holds the method, the path and the status, and no query.
@@ -1410,6 +1545,186 @@ docker logs "$web" >"$tmp/web-log" 2>&1
 grep -qF 'POST /api/v1/verify/redeem 200' "$tmp/web-log" || fail "the web server's log does not hold the checks"
 echo "ok: two devices at the same moment make one use on the ledger, and only one passes"
 
+# Phones. The address is one that this computer has on a network of Docker's.
+web_hash=$(sha256sum secrets/web-cert.pem secrets/web-private.pem)
+phone_open=yes
+bash app.sh up --no-build --phone "$other" >"$tmp/up.log" 2>&1 || { tail -30 "$tmp/up.log" >&2; fail "up --phone failed"; }
+api=$(service api)
+phone=$(service web-phone)
+[[ -n $phone && $(docker inspect -f '{{.State.Health.Status}}' "$phone") == healthy ]] || fail "web-phone is not healthy"
+[[ $(service web) == "$web" ]] || fail "up --phone replaced the web server"
+good_phone_files secrets "$other"
+for file in secrets/phone-ca.pem secrets/phone-cert.pem secrets/phone-private.pem; do
+  git check-ignore -q "$file" || fail "Git does not ignore $file"
+done
+fingerprint=$(openssl x509 -in secrets/phone-ca.pem -noout -fingerprint -sha256 | cut -d= -f2)
+for line in "https://$other:5174/verify" "https://$other:5174/medishield-ca.crt" "$fingerprint" https://localhost:5173; do
+  grep -qF "$line" "$tmp/up.log" || fail "up --phone does not say: $line"
+done
+[[ $(docker inspect -f '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.HostConfig.SecurityOpt}} {{json .HostConfig.Dns}}' "$phone") == \
+  "$(id -u):$(id -g) true [ALL] [no-new-privileges:true] [\"127.0.0.1\"]" ]] || fail "web-phone is not locked down"
+[[ $(docker inspect -f '{{json .HostConfig.PortBindings}}' "$phone") == \
+  '{"8443/tcp":[{"HostIp":"0.0.0.0","HostPort":"5174"}]}' ]] || fail "web-phone is not published on 0.0.0.0:5174 only"
+[[ $(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' "$phone") == "medishield-web " ]] ||
+  fail "web-phone is on the wrong networks"
+expected=$(printf '%s\n' "$PWD/secrets/phone-ca.pem /run/medishield/phone-ca.pem false" \
+  "$PWD/secrets/phone-cert.pem /run/medishield/phone-cert.pem false" \
+  "$PWD/secrets/phone-private.pem /run/medishield/phone-private.pem false")
+actual=$(docker inspect -f '{{range .Mounts}}{{println .Source .Destination .RW}}{{end}}' "$phone" | sed '/^$/d' | sort)
+[[ $actual == "$expected" ]] || fail "web-phone has the wrong mounts:
+$actual"
+# The other checks look for this key too, from here on.
+grep -v '^-----' secrets/phone-private.pem >>"$tmp/file-secrets"
+docker inspect "$phone" "$api" >"$tmp/inspect"
+absent -qF -f "$tmp/file-secrets" "$tmp/inspect" || fail "docker inspect shows a private key or a password"
+echo "ok: up --phone starts a locked-down server on port 5174 with its own certificate, and says what to compare"
+
+# on_phone COMMAND... : with the address and the authority of phones.
+on_phone() {
+  local WEB="https://$other:5174" CA=secrets/phone-ca.pem
+  "$@"
+}
+# phone_answer STATUS CACHE PATH [CURL_ARGS...] : as "answer", on port 5174.
+phone_answer() { on_phone answer "$1" "$2" "https://$other:5174$3" "${@:4}"; }
+for path in /verify /verify/ '/verify?from=label'; do
+  CAMERA="(self)" phone_answer 200 no-store "$path"
+  cmp -s "$body" "$tmp/verify" || fail "$path on port 5174 does not give the page of the buyer"
+done
+mapfile -t files < <(grep -o '/assets/[^"]*' "$tmp/verify" | sort -u)
+for path in "${files[@]}"; do
+  phone_answer 200 "$year" "$path"
+done
+# Everything else is missing, the files of the staff pages too. Some paths are written so that a
+# careless server would take them for the check.
+for path in / /index.html /verify.html /verify/other /batches /assets/ /assets/none.js "$script_path" /api /api/ \
+  /api/v1/health /api/v1/auth/login /api/v1/medicines /api/v1/verify /api/v1/verifying /openapi.json \
+  /api/v1/verify/../auth/login /api/v1/verify/%2e%2e/auth/login /api/v1/verify/..%2fauth/login \
+  /api/v1/auth/login/../../verify/scan /api//v1/auth/login //api/v1/auth/login /medishield-ca.crt/; do
+  phone_answer 404 no-store "$path" --path-as-is
+done
+phone_answer 404 no-store /api/v1/auth/login -H 'Content-Type: application/json' --data '{}'
+phone_answer 404 no-store /
+[[ $(<"$body") != *"<"* ]] || fail "/ on port 5174 gives a page"
+phone_answer 200 no-store /medishield-ca.crt
+cmp -s "$body" secrets/phone-ca.pem || fail "port 5174 does not give the certificate of the authority"
+[[ $(tr -d '\r' <"$tmp/headers" | grep -i '^content-type:') == [Cc]ontent-[Tt]ype:\ application/x-x509-ca-cert ]] ||
+  fail "phones would not offer to install the authority: $(grep -i '^content-type:' "$tmp/headers")"
+# From another container, by the address and the port that a phone uses.
+docker run --rm -i --name "$client" --network medishield --user "$(id -u):$(id -g)" --read-only --cap-drop ALL \
+  -v "$PWD/secrets/phone-ca.pem:/ca.pem:ro" -e NODE_EXTRA_CA_CERTS=/ca.pem \
+  "$(inspect manufacturer '{{.Config.Image}}')" node - "https://$other:5174" <<'EOF' || fail "another machine does not reach port 5174, or reaches too much"
+(async () => {
+    const status = async path => (await fetch(process.argv[2] + path, { signal: AbortSignal.timeout(10000) })).status;
+    const seen = [await status('/verify'), await status('/'), await status('/api/v1/auth/me')];
+    process.exit(String(seen) === '200,404,404' ? 0 : (console.error(seen), 1));
+})().catch(error => { console.error(error.message, error.cause?.message); process.exit(1); });
+EOF
+# A label made now opens the phone's address. The earlier ones still work.
+make_units "$batch" 1 "$tmp/units-phone"
+python3 -c 'import json, sys
+label, = json.load(open(sys.argv[1]))["labels"]
+sys.exit(not label["qrText"].startswith(sys.argv[2] + "#"))' "$tmp/units-phone" "https://$other:5174/verify" ||
+  fail "a new label does not open the address for phones"
+new_unit=$(unit_codes "$tmp/units-phone")
+on_phone told "200 READY" "a new label" scan "$tmp/units-phone" "$new_unit" one
+on_phone told "200 NO_SALE" "the code of a new pack" redeem "$tmp/units-phone" "$new_unit" one
+on_phone told "200 ALREADY_CHECKED" "an earlier label" redeem "$tmp/units-a" "${a[0]}" one
+echo "ok: port 5174 gives the check of a pack, its files and the authority, and nothing else; new labels open it"
+
+# The limits, in both servers. 40 checks one after the other are faster than 5 a second. The first 21
+# or so reach the API, which misses their contents; a few less if a check was made just before.
+# The others are stopped before it.
+burst() {
+  local line
+  request -X POST -D - -o "$tmp/burst-#1" "$WEB/api/v1/verify/scan?[1-40]" | tr -d '\r' >"$tmp/burst"
+  passed_on=$(grep -c '^HTTP/1.1 400' "$tmp/burst" || true)
+  stopped=$(grep -c '^HTTP/1.1 429' "$tmp/burst" || true)
+  ((passed_on >= 15 && stopped >= 1 && passed_on + stopped == 40)) ||
+    fail "$WEB passed on $passed_on of 40 checks and stopped $stopped"
+  # Every header once in every answer: 40 times the name, and 40 times the right line.
+  for line in "Cache-Control: no-store" "Content-Security-Policy: $policy" "X-Content-Type-Options: nosniff" \
+    "Referrer-Policy: no-referrer" "Content-Type: application/json"; do
+    [[ $(grep -ic "^${line%%:*}:" "$tmp/burst") == 40 && $(grep -icxF "$line" "$tmp/burst") == 40 ]] ||
+      fail "not every answer of $WEB has the header once: $line"
+  done
+}
+# too_many FILE : the body that the page of the buyer understands.
+too_many() {
+  python3 -c 'import json, sys
+answer = json.load(open(sys.argv[1]))
+sys.exit(not (answer["code"] == "TOO_MANY_REQUESTS" and answer["message"] and len(answer) == 2))' "$1" ||
+    fail "429 does not say TOO_MANY_REQUESTS"
+}
+for where in "" on_phone; do
+  $where burst
+  too_many "$tmp/burst-$(grep '^HTTP/1.1' "$tmp/burst" | grep -n 429 | tail -n 1 | cut -d: -f1)"
+  # The staff share the address of the computer, but not the limit.
+  for ((i = 0; i < 30; i++)); do
+    [[ $(request -o /dev/null -w '%{http_code}' "$WEB/api/v1/health") == 200 ]] || fail "the limit on checks stops the staff too"
+  done
+done
+expect 200 "the staff's own requests" mfr GET /medicines
+# Requests whose bodies do not come stay open: 19 on each server, and one more after a line of input.
+hold='
+import socket, ssl, sys
+# The checks above have looked at the certificates.
+context = ssl._create_unverified_context()
+held = []
+def hold(address):
+    host, port = address.split(":")
+    connection = context.wrap_socket(socket.create_connection((host, int(port)), 10))
+    connection.sendall(b"POST /api/v1/verify/scan HTTP/1.1\r\nHost: test\r\nContent-Length: 9\r\n\r\n")
+    held.append(connection)
+for address in sys.argv[1:] * 19:
+    hold(address)
+print("ready", flush=True)
+sys.stdin.readline()
+for address in sys.argv[1:]:
+    hold(address)
+print("ready", flush=True)
+sys.stdin.readline()
+'
+# Until the limit by the second has room again: 20 checks at 5 a second.
+sleep 5
+coproc HOLD { python3 -c "$hold" 127.0.0.1:5173 "$other:5174"; }
+hold_pid=$HOLD_PID
+exec {hold_in}>&"${HOLD[1]}" {hold_out}<&"${HOLD[0]}"
+read -rt 30 -u "$hold_out" line || fail "could not hold 19 checks open"
+sleep 5
+answer 400 no-store "$WEB/api/v1/verify/scan" -X POST
+phone_answer 400 no-store /api/v1/verify/scan -X POST
+echo >&"$hold_in"
+read -rt 30 -u "$hold_out" line || fail "could not hold 20 checks open"
+sleep 1
+answer 429 no-store "$WEB/api/v1/verify/scan" -X POST
+too_many "$body"
+phone_answer 429 no-store /api/v1/verify/scan -X POST
+too_many "$body"
+answer 200 no-store "$WEB/api/v1/health"
+echo >&"$hold_in"
+wait "$hold_pid" || fail "the held checks went wrong"
+exec {hold_in}>&- {hold_out}<&-
+sleep 1
+answer 400 no-store "$WEB/api/v1/verify/scan" -X POST
+phone_answer 400 no-store /api/v1/verify/scan -X POST
+echo "ok: both servers allow 5 checks a second and 20 at once for an address, answer 429 above that, and let the staff work"
+
+docker logs "$phone" >"$tmp/phone-log" 2>&1
+grep -qF 'POST /api/v1/verify/redeem 200' "$tmp/phone-log" || fail "the log of web-phone does not hold the checks"
+grep -qF 'POST /api/v1/verify/scan 429' "$tmp/phone-log" || fail "the log of web-phone does not hold the refused checks"
+absent -qF "$other" "$tmp/phone-log" || fail "the log of web-phone names the address of a buyer"
+kept=$(sha256sum secrets/*)
+bash app.sh up --no-build >"$tmp/up.log" 2>&1 || { tail -30 "$tmp/up.log" >&2; fail "up without --phone failed"; }
+phone_open=""
+api=$(service api)
+[[ -z $(service web-phone) ]] || fail "up without --phone left the container for phones"
+! request -o /dev/null --max-time 5 -k "https://$other:5174/verify" 2>/dev/null || fail "port 5174 is still open"
+[[ $(service web) == "$web" && $(service db) == "$db" ]] || fail "up without --phone replaced another container"
+docker inspect -f '{{json .Config.Env}}' "$api" | grep -qF '"VERIFY_URL=https://localhost:5173/verify"' ||
+  fail "labels do not open the address on this computer again"
+[[ $(sha256sum secrets/*) == "$kept" ]] || fail "up without --phone changed a file in secrets/"
+[[ $(sha256sum secrets/web-cert.pem secrets/web-private.pem) == "$web_hash" ]] || fail "the web server's own certificate has changed"
+echo "ok: a plain up closes port 5174 again"
 
 expect 403 "a pharmacy user registering a batch" pha POST /batches "$(batch_body P)"
 [[ $(field code) == FORBIDDEN ]] || fail "a pharmacy user was refused with $(field code)"
@@ -1480,15 +1795,16 @@ echo "ok: the database holds no scratch code, no device secret, no pepper, no pa
   printf 'password %s\n' "$mfr_password" "$pha_password" "$reg_password" "$dst_password" "$wrong_password"
   cat "$tmp/session-secrets"
 } >"$tmp/secrets"
-# Four from the temporary client and six logins; eight labels, each code in its two forms.
+# Four from the temporary client and six logins; nine labels, each code in its two forms.
 [[ $(grep -c '^token ' "$tmp/secrets") == 10 ]] || fail "not every token is in the list to search for"
-[[ $(grep -c '^code ' "$tmp/secrets") == 16 ]] || fail "not every scratch code is in the list to search for"
+[[ $(grep -c '^code ' "$tmp/secrets") == 18 ]] || fail "not every scratch code is in the list to search for"
 [[ $(grep -c '^device ' "$tmp/secrets") == 2 && $(grep -c '^wrong-code ' "$tmp/secrets") == 1 ]] ||
   fail "a device secret or the wrong code is not in the list to search for"
 for project in medishield medishield-app; do
   docker ps -aq --filter "label=com.docker.compose.project=$project"
 done >"$tmp/containers"
-: >"$tmp/logs"
+# The container for phones is gone by now, so its log was saved before.
+cp "$tmp/phone-log" "$tmp/logs"
 while read -r container; do
   docker logs "$container" >>"$tmp/logs" 2>&1 || fail "could not read the logs of $container"
 done <"$tmp/containers"
