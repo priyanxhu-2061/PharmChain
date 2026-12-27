@@ -86,7 +86,9 @@ def only_pepper(session: Session) -> bytes:
         select(PepperVersion.version).where(PepperVersion.version != codes.KEY_VERSION).limit(1)
     ):
         log.error("there is more than one version of the pepper")
-        raise units.wrong_pepper()
+        raise ApiError(
+            500, "WRONG_PEPPER", "there is more than one version of the pepper; no code is checked"
+        )
     return pepper
 
 
@@ -151,6 +153,8 @@ def use_code(
         ):  # fmt: skip
             raise
         refused = error
+        if error.code != ledger.OPERATOR_CHECK_NEEDED:
+            record_refusal(session, actor, own_key, error.code)
         # The pack is not as it was when it was read.
         check = read_again(gateway, actor, check)
         if check.result == "RECALLED":
@@ -164,6 +168,26 @@ def use_code(
         raise refused
     # Otherwise that peer is behind, and will show the use or the recall soon.
     return check, "WAITING", None
+
+
+def record_refusal(session: Session, actor: CurrentUser, own_key: uuid.UUID, code: str) -> None:
+    """Makes sure that the refused use is FAILED, because submit() only logs it if it could not
+    record that. Left PENDING, it would look like this device's own use of a pack that somebody
+    else had used. No result is given on such a record."""
+    try:
+        row = ledger.by_key(session, ledger.stored_key(actor, own_key))
+        if row.status == "PENDING":
+            ledger.settle(session, row.id, REDEEM, "FAILED", error_code=code)
+            row = ledger.by_key(session, ledger.stored_key(actor, own_key))
+        recorded = row.status == "FAILED"
+        session.rollback()  # no transaction while the ledger is read
+    except Exception as fault:
+        # The class name only: a message could quote data.
+        log.error("a refused use was not recorded: %s", type(fault).__name__)
+        session.invalidate()  # the connection may be gone, and then a rollback fails too
+        recorded = False
+    if not recorded:
+        raise ApiError(503, "DATABASE_UNAVAILABLE", "the outcome could not be recorded")
 
 
 def read_again(gateway: GatewayClient, actor: CurrentUser, check: LabelCheck) -> LabelCheck:

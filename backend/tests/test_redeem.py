@@ -393,7 +393,9 @@ def test_with_a_second_pepper_version_no_code_is_judged(pack):
     pack.db.add(PepperVersion(version=2, check_value=bytes(32)))
     pack.db.commit()
     try:
-        assert code_of(pack.post()) == (500, "WRONG_PEPPER")
+        response = pack.post()
+        assert code_of(response) == (500, "WRONG_PEPPER")
+        assert "restore the file" not in response.text  # the file is right
         assert pack.scans() == [] and pack.writes() == 0
     finally:
         pack.db.execute(delete(PepperVersion).where(PepperVersion.version == 2))
@@ -590,6 +592,63 @@ def test_a_refusal_that_a_second_try_can_pass_says_so(pack, code):
     assert code_of(pack.post(headers=same)) == (409, code)
     del pack.instead[REDEEM]
     assert pack.redeem() == "PASSED"
+
+
+def fail_to_record(monkeypatch, times, first=None):
+    """The outcome of a write cannot be recorded, this many times."""
+    real, left = service.settle, [times]
+
+    def settle(session, row_id, *args, **more):
+        if left[0] == 0:
+            return real(session, row_id, *args, **more)
+        left[0] -= 1
+        if first:
+            real(session, row_id, REDEEM, *first)
+        raise OperationalError("UPDATE", {}, psycopg.OperationalError("lost"))
+
+    monkeypatch.setattr(service, "settle", settle)
+
+
+# How the first recording fails: undone, or applied although it raised.
+@pytest.mark.parametrize("first", [None, ("FAILED", None, "ALREADY_REDEEMED")])
+def test_a_refused_use_that_was_not_recorded_is_never_a_pass(pack, monkeypatch, first):
+    """The ledger knows of a use that our records do not have."""
+    refuse_and(pack, "ALREADY_REDEEMED", status="REDEEMED")
+    fail_to_record(monkeypatch, 1, first)
+    same = key()
+    assert pack.redeem(headers=same) == "ALREADY_USED"
+    assert pack.redeem(headers=same) == pack.redeem() == "ALREADY_USED"
+    assert pack.redeem(device=OTHER_DEVICE) == "ALREADY_USED"
+    assert pack.last["firstUsedAt"] is None
+    assert pack.transactions() == [("FAILED", "ALREADY_REDEEMED")]
+    assert pack.rows(Redemption) == [] and pack.state() == ("SOLD", False)
+
+
+@pytest.mark.parametrize("code, expected", [("RECALLED", (202, "WAITING")),
+                                            ("CONFLICT", (409, "CONFLICT")),
+                                            ("NOT_SOLD", (409, "NOT_SOLD"))])  # fmt: skip
+def test_any_refusal_is_recorded_at_the_second_try(pack, monkeypatch, code, expected):
+    refuse_and(pack, code)
+    fail_to_record(monkeypatch, 1)
+    response = pack.post()
+    answer = response.json()
+    assert (response.status_code, answer.get("code") or answer["result"]) == expected
+    assert pack.transactions() == [("FAILED", code)]
+    assert pack.rows(Redemption) == [] and pack.state() == ("SOLD", False)
+
+
+def test_a_refusal_that_cannot_be_recorded_gives_no_result(pack, monkeypatch, caplog):
+    refuse_and(pack, "ALREADY_REDEEMED", status="REDEEMED")
+    fail_to_record(monkeypatch, 2)
+    assert code_of(pack.post()) == (503, "DATABASE_UNAVAILABLE")
+    assert pack.transactions() == [("PENDING", None)] and pack.scans() == []
+    assert UNIT not in caplog.text
+
+
+def test_a_refused_use_that_was_settled_as_done_meanwhile_gives_no_result(pack, monkeypatch):
+    refuse_and(pack, "ALREADY_REDEEMED", status="REDEEMED")
+    fail_to_record(monkeypatch, 1, first=("COMMITTED",))
+    assert code_of(pack.post()) == (503, "DATABASE_UNAVAILABLE")
 
 
 def test_the_key_of_one_device_says_nothing_to_another(pack):

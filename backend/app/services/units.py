@@ -47,12 +47,6 @@ SHOWN_ONCE_PENDING = (
 )
 
 
-def wrong_pepper() -> ApiError:
-    return ApiError(
-        500, "WRONG_PEPPER", "the API has the wrong pepper; an operator must restore the file"
-    )
-
-
 def checked_pepper(session: Session) -> bytes:
     """The pepper, compared with what this database remembers of it. With another one, no
     genuine scratch code would be accepted. The first start stores what later ones compare."""
@@ -71,7 +65,9 @@ def checked_pepper(session: Session) -> bytes:
         stored = session.scalar(remembered)
     if not hmac.compare_digest(stored, mine):
         log.error("PEPPER_PATH does not name the pepper that this database was used with")
-        raise wrong_pepper()
+        raise ApiError(
+            500, "WRONG_PEPPER", "the API has the wrong pepper; an operator must restore the file"
+        )
     return pepper
 
 
