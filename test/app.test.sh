@@ -47,11 +47,10 @@ stopped_gateway=""
 # Set while this script has removed the API container.
 api_removed=""
 # Set while the way in for phones may be open.
-# Set while the way in for phones may be open.
 phone_open=""
 # Where the user's own files for phones are kept while this script has others in their place.
 phone_kept=""
-_medicine=""
+edited_medicine=""
 # The distributor's ID while it may be suspended.
 suspended=""
 # Set at the very end. The exit status does not say it: after a signal it can be 0.
@@ -116,19 +115,34 @@ keep_phone_files() {
   done
   phone_kept="$tmp/phone-kept"
 }
-# Exactly the files that were there, or none, and no copy of them is left. Not to be interrupted.
+# Exactly the files that were there, or none. If that fails, the copy stays, because it is the only
+# one; otherwise none is left. Not to be interrupted.
 restore_phone_files() {
-  local file name status=0
+  local name names=(phone-ca.pem phone-cert.pem phone-private.pem) status=0
   trap '' INT TERM HUP
-  for name in phone-ca.pem phone-cert.pem phone-private.pem; do
-    file="secrets/$name"
-    if [[ -e $phone_kept/$name ]]; then
-      { cp -p "$phone_kept/$name" "$file.tmp" && mv "$file.tmp" "$file"; } || status=1
-    else
-      rm -f "$file" || status=1
-    fi
+  # All three are ready before the first is replaced.
+  for name in "${names[@]}"; do
+    [[ ! -e $phone_kept/$name ]] || cp -p "$phone_kept/$name" "secrets/$name.tmp" || status=1
   done
-  rm -rf "${phone_kept:?}" || status=1
+  if [[ $status == 0 ]]; then
+    for name in "${names[@]}"; do
+      if [[ -e $phone_kept/$name ]]; then
+        mv "secrets/$name.tmp" "secrets/$name" || status=1
+      else
+        rm -f "secrets/$name" || status=1
+      fi
+    done
+  fi
+  for name in "${names[@]}"; do
+    rm -f "secrets/$name.tmp"
+  done
+  if [[ $status == 0 ]]; then
+    rm -rf "${phone_kept:?}"
+  else
+    # Out of the folder that the clean-up deletes.
+    mv "$phone_kept" "$tmp-phone-files"
+    echo "FAIL: your files for phones are not back in secrets/. They are in $tmp-phone-files: move them there by hand" >&2
+  fi
   phone_kept=""
   trap - INT TERM HUP
   return "$status"
@@ -153,8 +167,7 @@ cleanup() {
   local status=$?
   trap - EXIT
   # First, before anything that takes long. A server that still runs keeps the files it has.
-  [[ -z $phone_kept ]] || restore_phone_files ||
-    { echo "FAIL: your files for phones are not back: run up --phone again, and install the authority anew" >&2; status=1; }
+  [[ -z $phone_kept ]] || restore_phone_files || status=1
   docker rm -f "$client" >/dev/null 2>&1 || true
   # After the line above: the placeholder holds the address and would otherwise stay.
   if [[ -n $api_removed || -n $phone_open ]]; then
