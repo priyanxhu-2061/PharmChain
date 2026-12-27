@@ -547,16 +547,16 @@ echo "ok: a P-256 certificate for localhost and 127.0.0.1 that is no CA, and TLS
 WEB=https://localhost:5173
 year="public, max-age=31536000, immutable"
 # answer STATUS CACHE URL [CURL_ARGS...] : the answer of the web server has this status, and each
-# of these headers exactly once.
+# of these headers exactly once. CAMERA=(self) before it: for the page that may use the camera.
 answer() {
-  local wanted="$1" cache="$2" url="$3" status line
+  local wanted="$1" cache="$2" url="$3" camera="${CAMERA-()}" status line
   shift 3
   status=$(request -D "$tmp/headers" -o "$body" -w '%{http_code}' "$@" "$url") || fail "no answer from $url"
   [[ $status == "$wanted" ]] || fail "$url: $status instead of $wanted"
   for line in "Server: nginx" "Cache-Control: $cache" \
     "Content-Security-Policy: default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" \
     "X-Content-Type-Options: nosniff" "Referrer-Policy: no-referrer" \
-    "Permissions-Policy: camera=(), microphone=(), geolocation=()"; do
+    "Permissions-Policy: camera=$camera, microphone=(), geolocation=()"; do
     [[ $(grep -ic "^${line%%:*}:" "$tmp/headers") == 1 && $(tr -d '\r' <"$tmp/headers" | grep -icxF "$line") == 1 ]] ||
       fail "$url ($status) does not have the header once: $line
 $(<"$tmp/headers")"
@@ -565,17 +565,28 @@ $(<"$tmp/headers")"
 answer 200 no-store "$WEB/"
 grep -q '<div id="root">' "$body" || fail "the page is not at /"
 cp "$body" "$tmp/index"
-script_path=$(grep -o '/assets/[^"]*\.js' "$tmp/index")
-style_path=$(grep -o '/assets/[^"]*\.css' "$tmp/index")
-for path in /batches /batches/1234 /index.html /no-such-page; do
+for path in /batches /batches/1234 /index.html /no-such-page /verify/other /verifying; do
   answer 200 no-store "$WEB$path"
   cmp -s "$body" "$tmp/index" || fail "$path does not give the page"
 done
 answer 200 no-store https://127.0.0.1:5173/
-answer 200 "$year" "$WEB$script_path"
-grep -qi '^content-type: application/javascript' "$tmp/headers" || fail "the script has the wrong type"
-answer 200 "$year" "$WEB$style_path"
-grep -qi '^content-type: text/css' "$tmp/headers" || fail "the style sheet has the wrong type"
+# The buyer's page is another one, and the only one that may use the camera.
+for path in /verify /verify/ '/verify?from=label'; do
+  CAMERA="(self)" answer 200 no-store "$WEB$path"
+  grep -q 'this browser cannot check packs' "$body" || fail "$path does not give the page of the buyer"
+done
+cp "$body" "$tmp/verify"
+script_path=$(grep -om1 '/assets/index-[^"]*\.js' "$tmp/index")
+mapfile -t files < <(cat "$tmp/index" "$tmp/verify" | grep -o '/assets/[^"]*' | sort -u)
+grep -q '\.css$' <<<"$(printf '%s\n' "${files[@]}")" || fail "the pages name no style sheet"
+for path in "${files[@]}"; do
+  answer 200 "$year" "$WEB$path"
+  case "$path" in
+    *.js) grep -qi '^content-type: application/javascript' "$tmp/headers" || fail "$path has the wrong type" ;;
+    *.css) grep -qi '^content-type: text/css' "$tmp/headers" || fail "$path has the wrong type" ;;
+    *) fail "the pages load something unexpected: $path" ;;
+  esac
+done
 answer 404 no-store "$WEB/assets/none.js"
 # A range is ignored: nginx's own answer to one it cannot give would carry every header twice,
 # and on a built file the year.

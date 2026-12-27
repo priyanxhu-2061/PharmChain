@@ -164,25 +164,33 @@ test('a window keeps the keyboard inside, closes with Escape and gives the focus
 // The first of docs/label-vectors.json: made for tests, with a key that nobody has kept.
 const FRAGMENT = '{"b":"PCM-2026-001","e":"2028-11-30","m":"PCM500","o":"ManufacturerMSP","u":"MFRGGZDFMZTWQ2LKNNWG23TPOA","v":1}';
 
-test('the address of a QR code says that checking is not available yet, and sends nothing', async ({ office }) => {
+test('the address of a QR code sends the label to the check only, and loses it', async ({ office }) => {
     const page = await office.outside();
+    const label = `${Buffer.from(FRAGMENT).toString('base64url')}.${'A'.repeat(86)}`;
     const sent: string[] = [];
     page.on('request', request => sent.push(`${request.method()} ${request.url()}`));
-    await page.goto(`/verify#${Buffer.from(FRAGMENT).toString('base64url')}.${'A'.repeat(86)}`);
-    await expect(page.getByRole('heading', { name: 'Checking packs is not available yet' })).toBeVisible();
-    await expect(page.getByText('Nothing was checked now, and nothing was sent.')).toBeVisible();
+    // Nobody signed this label.
+    await page.goto(`/verify#${label}`);
+    await expect(page.getByRole('heading', { name: 'Not registered' })).toBeVisible();
     await page.waitForLoadState('networkidle');
-    // The page itself and its built files, from our own server and without a query. The browser takes off
-    // what stands behind "#" before it sends.
+    expect(new URL(page.url()).hash === '', 'the label has left the address').toBe(true);
+    // The page itself, its built files and one question, to our own server and without a query.
     const { origin } = new URL(page.url());
-    const isOurs = (request: string) => {
+    const asked = sent.map(request => {
         const [method, address] = request.split(' ');
         const url = new URL(address);
-        return method === 'GET' && url.origin === origin && !address.includes('?') && /^\/(verify$|assets\/)/.test(url.pathname);
-    };
-    // Never the whole address: it could hold the label.
-    expect(sent.filter(request => !isOurs(request)).map(request => request.split(/[?#]/)[0])).toEqual([]);
-    expect(sent.some(request => new URL(request.split(' ')[1]).pathname === '/verify')).toBe(true);
+        // Never the whole address: it could hold the label.
+        return `${method} ${url.origin === origin ? '' : url.origin}${url.pathname}${url.search ? '?' : ''}`;
+    });
+    expect(asked.filter(request => !/^GET \/assets\/[^?]+$/.test(request))).toEqual(['GET /verify', 'POST /api/v1/verify/scan']);
+    expect(await faultsOf(page, '/verify, not registered')).toEqual([]);
+});
+
+test('the start of the check passes the same checks', async ({ office }) => {
+    const page = await office.outside();
+    await page.goto('/verify');
+    await expect(page.getByRole('heading', { name: 'Check a medicine pack' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Scan QR code' })).toBeVisible();
     expect(await faultsOf(page, '/verify')).toEqual([]);
 });
 

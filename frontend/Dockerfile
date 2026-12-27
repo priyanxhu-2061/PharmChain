@@ -9,7 +9,7 @@ COPY package.json package-lock.json ./
 RUN --mount=type=secret,id=build_ca \
     if [ -s /run/secrets/build_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/build_ca; fi; \
     npm ci
-COPY index.html tsconfig.json vite.config.ts ./
+COPY index.html verify.html tsconfig.json vite.config.ts ./
 COPY src src
 RUN npm run build
 

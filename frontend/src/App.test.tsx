@@ -98,12 +98,3 @@ test('on a small screen the menu opens as a drawer and closes after a choice', a
     });
     expect(screen.queryByRole('dialog')).toBeNull();
 });
-
-test.each(['/verify', '/verify/'])('%s is open without sign-in and leaves the label in the address alone', path => {
-    const { server } = open(`${path}#secret-of-a-label`);
-    expect(screen.getByRole('heading', { name: 'Checking packs is not available yet' })).toBeDefined();
-    expect(server.calls).toEqual([]);
-    expect(document.documentElement.innerHTML).not.toContain('secret-of-a-label');
-    expect(window.history.state).toBeNull();
-    expect(window.location.hash).toBe('#secret-of-a-label');
-});

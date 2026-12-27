@@ -9,7 +9,6 @@ import { RequireRole } from './session/RequireRole';
 import { SessionProvider } from './session/SessionProvider';
 import { SignOut } from './session/SignOut';
 import { useSession } from './session/useSession';
-import { VerifyPage } from './VerifyPage';
 
 function FirstPage() {
     const { user } = useSession();
@@ -31,13 +30,7 @@ const routesOf = (pages: Page[]): RouteObject[] => [{
     ],
 }];
 
-function Pages({ client, pages }: { client: QueryClient; pages: Page[] }) {
+export function App({ client, pages = PAGES }: { client: QueryClient; pages?: Page[] }) {
     const [router] = useState(() => createBrowserRouter(routesOf(pages)));
     return <QueryClientProvider client={client}><RouterProvider router={router}/></QueryClientProvider>;
-}
-
-export function App({ client, pages = PAGES }: { client: QueryClient; pages?: Page[] }) {
-    // Outside the router, which would keep a copy of the whole address. The part after "#" belongs
-    // to the label of a pack, and this version has no use for it.
-    return /^\/verify\/?$/.test(window.location.pathname) ? <VerifyPage/> : <Pages client={client} pages={pages}/>;
 }
