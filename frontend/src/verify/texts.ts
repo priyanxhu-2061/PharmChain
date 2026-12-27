@@ -97,7 +97,7 @@ export const TEXTS = {
     limited: {
         title: 'Limited check, not current',
         why: (time: string) => `MediShield did not answer. This page could only compare the label with a list that it stored earlier. The list is from ${time}.`,
-        old: 'The stored list is old: more than 30 days. Newer recalls are missing from it.',
+        old: 'The stored list is old: more than 30 days. Any newer recalls are missing from it.',
         noPass: 'This is neither a pass nor a failure.',
         again: 'Try again',
         next: 'When you have a connection, try again for the full check. You will need the scratch code then.',

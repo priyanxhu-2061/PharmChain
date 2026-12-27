@@ -47,7 +47,12 @@ export const keyboard: Hand = {
         await (await reach(box)).press('Space');
         await expect(box).toBeChecked();
     },
-    write: async (field, text) => (await reach(field)).type(text),
+    // Takes the place of what is there, as with the mouse.
+    write: async (field, text) => {
+        const keys = await reach(field);
+        await keys.press('ControlOrMeta+A');
+        await keys.type(text);
+    },
     date: async (field, date) => {
         await (await reach(field)).type(date.split('-').reverse().join(''));
         await expect(field).toHaveValue(date);

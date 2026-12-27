@@ -77,7 +77,7 @@ export async function leaveLabels(page: Page, hand: Hand) {
 }
 
 // From the page of the batch, where leaveLabels() ends, to its packs.
-export const showStockFromBatch = (page: Page, hand: Hand) =>
+const showStockFromBatch = (page: Page, hand: Hand) =>
     hand.press(page.getByRole('link', { name: 'Show the packs of this batch in the stock' }));
 
 const PAGE_SIZE = 50;
@@ -85,7 +85,7 @@ const PAGE_SIZE = 50;
 // From the menu to the packs of one batch, by its number in the list. The list is in the order of the
 // pack codes, which are random, so the batch may be on a later page. The server's answer says whether it
 // is on this one: what is on screen may still be the list from before.
-export async function showStockFromMenu(page: Page, hand: Hand, name: string) {
+async function showStockFromMenu(page: Page, hand: Hand, name: string) {
     let turn = () => openPage(page, hand, 'Stock');
     for (;;) {
         const [answer] = await Promise.all([
@@ -103,7 +103,7 @@ export async function showStockFromMenu(page: Page, hand: Hand, name: string) {
 }
 
 // Ships every pack of the one batch that the stock shows, and gives the ID of the shipment.
-export async function shipBatch(page: Page, hand: Hand, name: string, receiver: string, packs: number): Promise<string> {
+async function shipBatch(page: Page, hand: Hand, name: string, receiver: string, packs: number): Promise<string> {
     await expect(page.getByText(`Only batch ${name}`)).toBeVisible();
     await hand.tick(page.getByRole('checkbox', { name: 'Select all on this page' }));
     await expect(page.getByText(`${packs} of 100 selected`)).toBeVisible();
@@ -115,13 +115,21 @@ export async function shipBatch(page: Page, hand: Hand, name: string, receiver: 
     return id;
 }
 
-export async function accept(page: Page, hand: Hand, shipmentId: string, packs: number) {
+async function accept(page: Page, hand: Hand, shipmentId: string, packs: number) {
     await openPage(page, hand, 'Shipments');
     await hand.press(page.getByRole('link', { name: shipmentId.slice(0, 8) }));
     await hand.press(page.getByRole('button', { name: 'Accept', exact: true }));
     const question = page.getByRole('dialog', { name: `Accept ${packs} packs?` });
     await hand.press(question.getByRole('button', { name: `Accept ${packs} packs` }));
     await expect(page.getByText('The packs are accepted.')).toBeVisible();
+}
+
+// Ships all packs of the batch whose page the manufacturer has open, over the distributor to the pharmacy.
+export async function moveToPharmacy([maker, carrier, seller]: Page[], hand: Hand, name: string, packs: number) {
+    await showStockFromBatch(maker, hand);
+    await accept(carrier, hand, await shipBatch(maker, hand, name, 'distributor', packs), packs);
+    await showStockFromMenu(carrier, hand, name);
+    await accept(seller, hand, await shipBatch(carrier, hand, name, 'pharmacy', packs), packs);
 }
 
 // Up to the question. "Sell this pack" is still to be pressed.
@@ -132,8 +140,14 @@ export async function showPackToSell(page: Page, hand: Hand, code: string) {
     await expect(page.getByRole('button', { name: 'Sell this pack' })).toBeVisible();
 }
 
-// The history of a pack from its registration to its sale.
-export async function expectWholeHistory(page: Page, hand: Hand, code: string) {
+// The answer to that question.
+export async function sellShownPack(page: Page, hand: Hand) {
+    await answerTo(page, /\/sales$/, () => hand.press(page.getByRole('button', { name: 'Sell this pack' })));
+    await expect(page.getByText('The pack is sold.')).toBeVisible();
+}
+
+// The history of a pack from its registration to its sale, or to the use of its scratch code.
+export async function expectWholeHistory(page: Page, hand: Hand, code: string, codeUsed = false) {
     await openPage(page, hand, 'Pack history');
     await hand.write(page.getByLabel('Pack code, or the text of its QR code'), code);
     await hand.press(page.getByRole('button', { name: 'Show history' }));
@@ -142,7 +156,7 @@ export async function expectWholeHistory(page: Page, hand: Hand, code: string) {
     await expect(steps).toContainText([
         'RegisteredHeld by manufacturer', 'In transitHeld by manufacturer',
         'At distributorHeld by distributor', 'In transitHeld by distributor',
-        'At pharmacyHeld by pharmacy', 'SoldHeld by pharmacy',
+        'At pharmacyHeld by pharmacy', 'SoldHeld by pharmacy', ...(codeUsed ? ['RedeemedHeld by pharmacy'] : []),
     ]);
-    await expect(steps).toHaveCount(6);
+    await expect(steps).toHaveCount(codeUsed ? 7 : 6);
 }
