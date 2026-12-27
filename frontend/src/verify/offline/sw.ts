@@ -21,12 +21,15 @@ const LIMIT_MS = 4_000;
 // How long a new list may take to be stored for the next time. While the worker waits for it, no other
 // version can take its place.
 const LIST_LIMIT_MS = 30_000;
+// The same for its files.
+const FILES_LIMIT_MS = 120_000;
 
 // All files or none: if one cannot be had, or has other contents because the server was updated in the
 // meantime, the browser drops this version, keeps the old one and tries again later.
 async function keepFiles() {
+    const signal = AbortSignal.timeout(FILES_LIMIT_MS);
     const answers = await Promise.all(Object.entries(FILES).map(async ([path, integrity]) => {
-        const answer = await fetch(path, { integrity, redirect: 'error', credentials: 'omit' });
+        const answer = await fetch(path, { integrity, redirect: 'error', credentials: 'omit', signal });
         if (answer.status !== 200) {
             throw new Error(`${path}: ${answer.status}`);
         }
@@ -47,6 +50,14 @@ async function takeOver() {
 const kept = (cacheName: string, path: string) =>
     caches.match(path, { cacheName, ignoreVary: true }).catch(() => undefined);
 
+// A browser can delete the caches and leave the worker. Its hashes let it store its own version only.
+async function keepMissingFiles() {
+    const files = await Promise.all(Object.keys(FILES).map(path => kept(FILES_CACHE, path)));
+    if (files.includes(undefined)) {
+        await keepFiles();
+    }
+}
+
 // The answer, or undefined if it fails or takes too long.
 async function soon(answer: Promise<Response | undefined>): Promise<Response | undefined> {
     const limit = new Promise<undefined>(done => {
@@ -63,9 +74,9 @@ async function whole(request: Request): Promise<Response> {
 }
 
 // The newest page, whose files the server has. It is not stored, because those are not kept here.
-async function page(request: Request): Promise<Response> {
+async function page(asked: Promise<Response>): Promise<Response> {
     const stored = await kept(FILES_CACHE, PAGE);
-    return stored ? await soon(whole(request)) ?? stored : fetch(request);
+    return stored ? await soon(asked) ?? stored : asked;
 }
 
 async function file(request: Request, path: string): Promise<Response> {
@@ -97,7 +108,10 @@ self.addEventListener('fetch', event => {
         return;
     }
     if (pathname === PAGE || pathname === `${PAGE}/`) {
-        event.respondWith(page(request));
+        const asked = whole(request);
+        event.respondWith(page(asked));
+        // After the page, which does not wait for it.
+        event.waitUntil(soon(asked).then(answer => answer && keepMissingFiles()).catch(() => undefined));
     } else if (pathname === BUNDLE_PATH) {
         const asked = newList();
         // One that comes too late for this answer is still stored.

@@ -1,4 +1,4 @@
-import { Ban, CalendarDays, CalendarX, CloudOff, EyeOff, List, type LucideIcon, PenLine, TriangleAlert } from 'lucide-react';
+import { Ban, CalendarDays, CalendarX, ClockAlert, CloudOff, EyeOff, List, type LucideIcon, PenLine, TriangleAlert } from 'lucide-react';
 import { dayOf, momentOf } from '../dates';
 import { Rows } from '../Pack';
 import { Head } from '../Result';
@@ -9,36 +9,40 @@ interface Fact {
     icon: LucideIcon;
     title: string;
     text: string;
-    // Reason enough not to use the medicine.
-    bad?: boolean;
+    // Must be read first. "bad": reason enough not to use the medicine.
+    urgent?: 'bad' | 'warning';
+    advice?: string;
 }
 
-function factsOf({ listedAt, label }: Limited): Fact[] {
+function factsOf({ listedAt, dayFrom, clockBehind, label }: Limited): Fact[] {
     const words = TEXTS.limited;
-    const noCode = { icon: EyeOff, title: words.noCodeTitle, text: words.noCode };
+    const others: Fact[] = [
+        ...(clockBehind ? [{ icon: ClockAlert, title: words.clockTitle, text: words.clock }] : []),
+        { icon: EyeOff, title: words.noCodeTitle, text: words.noCode },
+    ];
     if (!label) {
-        return [{ icon: TriangleAlert, title: words.unconfirmedTitle, text: words.unconfirmed }, noCode];
+        return [{ icon: TriangleAlert, title: words.unconfirmedTitle, text: words.unconfirmed, urgent: 'warning', advice: words.unconfirmedAdvice }, ...others];
     }
     const date = dayOf(label.expiryDate);
     const time = momentOf(listedAt);
     return [
         // The worst first.
         label.recalled
-            ? { icon: Ban, title: words.recalledTitle, text: words.recalled(time), bad: true }
+            ? { icon: Ban, title: words.recalledTitle, text: words.recalled(time), urgent: 'bad' }
             : { icon: List, title: words.notListedTitle, text: words.notListed(time) },
         label.expired
-            ? { icon: CalendarX, title: words.expiredTitle, text: words.expired(date), bad: true }
-            : { icon: CalendarDays, title: words.inDateTitle, text: words.inDate(date) },
+            ? { icon: CalendarX, title: words.expiredTitle, text: words.expired[dayFrom](date), urgent: 'bad' }
+            : { icon: CalendarDays, title: words.inDateTitle, text: words.inDate[dayFrom](date) },
         { icon: PenLine, title: words.signedTitle, text: words.signed(label.maker) },
-        noCode,
+        ...others,
     ];
 }
 
-const FactLine = ({ fact: { icon: Icon, title, text, bad } }: { fact: Fact }) => (
+const FactLine = ({ fact: { icon: Icon, title, text, urgent } }: { fact: Fact }) => (
     <li className="flex gap-3 px-4 py-3">
-        <Icon size={24} className={`mt-[2px] shrink-0 ${bad ? 'text-bad' : 'text-quiet'}`} aria-hidden/>
+        <Icon size={24} className={`mt-[2px] shrink-0 ${urgent ? 'text-bad' : 'text-quiet'}`} aria-hidden/>
         <div className="min-w-0 wrap-anywhere">
-            <p className={`font-semibold ${bad ? 'text-bad' : ''}`}>{title}</p>
+            <p className={`font-semibold ${urgent ? 'text-bad' : ''}`}>{title}</p>
             <p>{text}</p>
         </div>
     </li>
@@ -47,16 +51,17 @@ const FactLine = ({ fact: { icon: Icon, title, text, bad } }: { fact: Fact }) =>
 // Never green, and without a sign of success: this is no pass.
 export function LimitedResult({ limited, onAgain, onLeave }: { limited: Limited; onAgain: () => void; onLeave: () => void }) {
     const words = TEXTS.limited;
-    const { label, listedAt } = limited;
+    const { label, listedAt, listIsOld } = limited;
     const why = words.why(momentOf(listedAt));
     const facts = factsOf(limited);
     // Read first. What it says is then not repeated below.
-    const lead = facts.find(({ bad }) => bad);
+    const lead = facts.find(({ urgent }) => urgent);
+    const old = listIsOld ? [words.old] : [];
     return (
         <>
             {lead
-                ? <Head tone="bad" icon={lead.icon} title={lead.title} lines={[lead.text]}/>
-                : <Head tone="warning" icon={CloudOff} title={words.title} lines={[why]}/>}
+                ? <Head tone={lead.urgent!} icon={lead.icon} title={lead.title} lines={[...(lead.advice ? [lead.advice] : []), lead.text, ...old]}/>
+                : <Head tone="warning" icon={CloudOff} title={words.title} lines={[why, ...old, words.noPass]}/>}
             {lead && (
                 <div className="mt-4 flex gap-3 rounded-md border border-warn-line bg-warn px-4 py-3">
                     <CloudOff size={24} className="mt-[2px] shrink-0 text-warn-ink" aria-hidden/>

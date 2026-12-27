@@ -136,6 +136,57 @@ test('a network that says nothing is given up after a few seconds, also in the m
     }
 });
 
+test('files that the browser has deleted are stored again after the page was fetched, without delaying it', async () => {
+    const { stored, server, installed } = browser();
+    const worker = await installed();
+    for (const lost of [() => stored.clear(), () => stored.get('medishield-verify-files-v1')!.delete('/assets/verify-1.js')]) {
+        lost();
+        let finish!: () => void;
+        const slow = new Promise<void>(done => {
+            finish = done;
+        });
+        server.answer = async path => {
+            await (path.startsWith('/assets/') && slow);
+            return new Response(`${path} of the server`);
+        };
+        const asked = worker.ask('/verify')!;
+        expect(await asked.text).toBe('/verify of the server');
+        finish();
+        await asked.done();
+        server.answer = offline;
+        expect(await worker.ask('/verify')!.text).toBe('/verify of the server');
+        expect(await worker.ask('/assets/verify-1.js')!.text).toBe('/assets/verify-1.js of the server');
+    }
+});
+
+test('files of another version are never stored in the place of deleted ones', async () => {
+    const { stored, server, installed } = browser();
+    const worker = await installed();
+    stored.clear();
+    server.asked.length = 0;
+    // The browser refuses what does not have the hash.
+    server.answer = path => server.asked.at(-1)![1]?.integrity ? offline() : Promise.resolve(new Response(`${path}, new`));
+    const asked = worker.ask('/verify')!;
+    expect(await asked.text).toBe('/verify, new');
+    await asked.done();
+    expect(server.asked.slice(1).map(([path, init]) => [path, init?.integrity])).toEqual(Object.entries(FILES));
+    expect(stored.size).toBe(0);
+});
+
+test('while nothing is missing, no file is asked for again, and without a network none is tried', async () => {
+    const { stored, server, installed } = browser();
+    const worker = await installed();
+    await worker.ask('/verify')!.done();
+    expect(server.asked.map(([path]) => path)).toEqual(['/verify']);
+    stored.clear();
+    server.asked.length = 0;
+    server.answer = offline;
+    const asked = worker.ask('/verify')!;
+    await expect(asked.text).rejects.toThrow();
+    await asked.done();
+    expect(server.asked).toHaveLength(1);
+});
+
 test('an answer of the server is passed on, whatever it is', async () => {
     const { server, installed } = browser();
     const worker = await installed();

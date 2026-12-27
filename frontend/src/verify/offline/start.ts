@@ -7,7 +7,9 @@ export async function startOffline(): Promise<void> {
     try {
         const { serviceWorker } = navigator;
         await serviceWorker.register('/verify-sw.js', { scope: '/verify' });
-        // On the first visit it takes the page over a moment later. Only then can it keep the list.
+        // After a forced reload no worker controls the page, so there is no limited check until it is
+        // opened again. On the first visit the worker takes the page over a moment later. Only then can it
+        // keep the list.
         if (!serviceWorker.controller) {
             await new Promise(done => serviceWorker.addEventListener('controllerchange', done, { once: true }));
         }

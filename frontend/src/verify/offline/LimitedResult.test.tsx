@@ -43,7 +43,7 @@ test('a label that got no answer is compared with the stored list, and the page 
         'Not on the stored recall list', 'Expiry date not passed', 'Signed by a known manufacturer', 'Scratch code not checked',
     ]);
     facts.forEach(fact => expect(fact.querySelector('svg')).not.toBeNull());
-    for (const said of [/PCM-2026-001/, /30 Nov 2028/, /Himal Medicines/, /cannot notice a copy/, /clock of this phone/, /later recall is not on it/, /cannot show what is inside the pack/]) {
+    for (const said of [/PCM-2026-001/, /30 Nov 2028/, /Himal Medicines/, /cannot notice a copy/, /clock of this phone/, /later recall, or one that is still being examined, is not on it/, /neither a pass nor a failure/, /cannot show what is inside the pack/]) {
         expect(words()).toMatch(said);
     }
 });
@@ -81,9 +81,45 @@ test('an expired label says not to use it, and by which clock', async () => {
 test.each([['a wrong signature', bundle, ascii.forged], ['a manufacturer that is not on the list', { ...bundle, manufacturers: [] }, ascii.label]])(
     '%s: not confirmed, ask the pharmacy, and nothing that the label says', async (_, list, label) => {
         open(list, {}, label);
-        await heading(LIMITED);
-        expect(words()).toMatch(/This label could not be confirmed.*newer than the list.*Ask the pharmacy/);
+        const title = await heading('Label not confirmed');
+        expect(document.activeElement).toBe(title);
+        const lead = title.parentElement!;
+        expect(lead.textContent).toMatch(/Ask the pharmacy before you use the medicine.*could not be confirmed.*newer than the list/);
+        expect(lead.className).toMatch(/bg-warn/);
+        expect(screen.getByRole('heading', { level: 2, name: LIMITED })).toBeDefined();
+        expect(words()).not.toMatch(/neither a pass/);
         expect(words()).not.toMatch(/PCM-2026-001|2028|Himal|Signed by/);
+    });
+
+test('a phone whose clock is behind the list: the list tells that the label has expired, and the clock seems wrong', async () => {
+    vi.setSystemTime(new Date('2027-01-01T12:00:00Z'));
+    open({ ...bundle, generatedAt: '2028-12-20T08:20:00Z' });
+    await heading('Expired: do not use');
+    expect(words()).toMatch(/30 Nov 2028\. By the date of the stored list, that date has passed/);
+    expect(words()).toMatch(/clock of this phone seems wrong/i);
+    expect(words()).not.toMatch(/not passed|By the clock/);
+});
+
+test('a date that has not passed is told with what it was compared', async () => {
+    vi.setSystemTime(new Date('2026-12-01T12:00:00Z'));
+    open();
+    await heading(LIMITED);
+    expect(words()).toMatch(/compared with the date of the stored list, because the clock of this phone is behind it/);
+    expect(words()).toMatch(/clock of this phone seems wrong/i);
+});
+
+test('a clock that is right is not blamed, and a new list is not called old', async () => {
+    open();
+    await heading(LIMITED);
+    expect(words()).not.toMatch(/seems wrong|is old/);
+});
+
+test.each([['as it is', bundle, LIMITED], ['recalled', recalling(ascii.fields), 'Recalled: do not use'], ['of nobody', { ...bundle, manufacturers: [] }, 'Label not confirmed']])(
+    'an old list is called old in the box that is read first: %s', async (_, list, title) => {
+        vi.setSystemTime(new Date('2027-03-01T12:00:00Z'));
+        open(list);
+        expect((await heading(title)).parentElement!.textContent).toMatch(/list is old/);
+        expect(words().match(/list is old/g)).toHaveLength(1);
     });
 
 test('"Try again" asks the server, and its answer takes over', async () => {
