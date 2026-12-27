@@ -29,6 +29,7 @@ from app.models import (
     ScanRecord,
 )
 from app.services import ledger as service
+from app.services import verification
 
 
 @pytest.fixture
@@ -200,6 +201,10 @@ def test_the_role_can_do_everything_the_application_does(role_engine, engine):
         session.add(scan)
         session.commit()
         assert scan.id > 0 and scan.scanned_at is not None
+        check = verification.LabelCheck("READY", unit_code=first, unit_id=sold_id)
+        assert verification.store(
+            session, check, "d" * 43, stage="SCAN", code_result="NONE", result="READY"
+        )
     assert pharmacy.get("/api/v1/sales").status_code == 200
     assert pharmacy.get("/api/v1/units").status_code == 200
     entry = {"txId": "t", "timestamp": "2026-12-01T10:00:00Z", "unit": {}}

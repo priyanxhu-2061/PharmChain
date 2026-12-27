@@ -3,8 +3,9 @@
 import hmac
 import logging
 import uuid
+from dataclasses import dataclass
 
-from sqlalchemy import Uuid, cast, exists, select
+from sqlalchemy import Row, Uuid, cast, exists, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -309,15 +310,15 @@ def list_units(
     return [UnitOut(**row._mapping) for row in rows]
 
 
-def unit_history(
-    session: Session, gateway: GatewayClient, actor: CurrentUser, unit_code: str
-) -> HistoryOut:
-    row = session.execute(
+def find_record(session: Session, unit_code: str) -> Row | None:
+    """Our whole record of a pack: all that its hash and its batch's hash cover."""
+    return session.execute(
         select(
             MedicineUnit,
             MedicineBatch,
             Medicine,
             Organisation.msp_id,
+            Organisation.name,
             ScratchVerifier.verifier,
         )
         .join(MedicineBatch, MedicineBatch.id == MedicineUnit.batch_id)
@@ -326,23 +327,56 @@ def unit_history(
         .outerjoin(ScratchVerifier, ScratchVerifier.unit_id == MedicineUnit.id)
         .where(MedicineUnit.unit_code == unit_code)
     ).one_or_none()
+
+
+@dataclass(frozen=True)
+class ExpectedHashes:
+    """What our record of a pack says the ledger should hold."""
+
+    batch_id: str
+    # None without a verifier: the hash cannot be made then.
+    of_unit: str | None
+    of_batch: str
+
+
+def expected_hashes(row: Row) -> ExpectedHashes:
+    """For a row of find_record(), before the rows are let go."""
+    unit, batch, medicine, manufacturer_msp, _, verifier = row
+    return ExpectedHashes(
+        batch_id=str(batch.id),
+        of_unit=None if verifier is None else unit_hash(unit, batch, medicine, verifier),
+        of_batch=batch_hash(batch, medicine, manufacturer_msp),
+    )
+
+
+def record_matches(
+    read: ledger.Read, expected: ExpectedHashes, data_hash: str, on_batch: str
+) -> bool | None:
+    """Whether our record of a pack and of its batch has the ledger's hashes. data_hash and
+    on_batch are the pack's on the ledger; the batch's is read here. None if it cannot be."""
+    # The unit's hash does not cover which batch it is in, so that is compared too.
+    if data_hash != expected.of_unit or on_batch != expected.batch_id:
+        return False
+    try:
+        recorded = read("GetBatch", {"batchId": expected.batch_id})["dataHash"]
+    except (LedgerRefused, LedgerUnavailable, KeyError, TypeError):
+        return None
+    return recorded == expected.of_batch if isinstance(recorded, str) else None
+
+
+def unit_history(
+    session: Session, gateway: GatewayClient, actor: CurrentUser, unit_code: str
+) -> HistoryOut:
+    row = find_record(session, unit_code)
     # The same answer for no such unit and for one that another holds.
     if row is None or not (
         actor.role == "REGULATOR" or row.MedicineUnit.owner_id_cache == actor.organisation_id
     ):
         raise ApiError(404, "NOT_FOUND", "no such unit")
-    unit, batch, medicine, manufacturer_msp, verifier = row
-    # What our record says the ledger should hold, made before the rows are let go.
-    batch_id = str(batch.id)
-    of_unit = None if verifier is None else unit_hash(unit, batch, medicine, verifier)
-    of_batch = batch_hash(batch, medicine, manufacturer_msp)
+    expected = expected_hashes(row)
     session.rollback()  # no transaction while the ledger is read
 
-    token = security.create_gateway_token(actor.subject, actor.msp_id, actor.role)
-
-    def read(operation: str, args: dict):
-        return gateway.call(actor.msp_id, token, operation, args).result
-
+    read = ledger.reader(gateway, actor)
     unreadable = ledger.failure("LEDGER_UNAVAILABLE", "the ledger could not be read")
     try:
         history = read("GetMedicineHistory", {"unitId": unit_code})
@@ -370,12 +404,5 @@ def unit_history(
         log.warning("unusable history from the gateway of %s", actor.msp_id)
         raise unreadable from None
 
-    # The unit's hash does not cover which batch it is in, so that is compared too.
-    matches = of_unit is not None and data_hash == of_unit and on_batch == batch_id
-    if matches:
-        try:
-            recorded = read("GetBatch", {"batchId": batch_id})["dataHash"]
-            matches = recorded == of_batch if isinstance(recorded, str) else None
-        except (LedgerRefused, LedgerUnavailable, KeyError, TypeError):
-            matches = None
+    matches = record_matches(read, expected, data_hash, on_batch)
     return HistoryOut(unit_code=unit_code, record_matches=matches, entries=entries)

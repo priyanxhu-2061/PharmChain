@@ -119,6 +119,78 @@
         "title": "BatchOut",
         "type": "object"
       },
+      "CheckOut": {
+        "description": "The answer to a check. Whether a pack is sold or used is not told for its label alone:\nwho copies QR codes could otherwise find out which packs are worth copying.",
+        "properties": {
+          "checkedAt": {
+            "format": "date-time",
+            "title": "Checkedat",
+            "type": "string"
+          },
+          "expired": {
+            "title": "Expired",
+            "type": "boolean"
+          },
+          "firstUsedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Firstusedat"
+          },
+          "pack": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PackOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recallRequested": {
+            "title": "Recallrequested",
+            "type": "boolean"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          },
+          "result": {
+            "enum": [
+              "NOT_REGISTERED",
+              "RECORD_MISMATCH",
+              "RECALLED",
+              "READY"
+            ],
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result",
+          "pack",
+          "expired",
+          "recallRequested",
+          "reference",
+          "checkedAt",
+          "firstUsedAt"
+        ],
+        "title": "CheckOut",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -382,6 +454,57 @@
         "title": "OrganisationOut",
         "type": "object"
       },
+      "PackOut": {
+        "description": "Our record of the pack, once it is known to be the one on the ledger.",
+        "properties": {
+          "batchNo": {
+            "title": "Batchno",
+            "type": "string"
+          },
+          "brandName": {
+            "title": "Brandname",
+            "type": "string"
+          },
+          "dosageForm": {
+            "title": "Dosageform",
+            "type": "string"
+          },
+          "expiryDate": {
+            "format": "date",
+            "title": "Expirydate",
+            "type": "string"
+          },
+          "genericName": {
+            "title": "Genericname",
+            "type": "string"
+          },
+          "manufactureDate": {
+            "format": "date",
+            "title": "Manufacturedate",
+            "type": "string"
+          },
+          "manufacturer": {
+            "title": "Manufacturer",
+            "type": "string"
+          },
+          "strength": {
+            "title": "Strength",
+            "type": "string"
+          }
+        },
+        "required": [
+          "brandName",
+          "genericName",
+          "strength",
+          "dosageForm",
+          "batchNo",
+          "manufactureDate",
+          "expiryDate",
+          "manufacturer"
+        ],
+        "title": "PackOut",
+        "type": "object"
+      },
       "Reason": {
         "additionalProperties": false,
         "description": "Why a shipment is rejected or cancelled, or a request for a recall is rejected.",
@@ -639,6 +762,27 @@
           "pending"
         ],
         "title": "SaleOut",
+        "type": "object"
+      },
+      "ScanRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "title": "Device",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 1000,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "device"
+        ],
+        "title": "ScanRequest",
         "type": "object"
       },
       "SessionOut": {
@@ -3783,6 +3927,44 @@
           }
         },
         "summary": "Change User"
+      }
+    },
+    "/api/v1/verify/scan": {
+      "post": {
+        "operationId": "scan_api_v1_verify_scan_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Scan"
       }
     }
   }

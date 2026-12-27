@@ -70,6 +70,8 @@ class GatewayClient:
         self.http = httpx.Client(
             transport=transport, trust_env=False, timeout=TIMEOUT, limits=limits
         )
+        # The label keys read from the ledger, by MSP ID (services/verification.py).
+        self.label_keys: dict[str, str] = {}
 
     def call(self, msp_id: str, token: str, operation: str, args: dict) -> GatewayResult:
         read = operation in READS

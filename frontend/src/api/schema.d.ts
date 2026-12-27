@@ -435,6 +435,23 @@ export interface paths {
         patch: operations["change_user_api_v1_users__user_id__patch"];
         trace?: never;
     };
+    "/api/v1/verify/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Scan */
+        post: operations["scan_api_v1_verify_scan_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -499,6 +516,32 @@ export interface components {
             status: string;
             /** Txid */
             txId: string | null;
+        };
+        /**
+         * CheckOut
+         * @description The answer to a check. Whether a pack is sold or used is not told for its label alone:
+         *     who copies QR codes could otherwise find out which packs are worth copying.
+         */
+        CheckOut: {
+            /**
+             * Checkedat
+             * Format: date-time
+             */
+            checkedAt: string;
+            /** Expired */
+            expired: boolean;
+            /** Firstusedat */
+            firstUsedAt: string | null;
+            pack: components["schemas"]["PackOut"] | null;
+            /** Recallrequested */
+            recallRequested: boolean;
+            /** Reference */
+            reference: string | null;
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "NOT_REGISTERED" | "RECORD_MISMATCH" | "RECALLED" | "READY";
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -597,6 +640,34 @@ export interface components {
             name: string;
             /** Role */
             role: string;
+        };
+        /**
+         * PackOut
+         * @description Our record of the pack, once it is known to be the one on the ledger.
+         */
+        PackOut: {
+            /** Batchno */
+            batchNo: string;
+            /** Brandname */
+            brandName: string;
+            /** Dosageform */
+            dosageForm: string;
+            /**
+             * Expirydate
+             * Format: date
+             */
+            expiryDate: string;
+            /** Genericname */
+            genericName: string;
+            /**
+             * Manufacturedate
+             * Format: date
+             */
+            manufactureDate: string;
+            /** Manufacturer */
+            manufacturer: string;
+            /** Strength */
+            strength: string;
         };
         /**
          * Reason
@@ -710,6 +781,13 @@ export interface components {
             soldAt: string;
             /** Unitcode */
             unitCode: string;
+        };
+        /** ScanRequest */
+        ScanRequest: {
+            /** Device */
+            device: string;
+            /** Label */
+            label: string;
         };
         /** SessionOut */
         SessionOut: {
@@ -2049,6 +2127,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scan_api_v1_verify_scan_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScanRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckOut"];
                 };
             };
             /** @description Validation Error */

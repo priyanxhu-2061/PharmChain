@@ -61,8 +61,9 @@ def signed_in(account: Row, csrf: str) -> CurrentUser:
 
 
 def service_actor(session: Session) -> CurrentUser:
-    """For the ledger write of a buyer's check, which no user asks for. It acts for the
-    regulator, because the contract lets nobody else redeem a pack. For ledger.submit() only."""
+    """For a buyer's check, which no signed-in user asks for: what it reads from the ledger and
+    the write that uses a code. It acts for the regulator, because the contract lets nobody else
+    redeem a pack. This reads the database, so end the transaction before asking a gateway."""
     account = session.execute(
         select(Organisation.id, Organisation.msp_id, Role.name.label("role"))
         .join(Role, Role.id == Organisation.role_id)

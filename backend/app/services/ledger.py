@@ -12,6 +12,7 @@ import uuid
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -70,6 +71,16 @@ FAILED_MESSAGE = "this request failed; nothing was written"
 def failure(code: str, message: str = FAILED_MESSAGE) -> ApiError:
     # Every other code is a conflict.
     return ApiError(STATUS.get(code, 409), code, message)
+
+
+# Asks for one operation that only reads, with its arguments.
+Read = Callable[[str, dict], Any]
+
+
+def reader(gateway: GatewayClient, actor: CurrentUser) -> Read:
+    """Reads the ledger for this user, for a few calls right away: the token is short-lived."""
+    token = security.create_gateway_token(actor.subject, actor.msp_id, actor.role)
+    return lambda operation, args: gateway.call(actor.msp_id, token, operation, args).result
 
 
 @dataclass(frozen=True)

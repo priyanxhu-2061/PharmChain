@@ -22,6 +22,7 @@ from app.api import (
     shipments,
     units,
     users,
+    verify,
 )
 from app.core import codes, security
 from app.core.db import get_engine, get_session
@@ -63,7 +64,9 @@ def new_app() -> FastAPI:
     """The application with its title and routes, and nothing that needs a setting. app.openapi
     describes this one."""
     app = FastAPI(title="MediShield API")
-    routers = [auth, users, organisations, medicines, batches, units, shipments, sales, recalls]
+    routers = [
+        auth, users, organisations, medicines, batches, units, shipments, sales, recalls, verify,
+    ]  # fmt: skip
     for each in [router, *(module.router for module in routers)]:
         app.include_router(each)
     return app
