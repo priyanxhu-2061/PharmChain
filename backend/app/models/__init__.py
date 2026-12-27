@@ -3,6 +3,7 @@
 from app.models.audit import AuditLog
 from app.models.base import Base
 from app.models.catalogue import Medicine, MedicineBatch
+from app.models.consumer import Redemption, ScanRecord
 from app.models.ledger import BlockchainTransaction
 from app.models.organisation import Organisation, Role, User
 from app.models.recalls import Recall
@@ -19,8 +20,10 @@ __all__ = [
     "Organisation",
     "PepperVersion",
     "Recall",
+    "Redemption",
     "Role",
     "Sale",
+    "ScanRecord",
     "ScratchVerifier",
     "Shipment",
     "ShipmentItem",

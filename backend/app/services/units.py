@@ -90,7 +90,7 @@ def ready_batch(
 
 
 def signed_labels(gateway: GatewayClient, actor: CurrentUser, labels: list[dict]) -> list[str]:
-    token = security.create_gateway_token(str(actor.id), actor.msp_id, actor.role)
+    token = security.create_gateway_token(actor.subject, actor.msp_id, actor.role)
     # Nothing is recorded yet, so the same key can be used again after either error.
     try:
         return gateway.sign_labels(actor.msp_id, token, labels)
@@ -338,7 +338,7 @@ def unit_history(
     of_batch = batch_hash(batch, medicine, manufacturer_msp)
     session.rollback()  # no transaction while the ledger is read
 
-    token = security.create_gateway_token(str(actor.id), actor.msp_id, actor.role)
+    token = security.create_gateway_token(actor.subject, actor.msp_id, actor.role)
 
     def read(operation: str, args: dict):
         return gateway.call(actor.msp_id, token, operation, args).result

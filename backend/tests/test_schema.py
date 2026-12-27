@@ -13,8 +13,12 @@ from app.models import (
     BlockchainTransaction,
     Medicine,
     MedicineBatch,
+    MedicineUnit,
     Organisation,
+    Redemption,
     Role,
+    ScanRecord,
+    UnitGroup,
     User,
 )
 
@@ -34,6 +38,8 @@ TABLES = {
     "shipment_items",
     "sales",
     "recalls",
+    "redemptions",
+    "scan_records",
 }
 
 
@@ -101,6 +107,40 @@ def transaction(**changes) -> BlockchainTransaction:
 
 def user(org, email) -> User:
     return User(organisation_id=org.id, email=email, password_hash="not-a-real-hash")
+
+
+def unit(db) -> MedicineUnit:
+    org = organisation(db)
+    of = add(db, batch(add(db, medicine(db, org))))
+    maker = add(db, user(org, "a@example.example"))
+    group = add(db, UnitGroup(batch_id=of.id, created_by=maker.id, size=1))
+    return add(
+        db,
+        MedicineUnit(
+            unit_code="U1",
+            batch_id=of.id,
+            group_id=group.id,
+            data_hash="0" * 64,
+            owner_id_cache=org.id,
+            status_cache="SOLD",
+        ),
+    )
+
+
+def redemption(of: MedicineUnit, **changes) -> Redemption:
+    values = {"id": uuid.uuid4(), "unit_id": of.id, "device_hash": "a" * 64}
+    return Redemption(**values | changes)
+
+
+def scan(**changes) -> ScanRecord:
+    values = {
+        "submitted_code": "U1",
+        "stage": "SCAN",
+        "code_result": "NONE",
+        "result": "READY",
+        "reference": uuid.uuid4().hex[:8],
+    }
+    return ScanRecord(**values | changes)
 
 
 def test_migration_inserts_the_four_roles(db):
@@ -178,6 +218,55 @@ def test_audit_entry_needs_no_user(db):
     assert entry.id > 0 and entry.created_at.tzinfo is not None
 
 
+def test_a_unit_is_redeemed_once(db):
+    of = unit(db)
+    stored = add(db, redemption(of))
+    assert stored.redeemed_at.tzinfo is not None
+    refused(db, redemption(of, device_hash="b" * 64), "uq_redemptions_unit_id")
+
+
+# Too short, a capital, not hexadecimal, a line break at the end.
+NOT_HASHES = ["a" * 63, "A" * 64, "g" * 64, "a" * 63 + "\n"]
+
+
+@pytest.mark.parametrize("wrong", NOT_HASHES)
+def test_a_device_hash_is_64_lower_case_hexadecimal_characters(db, wrong):
+    refused(db, redemption(unit(db), device_hash=wrong), "ck_redemptions_device_hash")
+    refused(db, scan(device_hash=wrong), "ck_scan_records_device_hash")
+
+
+def test_a_scan_needs_neither_a_known_unit_nor_a_device(db):
+    first = add(db, scan())
+    second = add(db, scan(unit_id=unit(db).id, device_hash="a" * 64))
+    assert second.id > first.id > 0
+    assert first.scanned_at.tzinfo is not None
+    refused(db, scan(reference=first.reference), "uq_scan_records_reference")
+    refused(db, scan(unit_id=uuid.uuid4()), "fk_scan_records_unit_id")
+
+
+@pytest.mark.parametrize(
+    "column, allowed",
+    [
+        ("stage", ["SCAN", "REDEEM"]),
+        ("code_result", ["NONE", "RIGHT", "WRONG"]),
+        (
+            "result",
+            ["READY", "NOT_REGISTERED", "RECORD_MISMATCH", "RECALLED", "TRY_LATER", "WRONG_CODE",
+             "NO_SALE", "ALREADY_CHECKED", "ALREADY_USED", "WAITING", "PASSED"],
+        ),
+    ],
+)  # fmt: skip
+def test_a_scan_takes_only_the_words_of_the_design(db, column, allowed):
+    for word in allowed:
+        add(db, scan(**{column: word}))
+    refused(db, scan(**{column: "OTHER"}), f"ck_scan_records_{column}")
+
+
+def test_scans_are_found_by_unit_and_time(engine):
+    indexes = inspect(engine).get_indexes("scan_records")
+    assert ["unit_id", "scanned_at"] in [each["column_names"] for each in indexes]
+
+
 def test_every_foreign_key_has_an_index(engine):
     # A foreign key is covered when its columns are the first columns of some index.
     query = text("""
@@ -192,7 +281,7 @@ def test_every_foreign_key_has_an_index(engine):
     """)
     with engine.connect() as connection:
         keys = dict(connection.execute(query).all())
-    assert len(keys) == 25  # so that the check cannot pass by finding nothing
+    assert len(keys) == 27  # so that the check cannot pass by finding nothing
     assert [name for name, indexed in keys.items() if not indexed] == []
 
 

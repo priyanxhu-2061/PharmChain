@@ -27,6 +27,7 @@ from app.models import (
     MedicineUnit,
     Organisation,
     Recall,
+    Redemption,
     Role,
     Sale,
     Shipment,
@@ -39,6 +40,7 @@ from app.services.effects import (
     DECIDED,
     RECALL_DECIDED,
     RECORD_SALE,
+    REDEEM,
     REGISTER_BATCH,
     REGISTER_UNITS,
     REJECT,
@@ -251,30 +253,36 @@ def recall_decided(session: Session, row: Row) -> Evidence | None:
     )
 
 
-def sale_recorded(session: Session, row: Row) -> Evidence | None:
-    sale_id = session.scalar(
-        select(Sale.id)
-        .join(MedicineUnit, MedicineUnit.id == Sale.unit_id)
-        .where(MedicineUnit.unit_code == row.entity_id)
-    )
-    if sale_id is None:
-        return None
-    # A pack has one sale row. If it is another write's, the pack was sold before this one was
-    # sent, so what the ledger shows as sold is that sale and never this one.
-    first = sale_id == row.id
+def only_once(table: type, before: str, after: tuple[str, ...]) -> Callable[..., Evidence | None]:
+    """For a write that a pack can have once, as its sale. "table" holds one row for each pack,
+    with the ID of its write. "before" and "after" are the pack's status without it and with it."""
 
-    def sold(said: dict | str) -> bool:
-        return isinstance(said, dict) and said["status"] in ("SOLD", "REDEEMED")
+    def proof(session: Session, row: Row) -> Evidence | None:
+        stored = session.scalar(
+            select(table.id)
+            .join(MedicineUnit, MedicineUnit.id == table.unit_id)
+            .where(MedicineUnit.unit_code == row.entity_id)
+        )
+        if stored is None:
+            return None
+        # If the row is another write's, that one was made before this was sent, so what the
+        # ledger shows is that write and never this one.
+        first = stored == row.id
 
-    def unsold(said: dict | str) -> bool:
-        return isinstance(said, dict) and said["status"] == "AT_PHARMACY"
+        def done(said: dict | str) -> bool:
+            return isinstance(said, dict) and said["status"] in after
 
-    return Evidence(
-        "VerifyMedicine",
-        {"unitId": row.entity_id},
-        happened=sold if first else lambda said: False,
-        absent=unsold if first else sold,
-    )
+        def not_done(said: dict | str) -> bool:
+            return isinstance(said, dict) and said["status"] == before
+
+        return Evidence(
+            "VerifyMedicine",
+            {"unitId": row.entity_id},
+            happened=done if first else lambda said: False,
+            absent=not_done if first else done,
+        )
+
+    return proof
 
 
 # For each function (session, row) -> Evidence, or None if its business row is gone: then the
@@ -287,7 +295,8 @@ PROOFS: dict[str, Callable[..., Evidence | None]] = {
     ACCEPT: shipment_decided,
     REJECT: shipment_decided,
     CANCEL: shipment_decided,
-    RECORD_SALE: sale_recorded,
+    RECORD_SALE: only_once(Sale, "AT_PHARMACY", ("SOLD", "REDEEMED")),
+    REDEEM: only_once(Redemption, "SOLD", ("REDEEMED",)),
     REQUEST_RECALL: recall_requested,
     APPROVE_RECALL: recall_decided,
     REJECT_RECALL: recall_decided,

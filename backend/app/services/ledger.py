@@ -274,7 +274,7 @@ def submit(
 
     status, tx_id, error = "PENDING", None, None
     try:
-        token = security.create_gateway_token(str(actor.id), actor.msp_id, actor.role)
+        token = security.create_gateway_token(actor.subject, actor.msp_id, actor.role)
         tx_id = gateway.call(actor.msp_id, token, operation, args).tx_id
         status = "COMMITTED"
     except CommitUnknown as unknown:

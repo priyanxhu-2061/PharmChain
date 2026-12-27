@@ -1,6 +1,6 @@
 import uuid
 from contextlib import nullcontext
-from datetime import timedelta
+from datetime import date, timedelta
 
 import httpx
 import jwt
@@ -13,12 +13,64 @@ from test_batches import body, key, make_medicine
 from app import reconcile
 from app.core import security
 from app.core.db import get_engine
-from app.models import BlockchainTransaction, MedicineBatch, Organisation
+from app.models import (
+    BlockchainTransaction,
+    MedicineBatch,
+    MedicineUnit,
+    Organisation,
+    Redemption,
+    UnitGroup,
+)
 from app.services import ledger as service
+from app.services.effects import REDEEM
+from app.services.users import service_actor
 
 MAKER = "clerk@manufacturer.medishield.example"
 REGULATOR = "clerk@regulator.medishield.example"
 UNKNOWN = refusal(504, "COMMIT_UNKNOWN")
+
+
+def add_sold_unit(db, medicine_id, user, unit_code: str = "PACK1") -> uuid.UUID:
+    """A pack that our copy shows as sold. Returns its ID."""
+    batch = MedicineBatch(
+        medicine_id=medicine_id,
+        batch_no=f"of-{unit_code}",
+        manufacture_date=date(2026, 1, 1),
+        expiry_date=date(2028, 1, 1),
+        data_hash="0" * 64,
+    )
+    db.add(batch)
+    db.flush()
+    group = UnitGroup(batch_id=batch.id, created_by=user.id, size=1)
+    db.add(group)
+    db.flush()
+    unit = MedicineUnit(
+        unit_code=unit_code,
+        batch_id=batch.id,
+        group_id=group.id,
+        data_hash="0" * 64,
+        owner_id_cache=user.organisation_id,
+        status_cache="SOLD",
+    )
+    db.add(unit)
+    db.commit()
+    return unit.id
+
+
+def redeem(session, gateway, unit_id, unit_code: str = "PACK1", new_row: bool = True):
+    """The ledger write of a buyer's check. Nobody is signed in."""
+
+    def prepare(row_id):
+        service.take(session, MedicineUnit, [unit_id], row_id)
+        if new_row:
+            session.add(Redemption(id=row_id, unit_id=unit_id, device_hash="a" * 64))
+        return {"unitId": unit_code}
+
+    return service.submit(
+        session, gateway, service_actor(session), key=uuid.uuid4(), operation=REDEEM,
+        request={"unitCode": unit_code}, entity_type=service.UNIT, entity_id=unit_code,
+        action="unit.redeem", prepare=prepare,
+    )  # fmt: skip
 
 
 def endorsed(call):
@@ -139,6 +191,19 @@ def world(app, db, ledger, monkeypatch, capsys):
                 .where(BlockchainTransaction.entity_id == target)
                 .order_by(BlockchainTransaction.created_at)
             ).all()
+
+        def pending_redemption(self) -> None:
+            unit_id = add_sold_unit(db, medicine_id, maker)
+            ledger.answer = UNKNOWN
+            assert redeem(db, ledger.client(), unit_id).status == "PENDING"
+            self.age("PACK1", 6)
+
+        def pack(self) -> tuple[str, bool, int]:
+            """Its status here, whether it is locked, and how many redemptions there are."""
+            db.expire_all()
+            unit = db.scalars(select(MedicineUnit)).one()
+            count = db.scalar(select(func.count()).select_from(Redemption))
+            return unit.status_cache, unit.pending_tx_id is not None, count
 
         def batches(self) -> list[uuid.UUID]:
             return db.scalars(select(MedicineBatch.id)).all()
@@ -620,3 +685,62 @@ def test_the_token_carries_every_claim_the_gateway_requires(world, ledger):
         "service:reconcile", "ManufacturerMSP", "MANUFACTURER",
     )  # fmt: skip
     assert claims["exp"] - claims["iat"] == 120
+
+
+# --- The one use of a scratch code ---
+
+
+def packs(**said):
+    """An "answer": the status of the pack at each peer. A peer that is not named is stopped."""
+
+    def answer(call):
+        status = said.get(call.msp_id.removesuffix("MSP").lower())
+        return status_is(status)(call) if status else stopped(call)
+
+    return answer
+
+
+@pytest.mark.parametrize(
+    "answer, outcome, pack",
+    [
+        (packs(regulator="REDEEMED"), "COMMITTED", ("REDEEMED", False, 1)),
+        # The regulator's peer is behind: any that shows the change is enough.
+        (packs(regulator="SOLD", manufacturer="REDEEMED"), "COMMITTED", ("REDEEMED", False, 1)),
+        (packs(regulator="SOLD", pharmacy="SOLD"), "FAILED", ("SOLD", False, 0)),
+        (packs(regulator="SOLD"), "PENDING", ("SOLD", True, 1)),
+        (packs(manufacturer="SOLD", pharmacy="SOLD"), "PENDING", ("SOLD", True, 1)),
+        # It was sold before it was redeemed, so this contradicts our record.
+        (packs(regulator="AT_PHARMACY", pharmacy="AT_PHARMACY"), "MISMATCH", ("SOLD", True, 1)),
+        (refusal(404, "NOT_FOUND"), "NOT_FOUND", ("SOLD", True, 1)),
+    ],
+)
+def test_a_pending_redemption_is_settled_from_the_ledger(world, ledger, answer, outcome, pack):
+    world.pending_redemption()
+    code, output = world.run(answer)
+    settled = outcome in ("COMMITTED", "FAILED")
+    row = world.row("PACK1")
+    assert (row.status, code) == ((outcome, 0) if settled else ("PENDING", 1))
+    assert row.error_code == ("NOT_ON_LEDGER" if outcome == "FAILED" else None)
+    assert outcome in output and world.pack() == pack
+    assert {(c.operation, c.args["unitId"]) for c in ledger.calls} == {("VerifyMedicine", "PACK1")}
+    assert len(ledger.calls) == 4
+
+
+@pytest.mark.parametrize("redeemed", [True, False])
+def test_the_redemption_of_another_write_never_counts_as_this_one(world, db, ledger, redeemed):
+    """The pack was redeemed before this write was sent."""
+    world.pending_redemption()
+    first = world.row("PACK1").id
+    service.settle(db, first, REDEEM, "COMMITTED")
+    ledger.answer = UNKNOWN
+    unit_id = db.scalar(select(MedicineUnit.id))
+    redeem(db, ledger.client(), unit_id, new_row=False)
+    world.age("PACK1", 6)
+    status = "REDEEMED" if redeemed else "SOLD"
+    code, output = world.run(packs(regulator=status, pharmacy=status))
+    assert code == (0 if redeemed else 1)
+    assert redeemed or "MISMATCH" in output
+    by_id = {row.id: (row.status, row.error_code) for row in world.rows("PACK1")}
+    assert by_id.pop(first) == ("COMMITTED", None)
+    assert list(by_id.values()) == [("FAILED", "NOT_ON_LEDGER") if redeemed else ("PENDING", None)]
+    assert world.pack() == ("REDEEMED", not redeemed, 1)

@@ -12,10 +12,14 @@ from app.models import AuditLog, Organisation, Role, User
 from app.schemas.auth import UserOut
 from app.schemas.users import UserChange, UserCreate
 
+# Names the API itself, for a buyer's check, which needs no account.
+SERVICE = "service:verify"
+
 
 @dataclass(frozen=True, kw_only=True)
 class CurrentUser:
-    id: uuid.UUID
+    # None for service_actor(): nobody is signed in.
+    id: uuid.UUID | None
     organisation_id: uuid.UUID
     email: str
     msp_id: str
@@ -23,6 +27,11 @@ class CurrentUser:
     is_admin: bool
     # Left out when the object is printed.
     csrf: str = field(repr=False)
+
+    @property
+    def subject(self) -> str:
+        """Who asks, as a gateway token names them."""
+        return SERVICE if self.id is None else str(self.id)
 
 
 def find_account(session: Session, condition: ColumnElement[bool]) -> Row | None:
@@ -48,6 +57,25 @@ def signed_in(account: Row, csrf: str) -> CurrentUser:
         role=account.role,
         is_admin=account.is_admin,
         csrf=csrf,
+    )
+
+
+def service_actor(session: Session) -> CurrentUser:
+    """For the ledger write of a buyer's check, which no user asks for. It acts for the
+    regulator, because the contract lets nobody else redeem a pack. For ledger.submit() only."""
+    account = session.execute(
+        select(Organisation.id, Organisation.msp_id, Role.name.label("role"))
+        .join(Role, Role.id == Organisation.role_id)
+        .where(Role.name == "REGULATOR")
+    ).one()
+    return CurrentUser(
+        id=None,
+        organisation_id=account.id,
+        email="",
+        msp_id=account.msp_id,
+        role=account.role,
+        is_admin=False,
+        csrf="",
     )
 
 

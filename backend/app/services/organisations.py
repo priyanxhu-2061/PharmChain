@@ -33,7 +33,7 @@ def list_organisations(
         status = None
         if reachable:
             try:
-                token = security.create_gateway_token(str(actor.id), actor.msp_id, actor.role)
+                token = security.create_gateway_token(actor.subject, actor.msp_id, actor.role)
                 answer = gateway.call(actor.msp_id, token, "GetOrganisation", {"mspId": row.msp_id})
                 status = answer.result["status"]
             except LedgerUnavailable:
