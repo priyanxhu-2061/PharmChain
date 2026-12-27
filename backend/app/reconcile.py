@@ -253,9 +253,16 @@ def recall_decided(session: Session, row: Row) -> Evidence | None:
     )
 
 
-def only_once(table: type, before: str, after: tuple[str, ...]) -> Callable[..., Evidence | None]:
+def only_once(
+    table: type, before: str, after: tuple[str, ...], *, by_anyone: bool
+) -> Callable[..., Evidence | None]:
     """For a write that a pack can have once, as its sale. "table" holds one row for each pack,
-    with the ID of its write. "before" and "after" are the pack's status without it and with it."""
+    with the ID of its write. "before" and "after" are the pack's status without it and with it.
+
+    by_anyone: another buyer's device may have made an earlier write that is in doubt. What the
+    ledger shows is then credited to nobody. Not so for a sale: only the pharmacy that owns the
+    pack can sell it, so the pack is sold by that pharmacy whichever write it was. Left unsettled,
+    the pack would stay locked, and its buyer could not check it."""
 
     def proof(session: Session, row: Row) -> Evidence | None:
         stored = session.scalar(
@@ -268,6 +275,7 @@ def only_once(table: type, before: str, after: tuple[str, ...]) -> Callable[...,
         # If the row is another write's, that one was made before this was sent, so what the
         # ledger shows is that write and never this one.
         first = stored == row.id
+        doubt = by_anyone and ledger.in_doubt(session, row.function_name, row.entity_id) is not None
 
         def done(said: dict | str) -> bool:
             return isinstance(said, dict) and said["status"] in after
@@ -275,10 +283,18 @@ def only_once(table: type, before: str, after: tuple[str, ...]) -> Callable[...,
         def not_done(said: dict | str) -> bool:
             return isinstance(said, dict) and said["status"] == before
 
+        def this_one(said: dict | str) -> bool:
+            if done(said) and doubt:
+                raise Unsettled(
+                    "an earlier write that is FAILED here may be the one on the ledger; "
+                    "an operator must check"
+                )
+            return done(said)
+
         return Evidence(
             "VerifyMedicine",
             {"unitId": row.entity_id},
-            happened=done if first else lambda said: False,
+            happened=this_one if first else lambda said: False,
             absent=not_done if first else done,
         )
 
@@ -295,8 +311,8 @@ PROOFS: dict[str, Callable[..., Evidence | None]] = {
     ACCEPT: shipment_decided,
     REJECT: shipment_decided,
     CANCEL: shipment_decided,
-    RECORD_SALE: only_once(Sale, "AT_PHARMACY", ("SOLD", "REDEEMED")),
-    REDEEM: only_once(Redemption, "SOLD", ("REDEEMED",)),
+    RECORD_SALE: only_once(Sale, "AT_PHARMACY", ("SOLD", "REDEEMED"), by_anyone=False),
+    REDEEM: only_once(Redemption, "SOLD", ("REDEEMED",), by_anyone=True),
     REQUEST_RECALL: recall_requested,
     APPROVE_RECALL: recall_decided,
     REJECT_RECALL: recall_decided,

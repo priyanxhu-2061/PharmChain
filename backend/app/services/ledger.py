@@ -113,6 +113,20 @@ def raise_if_failed(row: BlockchainTransaction) -> None:
         raise failure(row.error_code, MESSAGES.get(row.error_code, FAILED_MESSAGE + NEW_KEY))
 
 
+def in_doubt(session: Session, function_name: str, entity_id: str) -> uuid.UUID | None:
+    """A write of this kind that is FAILED here although the ledger may hold it, or does."""
+    return session.scalar(
+        select(BlockchainTransaction.id)
+        .where(
+            BlockchainTransaction.entity_id == entity_id,
+            BlockchainTransaction.function_name == function_name,
+            BlockchainTransaction.status == "FAILED",
+            BlockchainTransaction.error_code.in_((NOT_ON_LEDGER, OPERATOR_CHECK_NEEDED)),
+        )
+        .limit(1)
+    )
+
+
 def hash_of(operation: str, request: dict) -> str:
     text = json.dumps([operation, request], sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode()).hexdigest()

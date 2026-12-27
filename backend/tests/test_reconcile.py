@@ -198,6 +198,17 @@ def world(app, db, ledger, monkeypatch, capsys):
             assert redeem(db, ledger.client(), unit_id).status == "PENDING"
             self.age("PACK1", 6)
 
+        def failed_redemption(self, code: str) -> uuid.UUID:
+            """An earlier use of the code that our records call FAILED. Returns the pack's ID."""
+            self.pending_redemption()
+            first = self.row("PACK1").id
+            service.settle(db, first, REDEEM, "FAILED", error_code=code)
+            return db.scalar(select(MedicineUnit.id))
+
+        def lost_answers(self):
+            ledger.answer = UNKNOWN
+            return ledger.client()
+
         def pack(self) -> tuple[str, bool, int]:
             """Its status here, whether it is locked, and how many redemptions there are."""
             db.expire_all()
@@ -744,3 +755,41 @@ def test_the_redemption_of_another_write_never_counts_as_this_one(world, db, led
     assert by_id.pop(first) == ("COMMITTED", None)
     assert list(by_id.values()) == [("FAILED", "NOT_ON_LEDGER") if redeemed else ("PENDING", None)]
     assert world.pack() == ("REDEEMED", not redeemed, 1)
+
+
+@pytest.mark.parametrize("code", ["NOT_ON_LEDGER", "OPERATOR_CHECK_NEEDED"])
+@pytest.mark.parametrize("found, outcome", [("REDEEMED", "PENDING"), ("SOLD", "FAILED")])
+def test_a_redemption_is_not_credited_while_an_earlier_one_is_in_doubt(
+    world, db, code, found, outcome
+):
+    """What the ledger shows may be the earlier one, from another device."""
+    unit_id = world.failed_redemption(code)
+    redeem(db, world.lost_answers(), unit_id)
+    world.age("PACK1", 6)
+    exit_code, output = world.run(packs(regulator=found, pharmacy=found))
+    second = world.rows("PACK1")[-1]
+    assert second.status == outcome
+    if outcome == "PENDING":
+        assert exit_code == 1 and "an operator must check" in output
+        assert world.pack() == ("SOLD", True, 1)
+    else:
+        # Neither is on the ledger, so nothing is credited and the code can be used again.
+        assert exit_code == 0 and world.pack() == ("SOLD", False, 0)
+
+
+@pytest.mark.parametrize("code", ["RECALLED", "CONFLICT", "LEDGER_UNAVAILABLE"])
+def test_an_earlier_redemption_that_the_ledger_refused_is_no_doubt(world, db, code):
+    unit_id = world.failed_redemption(code)
+    redeem(db, world.lost_answers(), unit_id)
+    world.age("PACK1", 6)
+    exit_code, _ = world.run(packs(regulator="REDEEMED"))
+    assert exit_code == 0 and world.pack() == ("REDEEMED", False, 1)
+
+
+def test_the_doubt_about_another_pack_does_not_count(world, db):
+    unit_id = world.failed_redemption("NOT_ON_LEDGER")
+    db.execute(update(BlockchainTransaction).values(entity_id="PACK2"))
+    redeem(db, world.lost_answers(), unit_id)
+    world.age("PACK1", 6)
+    exit_code, _ = world.run(packs(regulator="REDEEMED"))
+    assert exit_code == 0 and world.pack() == ("REDEEMED", False, 1)
