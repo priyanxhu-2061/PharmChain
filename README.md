@@ -440,8 +440,8 @@ Check:
     which opens the page. Accept the warning.
   - **With only one phone:** open a private window by hand, type the address of the page and accept the
     warning if it comes. Use "Scan QR code" there, **not** the camera app: that opens the normal
-    window, which is the first device. Then test the camera app on its own: scan pack 1 with it. The
-    page opens, and the right code gives "You already checked this pack".
+    window, which is the first device. Then close the private window and test the camera app on its
+    own: scan pack 1 with it. The page opens, and the right code gives "You already checked this pack".
 - [ ] Pack 2, right code: "No sale recorded". Sell it on the computer, press "Check again":
   "checks passed".
 - [ ] On the computer, the pack history of pack 1 ends with one step "Redeemed".
