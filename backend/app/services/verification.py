@@ -15,7 +15,7 @@ from typing import get_args
 from psycopg.errors import ForeignKeyViolation
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core import codes, labels
@@ -221,7 +221,8 @@ def store(
     session: Session, check: LabelCheck, device: str, *, stage: str, code_result: str, result: str
 ) -> str | None:
     """Records what the buyer is told and returns its reference. None for a label that nobody
-    signed: anyone could otherwise fill the database with invented ones."""
+    signed: anyone could otherwise fill the database with invented ones. Raises if the database
+    fails: see try_to_store()."""
     if check.unit_code is None:
         return None
     unit_id = check.unit_id
@@ -255,9 +256,28 @@ def store(
             return reference
 
 
+def try_to_store(
+    session: Session, check: LabelCheck, device: str, *, stage: str, code_result: str, result: str
+) -> str | None:
+    """store() for a result that is known and must reach the buyer: a database that fails now
+    costs only the record and its reference."""
+    try:
+        return store(session, check, device, stage=stage, code_result=code_result, result=result)
+    except SQLAlchemyError as error:
+        # Never the message: it can quote the row.
+        state = getattr(getattr(error, "orig", None), "sqlstate", None) or "no SQLSTATE"
+        log.error("a check was not stored: %s (%s)", type(error).__name__, state)
+    try:
+        session.rollback()
+    except SQLAlchemyError:
+        # The connection is gone. Without this, closing the session would try it once more.
+        session.invalidate()
+    return None
+
+
 def scan(session: Session, gateway: GatewayClient, asked: ScanRequest) -> CheckOut:
     check = check_label(session, gateway, asked.label)
-    reference = store(
+    reference = try_to_store(
         session, check, asked.device, stage="SCAN", code_result="NONE", result=check.result
     )
     return CheckOut(

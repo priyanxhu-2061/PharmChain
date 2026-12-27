@@ -47,7 +47,8 @@ class CheckOut(Output):
     expired: bool
     # A recall of the batch was asked for and is not decided.
     recall_requested: bool
-    # For the buyer to quote. None if nothing was stored, because no manufacturer signed the label.
+    # For the buyer to quote. None if the check is not stored: no manufacturer signed the label,
+    # or the database failed once the result was known.
     reference: str | None
     # The server's time.
     checked_at: datetime

@@ -472,12 +472,79 @@ def test_a_pack_that_is_removed_meanwhile_leaves_a_scan_without_one(pack, engine
     assert (scan.unit_id, scan.submitted_code, scan.reference) == (None, UNIT, reference)
 
 
-def test_without_a_database_there_is_no_result(pack, monkeypatch):
-    def lost(*args, **kwargs):
-        raise OperationalError("INSERT", {}, psycopg.OperationalError("lost"))
+def lost(*args, **kwargs):
+    raise OperationalError("INSERT", {"unit": UNIT}, psycopg.OperationalError("lost"))
 
-    monkeypatch.setattr(verification, "store", lost)
+
+def test_a_database_that_fails_before_the_result_is_known_gives_none(pack, monkeypatch):
+    monkeypatch.setattr(verification.units, "find_record", lost)
     assert code_of(pack.scan()) == (503, "DATABASE_UNAVAILABLE")
+
+
+@pytest.fixture
+def broken_insert(pack, engine):
+    """Lets the database itself fail each insert of a scan with this statement."""
+
+    def fail_with(statement):
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "CREATE FUNCTION fail_scan() RETURNS trigger LANGUAGE plpgsql AS"
+                f" $$ BEGIN {statement}; RETURN NEW; END $$"
+            )
+            connection.exec_driver_sql(
+                "CREATE TRIGGER fail_scan BEFORE INSERT ON scan_records"
+                " FOR EACH ROW EXECUTE FUNCTION fail_scan()"
+            )
+
+    yield fail_with
+    pack.db.rollback()  # its open transaction would keep the table from being changed
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP FUNCTION IF EXISTS fail_scan CASCADE")
+
+
+def told_without_a_reference(pack, caplog, state) -> None:
+    pack.unit["recallStatus"] = "RECALLED"
+    response = pack.scan()
+    assert response.status_code == 200, response.json()
+    answer = response.json()
+    assert (answer["result"], answer["reference"]) == ("RECALLED", None)
+    assert answer["pack"]["batchNo"] == "B-1"
+    (line,) = [each for each in caplog.records if each.levelno >= logging.ERROR]
+    assert line.getMessage().endswith(f"({state})") and line.exc_info is None
+    assert UNIT not in caplog.text and DEVICE not in caplog.text
+
+
+@pytest.mark.parametrize("state", ["53100", "25006", "55P03", "23514"])
+def test_the_buyer_is_told_the_result_even_if_it_cannot_be_stored(
+    pack, broken_insert, caplog, state
+):
+    broken_insert(f"RAISE USING ERRCODE = '{state}', MESSAGE = NEW.submitted_code")
+    told_without_a_reference(pack, caplog, state)
+    assert pack.scans() == []
+
+
+def test_a_connection_lost_while_storing_does_not_change_the_answer(pack, broken_insert, caplog):
+    broken_insert("PERFORM pg_terminate_backend(pg_backend_pid())")
+    told_without_a_reference(pack, caplog, "57P01")
+    assert pack.scans() == []
+
+
+def test_a_rollback_that_fails_too_does_not_change_the_answer(pack, monkeypatch, caplog):
+    def lost_for_good(*args, **kwargs):
+        monkeypatch.setattr(Session, "rollback", lost)
+        lost()
+
+    pack.db.rollback()
+    monkeypatch.setattr(verification, "store", lost_for_good)
+    told_without_a_reference(pack, caplog, "no SQLSTATE")
+
+
+def test_store_itself_raises(pack, broken_insert):
+    """For a caller that must not go on without the record."""
+    broken_insert("RAISE EXCEPTION 'full' USING ERRCODE = '53100'")
+    check = verification.LabelCheck("READY", unit_code=UNIT, unit_id=pack.unit_id)
+    with pytest.raises(OperationalError):
+        verification.store(pack.db, check, DEVICE, stage="SCAN", code_result="NONE", result="READY")
 
 
 # --- What is sent ---
@@ -513,7 +580,7 @@ def test_a_wrong_body_is_refused_without_quoting_it(pack, body):
 def test_half_a_character_pair_is_no_server_error(pack):
     content = json.dumps({"label": "\ud800", "device": DEVICE})
     response = pack.client.post(SCAN, content=content, headers={"Content-Type": "application/json"})
-    assert response.status_code in (200, 400)
+    assert code_of(response) == (400, "INVALID_INPUT")
 
 
 def test_the_device_secret_is_neither_kept_nor_logged(pack, caplog, capfd):
