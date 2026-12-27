@@ -1646,7 +1646,11 @@ web_hash=$(sha256sum secrets/web-cert.pem secrets/web-private.pem)
 keep_phone_files
 kept_before=$(cd secrets && stat -c '%n %y %a' phone-* 2>/dev/null; sha256sum phone-* 2>/dev/null) || true
 phone_open=yes
-# First with a failure at the very end, when the port is open already.
+refused=0
+said=$(REAL_DOCKER="$real_docker" PATH="$tmp/bin:$PATH" bash app.sh up --phone "$other" 2>&1) || refused=$?
+[[ $refused == 1 && $said == *"bash app.sh up --no-build --phone $other"* ]] ||
+  fail "without a build, up --phone names a command that closes the port (status $refused): $said"
+# Now with a failure at the very end, when the port is open already.
 refused=0
 said=$(NO_LABEL_KEY=1 offline_up --phone "$other" 2>&1) || refused=$?
 [[ $refused == 1 && -n $(service web-phone) && $said == *"Port 5174 may be open"*"bash app.sh up" ]] ||

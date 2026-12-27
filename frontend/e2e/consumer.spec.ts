@@ -145,12 +145,24 @@ test('without a connection the page opens again, says that its check is limited,
     await expect(again.getByRole('heading', { level: 2, name: 'Limited check, not current' })).toBeVisible();
     expect(await faultsOf(again, 'the limited check of a recalled pack')).toEqual([]);
 
+    await openLabel(again, NO_LABEL_OF_OURS);
+    await expect(title(again, 'Label not confirmed')).toBeVisible();
+    expect(await faultsOf(again, 'the limited check of a label that nobody signed')).toEqual([]);
+
     // With a connection the same button leads to the full check.
     await openLabel(again, labelOf(label));
     await expect(title(again, 'Limited check, not current')).toBeVisible();
     await again.context().setOffline(false);
     await again.getByRole('button', { name: 'Try again' }).click();
     await expect(title(again, 'Enter the scratch code')).toBeVisible();
+
+    // On a phone whose clock is past the expiry date.
+    await again.context().setOffline(true);
+    await again.clock.setFixedTime('2150-01-01T12:00:00Z');
+    await openLabel(again, labelOf(label));
+    await expect(title(again, 'Expired: do not use')).toBeVisible();
+    await expect(again.getByRole('heading', { level: 2, name: 'Limited check, not current' })).toBeVisible();
+    expect(await faultsOf(again, 'the limited check of an expired pack')).toEqual([]);
 });
 
 type Check = components['schemas']['CheckOut'];
@@ -231,6 +243,16 @@ test('every screen of the check passes axe and has no sideways scroll', async ({
         await look(heading);
         await expect(page.getByText(LIMIT)).toBeVisible();
     }
+
+    // A browser that stores nothing.
+    await page.addInitScript(() => {
+        Storage.prototype.setItem = () => {
+            throw new DOMException('refused', 'QuotaExceededError');
+        };
+    });
+    await open({});
+    await expect(page.getByText('This browser cannot remember this check')).toBeVisible();
+    await look('Enter the scratch code');
 
     office.willLoseConnection();
     await open({});

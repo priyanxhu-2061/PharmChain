@@ -137,10 +137,22 @@ has them can act as the system.
 
 `up` builds the images first, and a build may need the internet. Where there is
 none, for example at a demonstration venue, run a normal `bash app.sh up` with
-internet beforehand, then start with `bash app.sh up --no-build`. It builds and
+internet beforehand, then start with `bash app.sh up --no-build`. For phones add
+`--phone <address>` there too: without it, port 5174 is closed. `--no-build` builds and
 downloads nothing, and fails with the name of any image that is missing. It starts
 the images as they are, so later changes to the code are not in them. It has not
 been tried on a computer that was disconnected.
+
+**Going back to a version without the buyer's check.** That version cannot start with the newer
+database. **The second command deletes the records of all checks and of who used which code, and
+nothing brings them back.** The ledger still knows the used packs, so after a later update their
+buyers read "Code already used", also on the device that used the code. Run this in Ubuntu while the
+project folder still has this version. Then check out the older one and run `bash app.sh up`:
+
+```bash
+bash app.sh up   # closes port 5174, which the older version does not know
+APP_UID=$(id -u) APP_GID=$(id -g) docker compose run --rm migrate alembic downgrade 0006
+```
 
 `test/app.test.sh` stops the manufacturer's gateway for a short time, and suspends
 the distributor and approves it again. It opens port 5174 to the network for about half a
@@ -295,8 +307,8 @@ The same path with `curl` is at the end of this file.
 
 What was measured, in a PDF made by Chromium and turned into pictures: the QR code is 34 mm
 wide with its white border, 100 labels fill 10 pages, and every code could be read back at
-300 dpi. The page of the check read such a picture through a simulated camera. Paper from a real
-printer and the camera of a phone were not tested.
+300 dpi. The page of the check read a picture of 200 dpi through a simulated camera. Paper from a
+real printer and the camera of a phone were not tested.
 
 ### Check a pack
 
@@ -328,9 +340,13 @@ result that is otherwise good. **Every result is about the label. None can show 
 pack.**
 
 The browser keeps one random secret, by which the server knows this device again; the server
-stores only its hash. If the browser's data are deleted, the same person reads "Code already
-used". The scratch code is stored nowhere. In a private window the secret goes when the window is
-closed, so a private window counts as a second device.
+stores only its hash. The scratch code is stored nowhere. The same person counts as a new device,
+and reads "Code already used" for a pack that they have checked before:
+
+- in another browser, or after the browser's data were deleted;
+- in a private window, whose secret goes when the window is closed;
+- when the address of the page is another one: the computer's address has changed, or the pack was
+  checked at `localhost` and now at port 5174.
 
 **Without a connection** the page still opens after one earlier visit, and says "Limited check, not
 current". It compares the manufacturer's signature, the expiry date and a list of recalled
@@ -351,8 +367,9 @@ bash app.sh up --phone 192.168.1.20   # the address of this computer in that net
 It ends with the address for the phone, `https://<address>:5174/verify`, and a fingerprint.
 **Labels made from now on open that address. Labels made earlier name another one**, such as
 `localhost`, which a phone's camera app cannot open: read those with "Scan QR code" on the page.
-A plain `bash app.sh up` closes the port, and new labels name `localhost` again. If the computer
-gets another address, run `up --phone` with the new one.
+A plain `bash app.sh up` closes the port, and new labels name `localhost` again; so does
+`up --no-build` without `--phone`. If the computer gets another address, run `up --phone` with the
+new one. Every phone is then a new device (see "Check a pack").
 
 The phone's browser warns, because nobody knows the certificate. There are two ways on:
 
@@ -366,7 +383,7 @@ The phone's browser warns, because nobody knows the certificate. There are two w
 To install it, open `https://<address>:5174/medishield-ca.crt` on the phone. The warning comes
 once more, so somebody in between could have changed the file: **compare the SHA-256 fingerprint**
 on the phone, all of it, with the one from Ubuntu. If they differ, or the phone does not show one,
-remove it.
+remove it. Android may ask you to set a screen lock first*.
 
 ```bash
 openssl x509 -in secrets/phone-ca.pem -noout -subject -enddate -fingerprint -sha256
@@ -384,13 +401,13 @@ a web search quoted them on 27 December 2026; what is marked * is from memory.
 | Trust | nothing more | Settings > General > About > Certificate Trust Settings: switch it on |
 | Remove | Encryption & credentials > User credentials, or Trusted credentials > User > the certificate > Remove | Settings > General > VPN & Device Management* > the profile > Remove Profile* |
 
-Chrome on Android uses such a certificate; Firefox has its own list and may go on warning.
+Chrome on Android uses such a certificate*. Firefox has its own list and may go on warning*.
 
 ### Test with a real phone
 
 Phase 5 is complete only after this test. Tick each line, and write down what was different.
-Do it at home or in another network that you trust. You need a printer and two phones; a private
-window on the first phone can stand in for the second.
+Do it at home or in another network that you trust, and finish it on one address: after a change of
+address every phone is a new device. You need a printer and one phone, better two.
 
 Prepare:
 
@@ -399,25 +416,35 @@ Prepare:
   `192.168.1.20`. Not the one under "vEthernet (WSL)".
 - [ ] In **Ubuntu**, with your address: `bash app.sh up --phone 192.168.1.20`. Keep the
   fingerprint that it prints.
-- [ ] Phone in the same Wi-Fi, mobile data off. Open `https://192.168.1.20:5174/verify` and accept
-  the warning. "Check a medicine pack" appears. If not, see "The phone does not reach the page"
-  under "Likely errors".
+- [ ] On **this computer**, open `https://192.168.1.20:5174/verify` and accept the warning. "Check a
+  medicine pack" appears. If not, the firewall is not the cause: check the address, and what `up`
+  printed.
+- [ ] Phone in the same Wi-Fi, mobile data off. Use the browser that the phone's camera app opens. Open
+  the same address and accept the warning. The same page appears. If only the phone fails, see "The
+  phone does not reach the page" under "Likely errors".
 - [ ] Make a **new** batch with two packs (see "One pack on screen"). Labels made before name
   `localhost`.
-- [ ] Print the sheet at 100 %. The QR code is 34 mm wide on paper.
-- [ ] Ship both packs to the pharmacy. Sell the first, not the second.
+- [ ] Print the sheet at 100 %. The QR code is 34 mm wide on paper. Write 1 and 2 on the two labels.
+- [ ] Ship both packs to the pharmacy. Sell pack 1, not pack 2.
 
 Check:
 
-- [ ] First phone, first pack: scan it with "Scan QR code". The medicine and batch are right.
-- [ ] Type one wrong code: "Scratch code does not match".
+- [ ] First phone, pack 1: scan it with "Scan QR code". The medicine and batch are right.
+- [ ] Type the right code with its last character changed to another letter from A to H: "Scratch code
+  does not match". Do not use 0, 1, I or O. No code has them, so the page does not send such a code.
 - [ ] Type the right code: "Registered pack: checks passed".
 - [ ] Reload and check the pack again: "You already checked this pack".
-- [ ] Second phone, or a private window: scan the first pack with the **camera app**. It opens the
-  page. The right code gives "Code already used: possible copy", with the time of the first use.
-- [ ] Second pack, right code: "No sale recorded". Sell it on the computer, press "Check again":
+- [ ] Pack 1 again, as a second device. The right code gives "Code already used: possible copy", with
+  the time of the first use. Do **one** of these:
+  - **With a second phone:** same Wi-Fi, mobile data off. Scan the label with its **camera app**,
+    which opens the page. Accept the warning.
+  - **With only one phone:** open a private window by hand, type the address of the page and accept the
+    warning if it comes. Use "Scan QR code" there, **not** the camera app: that opens the normal
+    window, which is the first device. Then test the camera app on its own: scan pack 1 with it. The
+    page opens, and the right code gives "You already checked this pack".
+- [ ] Pack 2, right code: "No sale recorded". Sell it on the computer, press "Check again":
   "checks passed".
-- [ ] On the computer, the pack history of the first pack ends with one step "Redeemed".
+- [ ] On the computer, the pack history of pack 1 ends with one step "Redeemed".
 
 Without a connection, if you want to test it:
 
@@ -430,7 +457,8 @@ Clean up:
 
 - [ ] Remove the authority from each phone.
 - [ ] In **Ubuntu**: `bash app.sh up`, without `--phone`. The phone no longer reaches the page.
-- [ ] In **PowerShell**: remove the firewall rule, if you made one.
+- [ ] In **PowerShell**: remove the firewall rule, if you made one. If you set the Wi-Fi to private for
+  this test and it was public before, set it back.
 - [ ] Destroy the sheet and any PDF of it.
 
 ### Browser tests
@@ -457,9 +485,9 @@ showing them. Other settings come from the environment:
 | `UI_PASSWORD_REGULATOR` and so on | the password, if it is not to be asked for. Do not type it into a command: it would stay in the shell's history |
 | `CHROMIUM_PATH` | a Chromium that is already on the computer |
 
-- Each test makes its own medicine and batch, named `UI-...`, with packs, shipments, sales
-  and recalls. They **stay** in the database and on the ledger. No organisation is suspended
-  and no user is changed.
+- Most tests make their own medicine and batch, named `UI-...`, with packs, shipments, sales,
+  recalls, checks and used codes. They **stay** in the database and on the ledger. No
+  organisation is suspended and no user is changed.
 - The tests accept the self-signed certificate. This holds only for the browsers that they
   start.
 - The pictures for the simulated camera show QR codes only. They are in a temporary folder that
@@ -472,12 +500,12 @@ showing them. Other settings come from the environment:
 
 ### The API
 
-The pages use only this API. Every change needs the `X-CSRF-Token` header, and a write to
-the ledger also needs a header `Idempotency-Key`. "The API with curl" at the end of this
-file shows how to use both.
+The pages use only this API. Every change needs the `X-CSRF-Token` header, except under
+`/verify`, and a write to the ledger also needs a header `Idempotency-Key`. "The API with
+curl" at the end of this file shows how to use both.
 
 **Which key to send again.** The API does the work once for each key. This is the one rule, also
-for the messages under "Likely errors":
+for the messages under "Likely errors". Only `/verify/redeem` has a shorter one, below:
 
 | Answer to a write | Next request |
 |---|---|
@@ -533,16 +561,17 @@ token. `label` is the text behind the `#`, `device` 32 random bytes in Base64url
 - `/verify/scan` answers `READY`, or why the label is refused. It does not say whether the pack is
   sold or used: that is told only after the right code.
 - `/verify/redeem` checks the label again, then the code, and uses the code on the ledger. Its
-  `result` is one of those under "Check a pack". 202 with `WAITING` means that the outcome is not
-  known: send the same key again. After any other answer a new key is right, because the server
-  knows the device.
+  `result` is one of those under "Check a pack". After 202 with `WAITING`, or no answer at all (also
+  an error answer without a `code`), the outcome is not known: send the same key again. After any
+  other answer a new key is right, because the server knows the device.
 - Each stored check has a `reference` of eight characters. The page asks the buyer to quote it; no
   page or path of the staff looks one up yet.
 - A label that no manufacturer signed is answered but not stored.
 - `/verify/offline-bundle` has the public label keys and the approved recalls, for the check
   without a connection.
 - The web server allows each address 5 requests a second to these paths, with 20 more at once, and
-  20 open at a time. Above that it answers 429 `TOO_MANY_REQUESTS`.
+  20 open at a time. A caller who hangs up counts until the API is done. Above that it answers 429
+  `TOO_MANY_REQUESTS`.
 
 A shipment is `OPEN` until it is `ACCEPTED`, `REJECTED` or `CANCELLED`. The
 contract decides who may receive it and whether it may still be answered. The units
@@ -817,14 +846,14 @@ phone.
 | Step | Time |
 |---|---|
 | `network.sh up` (already running) | 2 s |
-| gateway `npm ci` and tests (56) | 25 s |
-| frontend `npm ci`, `npm run check` and tests (731) | 50 s |
-| `app.sh test` (1196 backend tests) | 202 s |
-| `app.sh up` (images already built) | 6 s |
-| `test/app.test.sh` | 237 s |
-| `app.sh test-ui` (17 browser tests, four at a time) | 73 s |
+| gateway `npm ci` and tests (56) | 20 s |
+| frontend `npm ci`, `npm run check` and tests (732) | 43 s |
+| `app.sh test` (1196 backend tests) | 165 s |
+| `app.sh up` (pages and backend built again, the rest cached) | 11 s |
+| `test/app.test.sh` | 240 s |
+| `app.sh test-ui` (17 browser tests, four at a time) | 78 s |
 
-One `docker stats --no-stream` reading at 18:40 UTC, just after that run, on a system that had
+One `docker stats --no-stream` reading at 18:40 UTC, shortly before that run, on a system that had
 been in use for hours and without the server for phones:
 
 | Containers | Memory |
@@ -850,9 +879,10 @@ The buyer's check:
   used". A copy that nobody checks is not noticed.
 - A forged label can lead to another website that looks the same and shows any result. Compare the
   address, or open the page yourself and use its scanner. The scanner never opens an address.
-- Whoever has the QR code of a pack can block its codes for an hour with ten wrong ones. Guesses
-  sent at the same moment can pass the limit of ten by a few.
-- A device is known only while its browser keeps its data.
+- Whoever has the QR code of a pack can block its codes for an hour with ten wrong ones, and keep it
+  blocked for as long as they send ten more every hour. Guesses sent at the same moment can pass the
+  limit of ten by a few.
+- A device is known only while its browser keeps its data, and only at one address of the page.
 - "Not confirmed yet" can last until `app.sh reconcile` is run. If a use that `reconcile` had
   recorded as failed is on the ledger after all, that pack gets this answer until somebody corrects
   the database; no command does.
@@ -863,8 +893,15 @@ The buyer's check:
   last visit. The expiry date is judged by the later of the phone's clock and the date of the
   list.
 - The database keeps a record of each check with the hash of the device, but no name, address,
-  place or type of browser. The log of the web server has none of them either, with one exception:
+  place or type of browser. The log of the web server has none of these either, with one exception:
   its error log can name a phone's address when something other than the check itself fails.
+- **The hash of the device links all packs that were checked in one browser, with the times.**
+- The records of checks grow without an end, and no command clears them. With one genuine label, each
+  address can add about 5 a second.
+- For a check the API acts with the role of the regulator, because the contract lets nobody else
+  record the use of a code. Only our own code limits this to reading and `RedeemUnit`.
+- The limit of 20 open checks is for one address and one of the two servers. While a gateway is slow,
+  several addresses together can still keep the API too busy for the staff.
 - Behind Docker all phones can appear as one address, and then share one limit of requests.
 - The server for phones is open to everyone in the network. Close it when you are done.
 - The page is in English only.
@@ -1313,7 +1350,7 @@ ask maker GET /organisations; echo
 `--noproxy` keeps the password away from a web proxy, if your shell has one set.
 
 A token lasts 15 minutes; log in again after that. Every change needs the
-`X-CSRF-Token` header, and a write to the ledger also needs a header
+`X-CSRF-Token` header, except under `/verify`, and a write to the ledger also needs a header
 `Idempotency-Key` with a new UUID. When a request must be sent again, the table "Which key
 to send again" under "The API" says whether with the same key or a new one.
 

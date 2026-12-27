@@ -354,7 +354,7 @@ up() {
     check_images
   else
     app_compose build ||
-      fail "The images could not be built. Without internet, start the images you have: bash app.sh up --no-build"
+      fail "The images could not be built. Without internet, start the images you have: bash app.sh up --no-build${phone:+ --phone $phone}"
   fi
   start_db || failed
   # A container of its own, removed afterwards; its output comes here.

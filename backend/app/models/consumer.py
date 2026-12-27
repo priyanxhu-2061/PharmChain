@@ -1,6 +1,7 @@
 """The buyer's check of a pack: the one use of its scratch code, and a record of every check.
 
-Nothing about the buyer is kept: a device is known only by the hash of a secret that it made.
+No name, address or place is kept. A device is known only by the hash of a secret that it made, but
+that hash is in every check: it links all packs checked in one browser, with the times.
 """
 
 import uuid
