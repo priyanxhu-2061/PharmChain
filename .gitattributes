@@ -1,2 +1,4 @@
 # Bash cannot run scripts with Windows (CRLF) line endings.
 *.sh text eol=lf
+# The model names the SHA-256 of this file, and another line ending would change it.
+ml/assumptions.toml text eol=lf
