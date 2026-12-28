@@ -57,6 +57,8 @@ export const approveRecall = (regulator: Page, id: string) => send<string>(regul
 export const openCase = (regulator: Page, unitCode: string) => send<string>(regulator, '/investigations', { unitCode }, 'id');
 export const closeCase = (regulator: Page, id: string) =>
     send<string>(regulator, `/investigations/${id}/close`, { decision: 'NO_COPY_FOUND', notes: 'A test of the pages' }, 'id');
+// So that a test leaves no pack in the regulator's list of alerts.
+export const settle = async (regulator: Page, unitCode: string) => closeCase(regulator, await openCase(regulator, unitCode));
 
 // A pack that the pharmacy has sold, with its label.
 export async function sellNewPack([maker, carrier, seller]: Page[]) {

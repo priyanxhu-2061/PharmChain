@@ -2,8 +2,8 @@
 # Checks the running application. Run it after "bash app.sh up" and "bash app.sh seed".
 # Nothing is skipped: every check below either passes or stops the script with FAIL.
 # It replaces the API container three times. It leaves behind four deactivated users and one medicine
-# with four batches, ten units, their shipments, sales and buyers' checks, the alerts and one closed
-# case of these checks, one rejected and one approved recall.
+# with four batches, ten units, their shipments, sales and buyers' checks, four closed cases that
+# settle the alerts of these checks, one rejected and one approved recall.
 # It opens port 5174 to the network for about half a minute, and closes it again. For that time the
 # three phone-* files in secrets/ are others, for an address of Docker's. Yours are then put back, so a
 # phone that trusts your authority still does.
@@ -2038,6 +2038,15 @@ done
 stopped_gateway=""
 expect 201 "the refused batch number, after the gateway is back" mfr POST /batches "$(batch_body B)"
 echo "ok: with a gateway stopped a batch gives 503, login and reading work, and it recovers"
+
+# So that no pack of this run stays in the regulator's list.
+for code in "${a[0]}" "${a[2]}" "$new_unit"; do
+  expect 201 "opening a case for a listed pack" reg POST /investigations "{\"unitCode\":\"$code\"}"
+  expect 200 "closing it" reg POST "/investigations/$(field id)/close" "$closing"
+done
+[[ $(sql "SELECT count(*) FROM suspicious_activities s JOIN medicine_units m ON m.id = s.unit_id JOIN medicine_batches b ON b.id = m.batch_id
+  WHERE b.batch_no LIKE '%$run%' AND s.investigation_id IS NULL AND s.rule_code <> 'SCORE'") == 0 ]] || fail "this run leaves a pack in the list of alerts"
+echo "ok: the alerts of this run are settled"
 
 # Five wrong passwords, then even a new X-Forwarded-For does not help.
 wrong_password=$(openssl rand -hex 16)

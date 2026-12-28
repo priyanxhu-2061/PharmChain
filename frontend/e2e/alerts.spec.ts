@@ -3,13 +3,14 @@ import type { Page } from '@playwright/test';
 import { enterCode, labelOf, openLabel, referenceOf, title, wrongCode } from './support/buyer';
 import { faultsOf } from './support/checkPage';
 import { type Hand, keyboard, mouse } from './support/hand';
-import { handOver, makeLabels, openCase, sell, sellNewPack } from './support/prepare';
+import { handOver, makeLabels, openCase, sell, sellNewPack, settle } from './support/prepare';
 import { answerTo, type Label, openPage } from './support/steps';
 import { expect, test } from './support/test';
 
 const PASSED = 'Registered pack: checks passed';
 const USED = 'Code already used: possible copy';
 const UNUSUAL = 'Unusual activity was seen for this pack';
+const SINCE = 'Counted since the last case was closed.';
 const PAGE_SIZE = 50;
 
 // One buyer with a device of their own, who opens the label and enters its code.
@@ -21,9 +22,9 @@ async function check(buyer: Page, hand: Hand, label: Label, result: string, code
 const listed = (regulator: Page, code: string) =>
     regulator.getByRole('table', { name: 'Packs with alerts' }).getByRole('row').filter({ hasText: code });
 
-// Goes from the menu through the whole list, until this pack is on the page. Says whether it is. The
-// answers of the server tell: what is on screen may still be what was there before.
-async function lookForPack(regulator: Page, hand: Hand, code: string): Promise<boolean> {
+// Goes from the menu through the whole list, until this pack is on the page. Gives its rules, none if it
+// is not listed. The answers of the server tell: what is on screen may still be what was there before.
+async function rulesInList(regulator: Page, hand: Hand, code: string): Promise<string[]> {
     let turn = () => openPage(regulator, hand, 'Alerts');
     for (let page = 1, rounds = 1; ; page++) {
         const [answer] = await Promise.all([
@@ -31,10 +32,11 @@ async function lookForPack(regulator: Page, hand: Hand, code: string): Promise<b
             turn(),
         ]);
         // One more than the page shows, if there is a next page.
-        const packs: { unitCode: string }[] = await answer.json();
-        if (packs.slice(0, PAGE_SIZE).some(({ unitCode }) => unitCode === code)) {
+        const packs: { unitCode: string; rules: string[] }[] = await answer.json();
+        const pack = packs.slice(0, PAGE_SIZE).find(({ unitCode }) => unitCode === code);
+        if (pack) {
             await expect(listed(regulator, code)).toHaveCount(1);
-            return true;
+            return pack.rules;
         }
         await expect(listed(regulator, code)).toHaveCount(0);
         if (packs.length > PAGE_SIZE) {
@@ -46,7 +48,7 @@ async function lookForPack(regulator: Page, hand: Hand, code: string): Promise<b
             page = 0;
             turn = async () => void await regulator.goto('/alerts');
         } else {
-            return false;
+            return [];
         }
     }
 }
@@ -64,7 +66,8 @@ for (const [name, hand] of [['the mouse', mouse], ['the keyboard alone', keyboar
 
         const [first, second, third] = [await office.outside(), await office.outside(), await office.outside()];
         await check(first, hand, label, PASSED);
-        expect(await lookForPack(regulator, hand, code), 'a pack that passed is listed').toBe(false);
+        // Its score can be above the limit: that depends on the model, and is not the subject here.
+        expect((await rulesInList(regulator, hand, code)).filter(rule => rule !== 'SCORE'), 'the rules for a pack that passed').toEqual([]);
         await check(second, hand, label, USED);
         const reference = await referenceOf(second);
 
@@ -74,6 +77,7 @@ for (const [name, hand] of [['the mouse', mouse], ['the keyboard alone', keyboar
         await expect(title(regulator, 'Checks of a pack')).toBeVisible();
         expect(new URL(regulator.url()).pathname).toBe(`/alerts/${code}`);
         await expect(why(regulator).getByText(usedAgain('once'))).toBeVisible();
+        await expect(regulator.getByText(SINCE)).toHaveCount(0);
         const row = regulator.getByRole('table', { name: 'Checks of this pack' }).getByRole('row').filter({ hasText: reference });
         await expect(row.getByRole('cell', { name: 'Device B' })).toBeVisible();
         await expect(row.getByRole('cell', { name: 'Entered the right code' })).toBeVisible();
@@ -81,7 +85,7 @@ for (const [name, hand] of [['the mouse', mouse], ['the keyboard alone', keyboar
         expect(await faultsOf(regulator, 'a pack with an alert')).toEqual([]);
 
         // And in the list.
-        expect(await lookForPack(regulator, hand, code), 'the pack is listed').toBe(true);
+        expect(await rulesInList(regulator, hand, code), 'the pack is listed').toContain('R1');
         await expect(listed(regulator, code).getByRole('cell', { name: 'High', exact: true })).toBeVisible();
         await expect(listed(regulator, code).getByRole('cell', { name: 'Code used again' })).toBeVisible();
         await expect(listed(regulator, code).getByText(`Batch ${batch}`)).toBeVisible();
@@ -92,7 +96,7 @@ for (const [name, hand] of [['the mouse', mouse], ['the keyboard alone', keyboar
         await hand.press(regulator.getByRole('dialog', { name: 'Open a case?' }).getByRole('button', { name: 'Open the case' }));
         await expect(regulator.getByText('You have opened a case.')).toBeVisible();
         await expect(regulator.getByText('A case is open')).toBeVisible();
-        expect(await lookForPack(regulator, hand, code), 'a pack with an open case is listed').toBe(true);
+        expect(await rulesInList(regulator, hand, code), 'a pack with an open case is listed').toContain('R1');
         await expect(listed(regulator, code).getByText('Case open')).toBeVisible();
         await hand.press(listed(regulator, code).getByRole('link', { name: code }));
 
@@ -112,7 +116,7 @@ for (const [name, hand] of [['the mouse', mouse], ['the keyboard alone', keyboar
         await expect(settled.getByText('Code used again')).toBeVisible();
         expect(await faultsOf(regulator, 'a pack with a closed case')).toEqual([]);
 
-        expect(await lookForPack(regulator, hand, code), 'a settled pack is listed').toBe(false);
+        expect(await rulesInList(regulator, hand, code), 'the rules for a settled pack').toEqual([]);
         await openPage(regulator, hand, 'Cases');
         await hand.press(regulator.getByRole('link', { name: 'Closed', exact: true }));
         await expect(regulator.getByRole('table', { name: 'Cases' }).getByRole('row').filter({ hasText: code }).getByText('Inconclusive')).toBeVisible();
@@ -120,11 +124,14 @@ for (const [name, hand] of [['the mouse', mouse], ['the keyboard alone', keyboar
 
         // Counted from the end of the case: this is the first use since.
         await check(third, hand, label, USED);
-        expect(await lookForPack(regulator, hand, code), 'the pack is listed again').toBe(true);
+        expect(await rulesInList(regulator, hand, code), 'the pack is listed again').toContain('R1');
         await hand.press(listed(regulator, code).getByRole('link', { name: code }));
         await expect(why(regulator).getByText(usedAgain('once'))).toBeVisible();
+        await expect(why(regulator).getByText(SINCE)).toBeVisible();
         await expect(settled.getByText('Inconclusive')).toBeVisible();
         await expect(regulator.getByRole('button', { name: 'Open a case' })).toBeVisible();
+        expect(await faultsOf(regulator, 'a pack with alerts after a case')).toEqual([]);
+        await settle(regulator, code);
     });
 }
 
@@ -168,6 +175,9 @@ test('a buyer is told of the wrong codes of others, and not of an own mistake', 
     const checks = regulator.getByRole('table', { name: 'Checks of this pack' });
     await expect(checks.getByText('Told: No sale recorded').filter({ visible: true })).toHaveCount(1);
     await expect(checks.getByText('Entered a wrong code').filter({ visible: true })).toHaveCount(3);
+    for (const pack of packs) {
+        await settle(regulator, pack);
+    }
 });
 
 test('when the answer to a closing is lost, the page finds the closed case and takes the focus to it', async ({ office }) => {

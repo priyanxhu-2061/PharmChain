@@ -6,7 +6,7 @@ import { codeField, enterCode, labelOf, openLabel, scanLabel, title, watchCode, 
 import { pictureOf } from './support/camera';
 import { faultsOf } from './support/checkPage';
 import { keyboard, mouse } from './support/hand';
-import { approveRecall, askForRecall, handOver, makeLabels, sell } from './support/prepare';
+import { approveRecall, askForRecall, handOver, makeLabels, sell, settle } from './support/prepare';
 import { readSheet } from './support/print';
 import { addMedicine, expectWholeHistory, leaveLabels, makePacks, moveToPharmacy, newName, registerBatch, sellShownPack, showPackToSell } from './support/steps';
 import { expect, test } from './support/test';
@@ -71,6 +71,7 @@ test('a pack goes from the manufacturer to a buyer, and its code passes once', a
 
     // Three checks with the right code, and one use on the ledger.
     await expectWholeHistory(seller, mouse, forMouse.unitCode, true);
+    await settle(await office.enter('REGULATOR'), forMouse.unitCode);
 });
 
 test('a pack of a recalled batch is refused, and its code is not used', async ({ office }) => {
@@ -102,6 +103,8 @@ test('a pack of a recalled batch is refused, and its code is not used', async ({
     await expect(title(buyer, 'Recalled: do not use')).toBeVisible();
     await expect(codeField(buyer)).toHaveCount(0);
     await expectWholeHistory(seller, mouse, label.unitCode);
+    // For the code without a sale.
+    await settle(regulator, label.unitCode);
 });
 
 test('without a connection the page opens again, says that its check is limited, and asks for no code', async ({ office }) => {

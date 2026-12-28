@@ -18,7 +18,7 @@ import { Person } from '../cases/Person';
 import { useOrganisationName } from '../organisations/useOrganisations';
 import { AlertList } from './AlertList';
 import { CheckList } from './CheckList';
-import { NO_PROOF, SCORE_NOTE } from './texts';
+import { NO_PROOF, SCORE_NOTE, SINCE_CASE } from './texts';
 
 type Pack = Schemas['ExaminedPackOut'];
 const LINK = 'font-medium text-action-dark underline';
@@ -51,7 +51,7 @@ function PackDetails({ pack }: { pack: Pack }) {
     );
 }
 
-function Why({ alerts }: { alerts: Pack['openAlerts'] }) {
+function Why({ alerts, afterCase }: { alerts: Pack['openAlerts']; afterCase: boolean }) {
     if (!alerts.length) {
         return (
             <div className="grid gap-3">
@@ -65,6 +65,8 @@ function Why({ alerts }: { alerts: Pack['openAlerts'] }) {
     const score = alerts[0].anomalyScore;
     return (
         <div className="grid gap-3">
+            {/* The checks below hold older ones too, so the numbers would not fit them. */}
+            {afterCase && <p>{SINCE_CASE}</p>}
             <AlertList label="Open alerts" alerts={alerts}/>
             <p className="text-sm text-quiet">{NO_PROOF}</p>
             <div className="border border-line bg-white px-4 py-3">
@@ -132,7 +134,7 @@ function ExaminedPack({ code }: { code: string }) {
                         </Notice>
                     )}
                     <div className="grid items-start gap-7 xl:grid-cols-2">
-                        <Section title={pack.openAlerts.length ? 'Why it is listed' : 'Alerts'}><Why alerts={pack.openAlerts}/></Section>
+                        <Section title={pack.openAlerts.length ? 'Why it is listed' : 'Alerts'}><Why alerts={pack.openAlerts} afterCase={!!lastClosed}/></Section>
                         <Section title="The pack"><PackDetails pack={pack}/></Section>
                     </div>
                     <Section title="Checks by buyers"><CheckList checks={pack.checks} more={pack.moreChecks}/></Section>

@@ -85,7 +85,6 @@ test('every page passes axe and has no sideways scroll at 375, 768, 1024 and 144
     const onward = await handOver(carrier, seller, 'PharmacyMSP', [atSeller]);
     const open = await ship(maker, 'DistributorMSP', [onItsWay]);
     const recall = await askForRecall(maker, batchId);
-    const examined = await openCase(regulator, atCarrier);
     await Promise.all([maker, carrier, seller, regulator].map(inventUsers));
     await inventSuspendedPharmacy(regulator);
 
@@ -136,15 +135,19 @@ test('every page passes axe and has no sideways scroll at 375, 768, 1024 and 144
             { path: '/organisations', heading: 'Organisations', windows: ['Suspend distributor', 'Approve pharmacy'] },
         ]],
     ];
-    const faults = await Promise.all(visits.map(async ([page, role, own]) => {
-        const found: string[] = [];
-        for (const visit of [...shared, ...own]) {
-            found.push(...await look(page, role, visit));
-        }
-        return [...found, ...await lookAtMenu(page, role)];
-    }));
-    await closeCase(regulator, examined);
-    expect(faults.flat()).toEqual([]);
+    const examined = await openCase(regulator, atCarrier);
+    try {
+        const faults = await Promise.all(visits.map(async ([page, role, own]) => {
+            const found: string[] = [];
+            for (const visit of [...shared, ...own]) {
+                found.push(...await look(page, role, visit));
+            }
+            return [...found, ...await lookAtMenu(page, role)];
+        }));
+        expect(faults.flat()).toEqual([]);
+    } finally {
+        await closeCase(regulator, examined);
+    }
 });
 
 test('a window keeps the keyboard inside, closes with Escape and gives the focus back', async ({ office }) => {

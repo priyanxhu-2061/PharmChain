@@ -74,6 +74,20 @@ test('without alerts the page says so, shows no score, and still allows a case',
     expect(screen.getByRole('button', { name: 'Open a case' })).toBeDefined();
 });
 
+test('after a closed case the page says since when the alerts are counted, and only then', async () => {
+    const counted = 'Counted since the last case was closed.';
+    await open({ cases: [closedCase()] });
+    const why = await part('Why it is listed');
+    const sentence = why.getByText(counted);
+    expect(sentence.compareDocumentPosition(why.getByRole('list', { name: 'Open alerts' }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    for (const pack of [{ cases: [] }, { cases: [openCase()] }, { openAlerts: [], cases: [closedCase()] }]) {
+        document.body.replaceChildren();
+        await open(pack);
+        await part('The pack');
+        expect(screen.queryByText(counted)).toBeNull();
+    }
+});
+
 test('the checks say when, which device, what was done, what the buyer was told, and the reference', async () => {
     await open();
     const [first, second] = within(await screen.findByRole('table', { name: 'Checks of this pack' })).getAllByRole('row').slice(1).map(row => row.textContent);

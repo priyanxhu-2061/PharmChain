@@ -73,6 +73,7 @@ export function sentenceFor(rule: string, evidence: Record<string, number>): str
 
 export const SCORE_NOTE = 'The score was learned from simulated behaviour, not from real buyers. The list shows the most severe packs first, and among equally severe ones those with the highest score. The score proves nothing.';
 export const NO_PROOF = 'An alert is a reason to look, not a proof. A device is one browser at one address, so one person can have several.';
+export const SINCE_CASE = 'Counted since the last case was closed.';
 
 const DONE: Record<string, string> = {
     'REDEEM RIGHT': 'Entered the right code',
