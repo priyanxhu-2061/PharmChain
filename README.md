@@ -190,7 +190,7 @@ checks and the used codes stay:
 APP_UID=$(id -u) APP_GID=$(id -g) docker compose run --rm migrate alembic downgrade 0007
 ```
 
-To a version before Phase 5, run only this instead. **It deletes for good all alerts and cases, the
+To the end of Phase 4, run only this instead (versions before that were not looked at). **It deletes for good all alerts and cases, the
 records of all checks, and who used which code:**
 
 ```bash
@@ -209,7 +209,7 @@ certificate of its own, and then puts your `phone-*` files back. It leaves behin
 users and one medicine in the database, and in the database and on the ledger four batches with ten
 units, their shipments, sales and checks, one rejected recall and one approved one. In the database
 alone it leaves four closed cases, which settle the alerts of its packs. If it stops with FAIL, some
-packs can stay in the regulator's list. It approves a recall of its own batch only. Run nothing else
+packs can stay in the regulator's list. So can a pack whose anomaly score alone was above the limit. It approves a recall of its own batch only. Run nothing else
 beside it, and do not run it while phones are using port 5174.
 
 On a network that inspects HTTPS, the image build cannot verify the download
