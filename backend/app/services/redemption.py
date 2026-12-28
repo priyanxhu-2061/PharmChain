@@ -15,6 +15,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core import codes
+from app.core.db import let_go
 from app.core.errors import ApiError
 from app.models import (
     BlockchainTransaction,
@@ -33,7 +34,6 @@ from app.services.verification import (
     LabelCheck,
     check_label,
     device_hash,
-    let_go,
     on_ledger,
     store,
     told,
@@ -113,7 +113,7 @@ def wrong_code(session: Session, check: LabelCheck, device: str) -> CheckOut:
             session, check, device, stage="REDEEM", code_result="WRONG", result="WRONG_CODE"
         )
     except SQLAlchemyError as error:
-        let_go(session, error)
+        let_go(session, error, "a check was not stored")
         raise ApiError(503, "DATABASE_UNAVAILABLE", "the database does not answer") from None
     return told(check, "WRONG_CODE", reference)
 

@@ -1,7 +1,7 @@
 """The constraints of design section 9, checked in PostgreSQL itself."""
 
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 from alembic import command
@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from app.models import (
     AuditLog,
     BlockchainTransaction,
+    Investigation,
     Medicine,
     MedicineBatch,
     MedicineUnit,
@@ -18,6 +19,7 @@ from app.models import (
     Redemption,
     Role,
     ScanRecord,
+    SuspiciousActivity,
     UnitGroup,
     User,
 )
@@ -40,6 +42,8 @@ TABLES = {
     "recalls",
     "redemptions",
     "scan_records",
+    "suspicious_activities",
+    "investigations",
 }
 
 
@@ -267,6 +271,103 @@ def test_scans_are_found_by_unit_and_time(engine):
     assert ["unit_id", "scanned_at"] in [each["column_names"] for each in indexes]
 
 
+def alert(of: MedicineUnit, **changes) -> SuspiciousActivity:
+    values = {
+        "unit_id": of.id,
+        "rule_code": "R1",
+        "severity": "HIGH",
+        "evidence": {"already_used": 1},
+        "last_seen_at": NOW,
+    }
+    return SuspiciousActivity(**values | changes)
+
+
+def case(of: MedicineUnit, person: User, **changes) -> Investigation:
+    return Investigation(**{"unit_id": of.id, "opened_by": person.id, "status": "OPEN"} | changes)
+
+
+NOW = datetime(2026, 12, 28, tzinfo=UTC)
+
+
+def closing(person: User) -> dict:
+    return {
+        "status": "CLOSED",
+        "decision": "INCONCLUSIVE",
+        "notes": "n",
+        "closed_by": person.id,
+        "closed_at": NOW,
+    }
+
+
+def test_a_pack_has_one_open_alert_for_each_rule(db):
+    of = unit(db)
+    person = db.scalars(select(User)).one()
+    first = add(db, alert(of))
+    db.refresh(first)
+    assert (first.times, first.anomaly_score, first.investigation_id) == (1, None, None)
+    assert first.created_at.tzinfo is not None
+    add(db, alert(of, rule_code="R2"))
+    refused(db, alert(of), "uq_suspicious_activities_open")
+    # One that a case has settled does not count.
+    first.investigation_id = add(db, case(of, person)).id
+    db.flush()
+    add(db, alert(of))
+
+
+@pytest.mark.parametrize(
+    "column, allowed",
+    [
+        ("severity", ["HIGH", "MEDIUM", "LOW"]),
+        ("rule_code", ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "SCORE"]),
+    ],
+)
+def test_an_alert_takes_only_the_words_of_the_design(db, column, allowed):
+    of = unit(db)
+    for word in allowed:
+        with db.begin_nested() as one:
+            add(db, alert(of, **{column: word}))
+            one.rollback()
+    refused(db, alert(of, **{column: "OTHER"}), f"ck_suspicious_activities_{column}")
+
+
+def test_a_score_names_its_model(db):
+    of = unit(db)
+    add(db, alert(of, anomaly_score=0.5, model_version="v"))
+    for half in ({"anomaly_score": 0.5}, {"model_version": "v"}):
+        refused(db, alert(of, rule_code="R2", **half), "ck_suspicious_activities_score_and_model")
+
+
+def test_a_pack_has_one_open_case(db):
+    of = unit(db)
+    person = db.scalars(select(User)).one()
+    for _ in range(2):
+        add(db, case(of, person, **closing(person)))
+    first = add(db, case(of, person))
+    db.refresh(first)
+    assert first.opened_at.tzinfo is not None
+    refused(db, case(of, person), "uq_investigations_open")
+
+
+@pytest.mark.parametrize("column", ["decision", "notes", "closed_by", "closed_at"])
+def test_a_case_is_closed_with_everything_and_open_with_nothing(db, column):
+    of = unit(db)
+    person = db.scalars(select(User)).one()
+    whole = closing(person)
+    refused(db, case(of, person, **whole | {column: None}), "ck_investigations_closed_whole")
+    refused(db, case(of, person, **{column: whole[column]}), "ck_investigations_closed_whole")
+
+
+def test_a_case_takes_only_the_words_of_the_design(db):
+    of = unit(db)
+    person = db.scalars(select(User)).one()
+    for word in ("NO_COPY_FOUND", "SUSPECTED_COPY", "INCONCLUSIVE"):
+        add(db, case(of, person, **closing(person) | {"decision": word}))
+    refused(
+        db, case(of, person, **closing(person) | {"decision": "X"}), "ck_investigations_decision"
+    )
+    refused(db, case(of, person, status="OTHER"), "ck_investigations_status")
+
+
 def test_every_foreign_key_has_an_index(engine):
     # A foreign key is covered when its columns are the first columns of some index.
     query = text("""
@@ -281,7 +382,7 @@ def test_every_foreign_key_has_an_index(engine):
     """)
     with engine.connect() as connection:
         keys = dict(connection.execute(query).all())
-    assert len(keys) == 27  # so that the check cannot pass by finding nothing
+    assert len(keys) == 32  # so that the check cannot pass by finding nothing
     assert [name for name, indexed in keys.items() if not indexed] == []
 
 

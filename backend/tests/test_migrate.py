@@ -104,6 +104,13 @@ def test_the_role_stores_no_plain_password_and_has_no_special_power(role_engine,
         "UPDATE scan_records SET result = result",
         "DELETE FROM scan_records",
         "TRUNCATE scan_records",
+        "DELETE FROM suspicious_activities",
+        "UPDATE suspicious_activities SET created_at = created_at",
+        "UPDATE suspicious_activities SET unit_id = unit_id",
+        "UPDATE suspicious_activities SET severity = severity",
+        "DELETE FROM investigations",
+        "UPDATE investigations SET unit_id = unit_id",
+        "UPDATE investigations SET opened_by = opened_by",
         "SELECT * FROM alembic_version",
     ],
 )
@@ -267,6 +274,21 @@ def test_the_role_can_do_everything_the_application_does(role_engine, engine):
 
     with Session(role_engine) as session:
         assert session.scalar(select(func.count()).select_from(AuditLog)) > 0
+
+
+def test_the_role_can_raise_an_alert_and_close_a_case(role_engine, engine):
+    """The statements of Phase 6, on no rows: only the privilege is asked for."""
+    with role_engine.connect() as connection:
+        for statement in (
+            "UPDATE suspicious_activities SET times = 2, last_seen_at = now(), evidence = '{}',"
+            " anomaly_score = 0.5, model_version = 'v', investigation_id = NULL",
+            "UPDATE investigations SET status = 'CLOSED', decision = 'INCONCLUSIVE', notes = 'n',"
+            " closed_by = NULL, closed_at = now()",
+            "SELECT * FROM investigations FOR UPDATE",
+            "INSERT INTO suspicious_activities SELECT * FROM suspicious_activities",
+            "INSERT INTO investigations SELECT * FROM investigations",
+        ):
+            connection.execute(text(statement))
 
 
 def test_running_it_again_changes_no_privilege(role_engine, engine, monkeypatch):

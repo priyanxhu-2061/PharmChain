@@ -20,6 +20,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core import codes, labels
+from app.core.db import let_go
 from app.core.errors import ApiError
 from app.models import Medicine, MedicineBatch, Organisation, Role, ScanRecord
 from app.schemas.units import UnitStatus
@@ -31,7 +32,7 @@ from app.schemas.verify import (
     RecalledBatch,
     ScanRequest,
 )
-from app.services import ledger, recalls, units
+from app.services import alerts, ledger, recalls, units
 from app.services.gateway import GatewayClient, LedgerRefused, LedgerUnavailable
 from app.services.users import service_actor
 
@@ -230,7 +231,7 @@ def store(
 ) -> str | None:
     """Records what the buyer is told and returns its reference. None for a label that nobody
     signed: anyone could otherwise fill the database with invented ones. Raises if the database
-    fails: see try_to_store()."""
+    fails: see try_to_store(). Then judges the pack, which never raises."""
     if check.unit_code is None:
         return None
     unit_id = check.unit_id
@@ -261,7 +262,12 @@ def store(
             continue
         # Nothing is stored if the reference was taken: one of a trillion, so not for long.
         if stored is not None:
-            return reference
+            break
+    # A pack that the ledger does not have may yet be refused and removed, which an alert would
+    # prevent. It is judged once it is there.
+    if unit_id is not None and result != "NOT_REGISTERED":
+        alerts.after_check(session, unit_id)
+    return reference
 
 
 def try_to_store(
@@ -272,20 +278,8 @@ def try_to_store(
     try:
         return store(session, check, device, stage=stage, code_result=code_result, result=result)
     except SQLAlchemyError as error:
-        let_go(session, error)
+        let_go(session, error, "a check was not stored")
         return None
-
-
-def let_go(session: Session, error: SQLAlchemyError) -> None:
-    """After a check could not be stored: logs it, and leaves the session usable."""
-    # Never the message: it can quote the row.
-    state = getattr(getattr(error, "orig", None), "sqlstate", None) or "no SQLSTATE"
-    log.error("a check was not stored: %s (%s)", type(error).__name__, state)
-    try:
-        session.rollback()
-    except SQLAlchemyError:
-        # The connection is gone. Without this, closing the session would try it once more.
-        session.invalidate()
 
 
 def told(
