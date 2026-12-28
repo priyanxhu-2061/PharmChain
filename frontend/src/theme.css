@@ -59,6 +59,11 @@
         @apply cursor-not-allowed border border-line bg-off text-quiet;
     }
 
+    /* The one action of a screen, on the page of the buyer. */
+    .btn-wide {
+        @apply min-h-[56px] w-full text-[20px] font-semibold;
+    }
+
     /* Inputs, selects and text areas. */
     .input {
         @apply mt-1 block min-h-[44px] w-full rounded-md border border-edge bg-white px-3 py-[9px] text-ink;

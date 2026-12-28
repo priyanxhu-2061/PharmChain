@@ -16,6 +16,7 @@ from app.models import (
     MedicineUnit,
     Organisation,
     Recall,
+    Redemption,
     Role,
     Sale,
     ScratchVerifier,
@@ -31,6 +32,7 @@ ACCEPT = "AcceptShipment"
 REJECT = "RejectShipment"
 CANCEL = "CancelShipment"
 RECORD_SALE = "RecordSale"
+REDEEM = "RedeemUnit"
 REQUEST_RECALL = "RequestRecall"
 APPROVE_RECALL = "ApproveRecall"
 REJECT_RECALL = "RejectRecall"
@@ -153,6 +155,15 @@ def remove_sale(session: Session, row: BlockchainTransaction) -> None:
     session.execute(delete(Sale).where(Sale.id == row.id))
 
 
+def unit_redeemed(session: Session, row: BlockchainTransaction) -> None:
+    follow(session, row, status_cache="REDEEMED")
+
+
+def remove_redemption(session: Session, row: BlockchainTransaction) -> None:
+    # Its own row only, which has its ID. The code can then be used again.
+    session.execute(delete(Redemption).where(Redemption.id == row.id))
+
+
 def remove_recall(session: Session, row: BlockchainTransaction) -> None:
     session.execute(delete(Recall).where(Recall.id == uuid.UUID(row.entity_id)))
 
@@ -174,6 +185,7 @@ EFFECTS: dict[str, Effect] = {
     REJECT: Effect(on_committed=units_returned, on_failed=forget_reason(Shipment)),
     CANCEL: Effect(on_committed=units_returned, on_failed=forget_reason(Shipment)),
     RECORD_SALE: Effect(on_committed=unit_sold, on_failed=remove_sale),
+    REDEEM: Effect(on_committed=unit_redeemed, on_failed=remove_redemption),
     # The request's row was saved as the ledger now has it: open.
     REQUEST_RECALL: Effect(on_committed=nothing, on_failed=remove_recall),
     APPROVE_RECALL: Effect(on_committed=recall_decided, on_failed=nothing),

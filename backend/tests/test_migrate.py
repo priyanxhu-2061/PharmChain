@@ -4,19 +4,32 @@ from datetime import timedelta
 
 import httpx
 import pytest
-from conftest import EMPTY_THE_TABLES, SIGN, TEST_DATABASE_URL, FakeLedger, browser, log_in, refusal
+from conftest import EMPTY_THE_TABLES, TEST_DATABASE_URL, FakeLedger, browser, log_in, refusal
 from sqlalchemy import func, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import Session
 from test_batches import BATCHES, body, key
+from test_effects import scanned_then_refused
+from test_reconcile import redeem
 
 from app import migrate, reconcile, seed
 from app.core.config import get_settings
 from app.core.db import get_engine
+from app.core.errors import ApiError
 from app.main import create_app
-from app.models import AuditLog, Base, BlockchainTransaction, Medicine, MedicineBatch, MedicineUnit
+from app.models import (
+    AuditLog,
+    Base,
+    BlockchainTransaction,
+    Medicine,
+    MedicineBatch,
+    MedicineUnit,
+    Redemption,
+    ScanRecord,
+)
 from app.services import ledger as service
+from app.services import verification
 
 
 @pytest.fixture
@@ -87,6 +100,10 @@ def test_the_role_stores_no_plain_password_and_has_no_special_power(role_engine,
         "UPDATE sales SET unit_id = unit_id",
         "UPDATE recalls SET reason = reason",
         "UPDATE recalls SET batch_id = batch_id",
+        "UPDATE redemptions SET device_hash = device_hash",
+        "UPDATE scan_records SET result = result",
+        "DELETE FROM scan_records",
+        "TRUNCATE scan_records",
         "SELECT * FROM alembic_version",
     ],
 )
@@ -97,8 +114,8 @@ def test_the_role_cannot(role_engine, statement):
 
 
 def test_the_role_can_do_everything_the_application_does(role_engine, engine):
-    """Seed, login, users, medicines, batches, units, shipments, sales, recalls, stock,
-    history, reconcile: a missing grant fails one."""
+    """Seed, login, users, medicines, batches, units, shipments, sales, redemptions, scans,
+    recalls, stock, history, reconcile: a missing grant fails one."""
     app = create_app()
     ledger = FakeLedger()
     app.state.gateway = ledger.client()
@@ -169,6 +186,25 @@ def test_the_role_can_do_everything_the_application_does(role_engine, engine):
     ledger.answer = refusal(409, "RECALLED")
     refused = pharmacy.post("/api/v1/sales", json={"unitCode": other}, headers=key())
     assert refused.status_code == 409
+    # The buyer's check: a refused redemption is removed again, the next one stays.
+    with Session(role_engine) as session:
+        sold_id = session.scalar(select(MedicineUnit.id).where(MedicineUnit.unit_code == first))
+        with pytest.raises(ApiError):
+            redeem(session, ledger.client(), sold_id, first)
+        assert session.scalar(select(func.count()).select_from(Redemption)) == 0
+        ledger.answer = ledger.succeed
+        assert redeem(session, ledger.client(), sold_id, first).status == "COMMITTED"
+        scan = ScanRecord(
+            unit_id=sold_id, submitted_code=first, stage="REDEEM", code_result="RIGHT",
+            result="PASSED", device_hash="a" * 64, reference="ABCD2345",
+        )  # fmt: skip
+        session.add(scan)
+        session.commit()
+        assert scan.id > 0 and scan.scanned_at is not None
+        check = verification.LabelCheck("READY", unit_code=first, unit_id=sold_id)
+        assert verification.store(
+            session, check, "d" * 43, stage="SCAN", code_result="NONE", result="READY"
+        )
     assert pharmacy.get("/api/v1/sales").status_code == 200
     assert pharmacy.get("/api/v1/units").status_code == 200
     entry = {"txId": "t", "timestamp": "2026-12-01T10:00:00Z", "unit": {}}
@@ -192,10 +228,13 @@ def test_the_role_can_do_everything_the_application_does(role_engine, engine):
     assert client.post("/api/v1/recalls", json=recall, headers=key()).status_code == 409
     ledger.answer = ledger.succeed
     assert regulator.get("/api/v1/recalls").status_code == 200
-    ledger.answer = lambda call: (
-        ledger.succeed(call) if call.operation == SIGN else refusal(409, "RECALLED")(call)
-    )
-    assert client.post(units, json={"count": 2}, headers=key()).status_code == 409  # removed again
+    # Removed again, although one was scanned. The database empties unit_id, not this role.
+    ledger.answer = scanned_then_refused(role_engine, ledger)
+    assert client.post(units, json={"count": 2}, headers=key()).status_code == 409
+    with Session(role_engine) as session:
+        assert session.scalar(select(func.count()).select_from(MedicineUnit)) == 2
+        scanned = select(ScanRecord.unit_id).where(ScanRecord.reference == "WXYZ6789")
+        assert session.scalars(scanned).all() == [None]
     ledger.answer = refusal(409, "ALREADY_EXISTS")  # the batch is deleted again
     assert client.post(BATCHES, json=body(medicine_id, "B-2"), headers=key()).status_code == 409
     assert client.get(BATCHES).status_code == 200

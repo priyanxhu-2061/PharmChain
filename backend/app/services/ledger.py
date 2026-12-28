@@ -12,6 +12,7 @@ import uuid
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -72,6 +73,16 @@ def failure(code: str, message: str = FAILED_MESSAGE) -> ApiError:
     return ApiError(STATUS.get(code, 409), code, message)
 
 
+# Asks for one operation that only reads, with its arguments.
+Read = Callable[[str, dict], Any]
+
+
+def reader(gateway: GatewayClient, actor: CurrentUser) -> Read:
+    """Reads the ledger for this user, for a few calls right away: the token is short-lived."""
+    token = security.create_gateway_token(actor.subject, actor.msp_id, actor.role)
+    return lambda operation, args: gateway.call(actor.msp_id, token, operation, args).result
+
+
 @dataclass(frozen=True)
 class Outcome:
     entity_id: str
@@ -100,6 +111,20 @@ def raise_if_failed(row: BlockchainTransaction) -> None:
     if row.status == "FAILED":
         # For the codes in MESSAGES, sending it again is for an operator to decide.
         raise failure(row.error_code, MESSAGES.get(row.error_code, FAILED_MESSAGE + NEW_KEY))
+
+
+def in_doubt(session: Session, function_name: str, entity_id: str) -> uuid.UUID | None:
+    """A write of this kind that is FAILED here although the ledger may hold it, or does."""
+    return session.scalar(
+        select(BlockchainTransaction.id)
+        .where(
+            BlockchainTransaction.entity_id == entity_id,
+            BlockchainTransaction.function_name == function_name,
+            BlockchainTransaction.status == "FAILED",
+            BlockchainTransaction.error_code.in_((NOT_ON_LEDGER, OPERATOR_CHECK_NEEDED)),
+        )
+        .limit(1)
+    )
 
 
 def hash_of(operation: str, request: dict) -> str:
@@ -274,7 +299,7 @@ def submit(
 
     status, tx_id, error = "PENDING", None, None
     try:
-        token = security.create_gateway_token(str(actor.id), actor.msp_id, actor.role)
+        token = security.create_gateway_token(actor.subject, actor.msp_id, actor.role)
         tx_id = gateway.call(actor.msp_id, token, operation, args).tx_id
         status = "COMMITTED"
     except CommitUnknown as unknown:

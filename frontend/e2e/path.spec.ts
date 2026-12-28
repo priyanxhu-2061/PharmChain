@@ -4,7 +4,7 @@ import { quietly, type Role } from './support/accounts';
 import { faultsOf } from './support/checkPage';
 import { type Hand, keyboard, mouse } from './support/hand';
 import { readSheet } from './support/print';
-import { accept, addMedicine, answerTo, expectWholeHistory, type Label, leaveLabels, makePacks, newName, registerBatch, shipBatch, showPackToSell, showStockFromBatch, showStockFromMenu } from './support/steps';
+import { addMedicine, answerTo, expectWholeHistory, type Label, leaveLabels, makePacks, moveToPharmacy, newName, registerBatch, sellShownPack, showPackToSell } from './support/steps';
 import { expect, test } from './support/test';
 
 const PACKS = 3;
@@ -49,11 +49,8 @@ async function walk(browser: Browser, enter: (role: Role, hand: Hand) => Promise
         .toEqual({ printWindow: 'yes', pages: 1, codesShown: PACKS, codesAfterwards: 0, qrCodesRead: PACKS, sameAsApi: PACKS });
 
     const carrier = await enter('DISTRIBUTOR', hand);
-    await showStockFromBatch(maker, hand);
-    await accept(carrier, hand, await shipBatch(maker, hand, name, 'distributor', PACKS), PACKS);
     const seller = await enter('PHARMACY', hand);
-    await showStockFromMenu(carrier, hand, name);
-    await accept(seller, hand, await shipBatch(carrier, hand, name, 'pharmacy', PACKS), PACKS);
+    await moveToPharmacy([maker, carrier, seller], hand, name, PACKS);
 
     const code = labels[0].unitCode;
     await showPackToSell(seller, hand, code);
@@ -67,12 +64,9 @@ test('three packs are made, labelled, shipped twice, and one is sold, once', asy
     await secondTill.goto('/sales');
     await showPackToSell(secondTill, mouse, code);
 
-    const sell = (page: Page, status: number) =>
-        answerTo(page, /\/sales$/, () => mouse.press(page.getByRole('button', { name: 'Sell this pack' })), status);
-    await sell(seller, 201);
-    await expect(seller.getByText('The pack is sold.')).toBeVisible();
+    await sellShownPack(seller, mouse);
     office.willRefuse('/api/v1/sales', 409);
-    await sell(secondTill, 409);
+    await answerTo(secondTill, /\/sales$/, () => mouse.press(secondTill.getByRole('button', { name: 'Sell this pack' })), 409);
     await expect(secondTill.getByRole('alert')).toContainText('This pack has already been sold.');
     await expect(secondTill.getByRole('button', { name: 'Sell this pack' })).toBeHidden();
 
@@ -81,7 +75,6 @@ test('three packs are made, labelled, shipped twice, and one is sold, once', asy
 
 test('the same path with the keyboard alone', async ({ browser, office }) => {
     const { seller, code } = await walk(browser, office.enter, keyboard);
-    await answerTo(seller, /\/sales$/, () => keyboard.press(seller.getByRole('button', { name: 'Sell this pack' })));
-    await expect(seller.getByText('The pack is sold.')).toBeVisible();
+    await sellShownPack(seller, keyboard);
     await expectWholeHistory(seller, keyboard, code);
 });

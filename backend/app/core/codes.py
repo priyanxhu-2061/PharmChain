@@ -32,6 +32,11 @@ def normalise(code: str) -> str:
     return code.replace(" ", "").replace("-", "").upper()
 
 
+def well_formed(code: str) -> bool:
+    typed = normalise(code)
+    return len(typed) == 10 and set(typed) <= set(ALPHABET)
+
+
 def verifier(pepper: bytes, unit_code: str, code: str) -> bytes:
     """What is stored for a code. Compare two of them with hmac.compare_digest."""
     return hmac.digest(pepper, f"{unit_code}:{normalise(code)}".encode(), "sha256")

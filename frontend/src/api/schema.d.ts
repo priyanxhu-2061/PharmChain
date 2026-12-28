@@ -435,6 +435,57 @@ export interface paths {
         patch: operations["change_user_api_v1_users__user_id__patch"];
         trace?: never;
     };
+    "/api/v1/verify/offline-bundle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Offline Bundle */
+        get: operations["offline_bundle_api_v1_verify_offline_bundle_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/verify/redeem": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Redeem */
+        post: operations["redeem_api_v1_verify_redeem_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/verify/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Scan */
+        post: operations["scan_api_v1_verify_scan_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -500,6 +551,32 @@ export interface components {
             /** Txid */
             txId: string | null;
         };
+        /**
+         * CheckOut
+         * @description The answer to a check. Whether a pack is sold or used is told only after the right scratch
+         *     code: who copies QR codes could otherwise find out which packs are worth copying.
+         */
+        CheckOut: {
+            /**
+             * Checkedat
+             * Format: date-time
+             */
+            checkedAt: string;
+            /** Expired */
+            expired: boolean;
+            /** Firstusedat */
+            firstUsedAt: string | null;
+            pack: components["schemas"]["PackOut"] | null;
+            /** Recallrequested */
+            recallRequested: boolean;
+            /** Reference */
+            reference: string | null;
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "NOT_REGISTERED" | "RECORD_MISMATCH" | "RECALLED" | "READY" | "TRY_LATER" | "WRONG_CODE" | "NO_SALE" | "ALREADY_CHECKED" | "ALREADY_USED" | "WAITING" | "PASSED";
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -532,6 +609,15 @@ export interface components {
             recordMatches: boolean | null;
             /** Unitcode */
             unitCode: string;
+        };
+        /** LabelMaker */
+        LabelMaker: {
+            /** Labelpublickey */
+            labelPublicKey: string;
+            /** Mspid */
+            mspId: string;
+            /** Name */
+            name: string;
         };
         /** LabelOut */
         LabelOut: {
@@ -582,6 +668,21 @@ export interface components {
             /** Strength */
             strength: string;
         };
+        /**
+         * OfflineBundle
+         * @description What a phone keeps, to check a label when it has no connection.
+         */
+        OfflineBundle: {
+            /**
+             * Generatedat
+             * Format: date-time
+             */
+            generatedAt: string;
+            /** Manufacturers */
+            manufacturers: components["schemas"]["LabelMaker"][];
+            /** Recalledbatches */
+            recalledBatches: components["schemas"]["RecalledBatch"][];
+        };
         /** OrganisationOut */
         OrganisationOut: {
             /**
@@ -597,6 +698,34 @@ export interface components {
             name: string;
             /** Role */
             role: string;
+        };
+        /**
+         * PackOut
+         * @description Our record of the pack, once it is known to be the one on the ledger.
+         */
+        PackOut: {
+            /** Batchno */
+            batchNo: string;
+            /** Brandname */
+            brandName: string;
+            /** Dosageform */
+            dosageForm: string;
+            /**
+             * Expirydate
+             * Format: date
+             */
+            expiryDate: string;
+            /** Genericname */
+            genericName: string;
+            /**
+             * Manufacturedate
+             * Format: date
+             */
+            manufactureDate: string;
+            /** Manufacturer */
+            manufacturer: string;
+            /** Strength */
+            strength: string;
         };
         /**
          * Reason
@@ -677,6 +806,27 @@ export interface components {
             status: string;
         };
         /**
+         * RecalledBatch
+         * @description A batch as its labels name it.
+         */
+        RecalledBatch: {
+            /** Batchno */
+            batchNo: string;
+            /** Medicinecode */
+            medicineCode: string;
+            /** Mspid */
+            mspId: string;
+        };
+        /** RedeemRequest */
+        RedeemRequest: {
+            /** Code */
+            code: string;
+            /** Device */
+            device: string;
+            /** Label */
+            label: string;
+        };
+        /**
          * SaleChangeOut
          * @description The answer to a write.
          */
@@ -710,6 +860,13 @@ export interface components {
             soldAt: string;
             /** Unitcode */
             unitCode: string;
+        };
+        /** ScanRequest */
+        ScanRequest: {
+            /** Device */
+            device: string;
+            /** Label */
+            label: string;
         };
         /** SessionOut */
         SessionOut: {
@@ -2049,6 +2206,94 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    offline_bundle_api_v1_verify_offline_bundle_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfflineBundle"];
+                };
+            };
+        };
+    };
+    redeem_api_v1_verify_redeem_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RedeemRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scan_api_v1_verify_scan_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScanRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckOut"];
                 };
             };
             /** @description Validation Error */

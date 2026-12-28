@@ -4,7 +4,7 @@ Blockchain-Based Medicine Traceability System with Clone Detection
 
 | | |
 |---|---|
-| Status | Approved 2026-12-23. **Implemented:** Phase 2, the Fabric network and the contract; Phase 3, the gateways, the FastAPI service and PostgreSQL for login, users, organisation status, medicines and batches; Phase 4a, units with signed labels and scratch codes, shipments, sales, recalls, stock and unit history, through the API; and Phase 4b, the web application of the four organisations with printable label sheets. Each has its tests. **Proposed, not implemented:** consumer verification and redemption (Phase 5, next), clone detection and evaluation. |
+| Status | Approved 2026-12-23. **Implemented:** Phase 2, the Fabric network and the contract; Phase 3, the gateways, the FastAPI service and PostgreSQL for login, users, organisation status, medicines and batches; Phase 4a, units with signed labels and scratch codes, shipments, sales, recalls, stock and unit history, through the API; Phase 4b, the web application of the four organisations with printable label sheets; and Phase 5, the buyer's check of a pack with its one-time scratch code, from the computer or from a phone on the same network, and a limited check without a connection. Each has its tests. **Phase 5: built and tested here; the test with a real phone is open.** **Proposed, not implemented:** clone detection (Phase 6) and evaluation (Phase 7). |
 | Source | The project master prompt. The two project reports were not available, so this document must be reconciled with them (section 16). |
 | Versions checked | 2026-12-23, against npm, PyPI and the Hyperledger repositories |
 
@@ -118,7 +118,8 @@ Fabric **2.5.17** is chosen over 3.1.6. MediShield needs none of the version 3 a
 | TypeScript (frontend) / openapi-typescript | 5.9.3 / 7.13.0 | |
 | nginx | 1.30.9 (`nginx:1.30.9-alpine`, fixed by digest) | |
 | Vitest / Testing Library / jsdom | 5.1.2 / 16.3.3 / 31.3.0 | Component tests |
-| Playwright / axe / PDF.js / jsQR | 1.63.0 / 4.14.1 / 6.5.438 / 1.4.0 | Browser tests only, in Chromium |
+| jsQR | 1.4.0 | Reads QR codes on the consumer page, and in the browser tests |
+| Playwright / axe / PDF.js | 1.63.0 / 4.14.1 / 6.5.438 | Browser tests only, in Chromium |
 
 Exact versions will be locked in `package-lock.json` and `uv.lock`. The TypeScript compiler version for chaincode will be fixed in Phase 2 after a real build, because contract decorators depend on compiler settings.
 
@@ -128,9 +129,10 @@ Exact versions will be locked in `package-lock.json` and `uv.lock`. The TypeScri
 
 ```text
 Presentation   React app: regulator | manufacturer | distributor | pharmacy
-               React PWA: consumer verification (no account), proposed
+               React page of its own: consumer check (no account)
                                | HTTPS, one origin
 Web server     nginx: the built pages, and /api passed on to FastAPI
+               nginx for phones, optional: the consumer page only
                                | HTTP / REST, internal
 Application    FastAPI: auth, catalogue, shipments, verification,
                rules, Isolation Forest, investigations
@@ -158,6 +160,8 @@ Data           PostgreSQL          Fabric channel "medichannel"
 
 **Web server (implemented).** nginx serves the built pages at `https://localhost:5173` with a self-signed certificate that `app.sh up` makes, and passes `/api` on to FastAPI. Pages and API therefore share one origin, so the session cookie can be `Secure` and `SameSite` and needs no CORS. A Content Security Policy allows scripts, styles and connections from this origin only. The pages decide nothing: they show what the API returns, and the API and the contract enforce every rule.
 
+**Web server for phones (implemented, not tried with a phone).** `app.sh up --phone ADDRESS` starts a second nginx container on port 5174 of every address of the computer. It serves the consumer page, its files, the three paths under `/api/v1/verify/` and the certificate of its authority. Every other path is 404, so the staff pages and the rest of the API stay on the computer. `app.sh` makes a certificate authority, signs one certificate for that address with it and does not keep the authority's private key, which is never in a file. A plain `app.sh up` removes the container. Both servers limit the three paths for each address to 5 requests a second, with 20 more at once, and to 20 open requests. A caller who hangs up counts until the API is done, because the API still waits for the gateway then.
+
 One orderer is enough for a demonstration but gives no fault tolerance. This must be stated.
 
 **Endorsement policy.** A majority of the channel's organisations, that is three of the four. One dishonest organisation therefore cannot commit a change that breaks the contract rules. The cost is that transactions stop if two peers are down.
@@ -174,28 +178,32 @@ One orderer is enough for a demonstration but gives no fault tolerance. This mus
 
 ```mermaid
 sequenceDiagram
-  participant C as Consumer PWA
+  participant C as Consumer page
   participant A as FastAPI
   participant D as PostgreSQL
   participant G as Regulator gateway
   participant F as Fabric
-  C->>A: Signed QR payload
+  C->>A: Signed QR payload, device secret
   A->>A: Check label signature
   A->>G: VerifyMedicine
   G->>F: Evaluate query
   F-->>A: Unit state, hash, recall flag
   A->>D: Load record, recompute hash, log scan
   A-->>C: Pack details, ask for scratch code
-  C->>A: Scratch code
-  A->>D: Compare verifier
+  C->>A: The same, scratch code, idempotency key
+  A->>G: VerifyMedicine again
+  A->>D: Compare verifier, count wrong codes
+  A->>D: Store the redemption as PENDING, with the device hash
   A->>G: RedeemUnit
   G->>F: Submit transaction
-  F-->>A: Committed or conflict
-  A->>A: Apply rules and anomaly score
-  A-->>C: Result and signed receipt
+  F-->>A: Committed or refused
+  A->>D: Settle the redemption, log the check
+  A-->>C: Result, reference and time
 ```
 
-If two redemptions of one unit arrive together, Fabric's version check at commit lets only one succeed. The API re-reads the state after a conflict and reports the second as already used.
+A label whose signature is wrong causes no call to a gateway, once the manufacturer's key is known. The API reads each key from the ledger once and remembers it.
+
+If two redemptions of one unit arrive together, the unit's `pending_tx_id` lets only one go to the ledger, and the contract refuses a second in any case. The other device gets "Not confirmed yet" or "Code already used". After a refusal the API records it, reads the ledger again and answers from that. An outcome that nobody knows is told as "Not confirmed yet", never as passed or failed.
 
 ## 7. Data placement
 
@@ -343,18 +351,21 @@ All primary keys are UUID unless stated. `ts` means `timestamptz`. Every foreign
 | `shipments` | id, from_org_id, to_org_id, status varchar(16), note varchar(500) nullable, created_by, created_at ts, decided_at ts nullable, decision_reason varchar(500) nullable | PK id; FKs to organisations and users; CHECK sender differs from receiver; CHECK status | (to_org_id, status) |
 | `shipment_items` | shipment_id, unit_id | PK (shipment_id, unit_id); both FK | |
 | `sales` | id, unit_id, pharmacy_id, sold_by, sold_at ts | PK id; FKs to units, organisations, users; UNIQUE unit_id | (pharmacy_id, sold_at) |
-| `scan_records` | id bigint, unit_id nullable, submitted_code varchar(64), device_hash char(64) nullable, stage varchar(16), code_result varchar(16), result varchar(32), scanned_at ts | PK id; FK unit_id | (unit_id, scanned_at) |
+| `redemptions` | id, unit_id, device_hash char(64), redeemed_at ts | PK id, the same as its row in `blockchain_transactions`; FK unit_id; UNIQUE unit_id; CHECK device_hash | |
+| `scan_records` | id bigint, unit_id nullable, submitted_code varchar(64), device_hash char(64) nullable, stage varchar(16), code_result varchar(16), result varchar(32), reference varchar(8), scanned_at ts | PK id; FK unit_id, set to null if the unit is removed; UNIQUE reference; CHECK device_hash, stage, code_result, result | (unit_id, scanned_at) |
 | `recalls` | id, batch_id, requested_by_org, requested_by, reason varchar(500), status varchar(16), requested_at ts, decided_at ts nullable, decision_reason varchar(500) nullable | PK id; FKs to batches, organisations and users; CHECK status | (batch_id, status) |
 | `suspicious_activities` | id, unit_id, rule_code varchar(16) nullable, severity varchar(8), anomaly_score double precision nullable, model_version varchar(32), evidence jsonb, created_at ts | PK id; FK unit_id | (severity, created_at) |
 | `investigations` | id, unit_id, opened_by, status varchar(16), decision varchar(24) nullable, notes text, opened_at ts, closed_at ts | PK id; FKs to units and users | (status, opened_at) |
 | `blockchain_transactions` | id, tx_id varchar(64) nullable, function_name varchar(64), entity_type varchar(32), entity_id varchar(64), idempotency_key uuid, request_hash char(64), status varchar(12), error_code varchar(48), created_at ts | PK id; UNIQUE tx_id, idempotency_key | (status, created_at); entity_id |
 | `audit_logs` | id bigint, user_id nullable, action varchar(64), entity_type varchar(32), entity_id varchar(64), created_at ts | PK id; FK user_id | (user_id, created_at) |
 
-**Relationships.** A role has many organisations; an organisation has many users and medicines; a medicine has many batches; a batch has many units and recalls. The units of one request form a group, which one ledger transaction registers. A unit has one verifier, at most one sale, and many scans, alerts and investigations. Shipments and units are many-to-many through `shipment_items`.
+**Relationships.** A role has many organisations; an organisation has many users and medicines; a medicine has many batches; a batch has many units and recalls. The units of one request form a group, which one ledger transaction registers. A unit has one verifier, at most one sale and one redemption, and many scans, alerts and investigations. Shipments and units are many-to-many through `shipment_items`.
 
 `owner_id_cache` and `status_cache` are deliberate copies for stock search. They are never used to authorise an action or to produce a consumer result. The API may use them to refuse a request that the contract would also refuse.
 
 `pending_tx_id` names the ledger write that is changing a unit or batch and is not settled yet. Until it is settled, by the request or by the reconciliation command, the row accepts no further change.
+
+`submitted_code` in `scan_records` holds the unit ID, never a scratch code. `device_hash` is SHA-256 of `device:` and the browser's secret. No IP address, location or browser name is stored. A label that no manufacturer signed is not stored at all.
 
 ## 10. API plan
 
@@ -380,35 +391,41 @@ A batch is returned with `recall_status`. A unit in stock is returned with `batc
 
 **Since Phase 4b.** `GET /batches?batchNo=...` keeps the batches whose number contains that text. A batch is also returned with `manufacturer_msp`, `medicine_code`, `brand_name` and `pending`. `GET /units?unit_code=...` finds one unit in the caller's stock by its whole code. A value that is already taken gives 409 `ALREADY_USED`; `CONFLICT` keeps only its ledger meaning. 503 `LABELS_UNAVAILABLE` means that the manufacturer's gateway did not sign the labels and that nothing was recorded; the same key is used again. The types of the pages are generated from the API's OpenAPI description.
 
-**Security controls.** Argon2id password hashes; short-lived JWTs signed with an asymmetric key and held in an `HttpOnly`, `Secure`, `SameSite` cookie, with CSRF protection; Pydantic validation; SQLAlchemy bound parameters; request limits per address and per unit; secrets from environment files excluded by `.gitignore`; audit log entries without secret values. Logout clears the cookie; a copied token remains valid until its short expiry.
+**Consumer paths, since Phase 5.** They take no session. `POST /verify/scan` takes `label` and `device`; `POST /verify/redeem` also takes `code` and an `Idempotency-Key`. Both return `result`, `pack`, `expired`, `recall_requested`, `reference`, `checked_at` and `first_used_at`. A scan that finds nothing wrong answers `READY`; whether a pack is sold or used is told only after the right code. An outcome that is not known is 202 with `WAITING`. `GET /verify/offline-bundle` returns the manufacturers' label keys, read from the ledger, and the approved recalls, read from PostgreSQL, with the time.
+
+**Security controls.** Argon2id password hashes; short-lived JWTs signed with an asymmetric key and held in an `HttpOnly`, `Secure`, `SameSite` cookie, with CSRF protection; Pydantic validation; SQLAlchemy bound parameters; request limits per address (nginx, consumer paths) and per unit (ten wrong codes in an hour); secrets from environment files excluded by `.gitignore`; audit log entries without secret values. Logout clears the cookie; a copied token remains valid until its short expiry.
 
 ## 11. Verification and clone detection
 
 ### Consumer results, in order of precedence
 
-| Condition | Result shown |
-|---|---|
-| Bad signature or unknown unit | Not registered |
-| Stored record does not match the ledger hash | Record mismatch: needs review |
-| Batch recalled | Recalled: do not use |
-| Too many attempts | Wait and try again |
-| Wrong scratch code | Scratch code does not match |
-| Right code, no sale recorded | No sale recorded: ask the pharmacy; needs review |
-| Right code, already redeemed, same device receipt | You already checked this pack |
-| Right code, already redeemed, no receipt | Code already used: possible copy |
-| Redeemed now, but a medium or high rule fired | Checks passed, with unusual activity: needs review |
-| Expired | Registered, but expired |
-| All passed | Registered pack: checks passed |
+| Condition | Result code | Result shown |
+|---|---|---|
+| Bad signature or unknown unit | `NOT_REGISTERED` | Not registered |
+| Stored record does not match the ledger hash, or the label | `RECORD_MISMATCH` | Record does not match |
+| Batch recalled | `RECALLED` | Recalled: do not use |
+| Ten wrong codes for the unit in the last hour | `TRY_LATER` | Too many wrong codes |
+| Wrong scratch code | `WRONG_CODE` | Scratch code does not match |
+| Right code, no sale recorded | `NO_SALE` | No sale recorded |
+| Right code, already redeemed by the same device | `ALREADY_CHECKED` | You already checked this pack |
+| Right code, already redeemed otherwise | `ALREADY_USED` | Code already used: possible copy |
+| All passed | `PASSED` | Registered pack: checks passed |
+| The outcome is not known | `WAITING`, in place of the result that is not known | Not confirmed yet |
+| Redeemed now, but a medium or high rule fired | proposed, Phase 6 | Checks passed, with unusual activity |
 
-A pack expired at the time of checking always shows the expiry warning, alongside any other result. Every result states that the check covers the pack's identity, not its contents.
+Every result is read from the ledger, never from `status_cache`. A pack expired at the time of checking always shows the expiry warning, alongside any other result, and an open recall request shows that it is being examined. If the result is otherwise good, the warning is the heading and the result stands below it. Every result states that the check is about the label and cannot show what is inside the pack.
 
-**When a genuine buyer is warned.** The receipt prevents a false alarm on a repeat check from the same device. For other cases, the page explains that a warning is not proof, advises against use until checked, and gives a reference number for the pharmacy or regulator.
+**When a genuine buyer is warned.** The browser makes a random secret before the first check and keeps it. The server stores its hash with the redemption, before it asks the ledger. A repeated check from the same browser is therefore recognised, also when the first answer was lost. The browser keeps the secret for one address of the page. At another one, such as a new address of the computer, or port 5174 after `localhost`, it is a new device, and the genuine buyer reads "Code already used". For these and other cases, the page explains that a warning is not proof, advises against use until checked, and gives a reference number to quote. No staff page looks up a reference yet.
 
-### Rules
+**A use in doubt.** If reconciliation recorded a redemption as failed and the ledger shows the pack as redeemed after all, nobody knows whose use it was. The check then answers "Not confirmed yet" and logs it for the operator, and never "possible copy".
+
+**A result without a record.** If the record of a check cannot be stored, a decided result is still given, without a reference. Only a wrong code that cannot be counted gives an error, because the limit of ten could otherwise be passed.
+
+### Rules (proposed, Phase 6)
 
 | Code | Condition (initial values) | Severity |
 |---|---|---|
-| R1 | Correct code reused without a matching receipt | High |
+| R1 | Correct code reused by a device that did not redeem it | High |
 | R2 | Correct code entered while no sale is recorded | High |
 | R3 | Three or more wrong codes in 24 hours | Medium |
 | R4 | Four or more devices for one unit | Medium |
@@ -419,7 +436,7 @@ These values are starting assumptions. They may be tuned only on the tuning data
 
 A device is represented by a random identifier in browser storage, hashed by the server. It resets when storage is cleared, so it is weak evidence. Location is not collected.
 
-### Isolation Forest
+### Isolation Forest (proposed, Phase 6)
 
 - **Features, calculated only from data available at the time of the scan:** total scans, median gap between scans, shortest gap, wrong-code count, distinct devices, scans after redemption, hours since sale, and a flag for missing sale.
 - **Training:** mostly normal simulated behaviour, with a fixed random seed and saved model version.
@@ -432,7 +449,7 @@ A device is represented by a random identifier in browser storage, hashed by the
 |---|---|
 | Invented serial number | Rejected: not registered or signature invalid |
 | QR copied, no valid scratch code | Code mismatch |
-| QR and code both copied from an opened pack | First redemption passes; later ones are flagged. If the copy is redeemed first, the genuine buyer receives the warning. |
+| QR and code both copied from an opened pack | First redemption passes; later ones read "Code already used". If the copy is redeemed first, the genuine buyer receives the warning. |
 | Copied pack that nobody scans | Not detected |
 
 ### Offline verification
@@ -440,13 +457,13 @@ A device is represented by a random identifier in browser storage, hashed by the
 | Check | Online | Offline |
 |---|---|---|
 | Label signed by a known manufacturer | Yes | Yes, with cached public keys |
-| Printed expiry | Yes | Yes, using the device clock |
+| Printed expiry | Yes | Yes, by the later of the device clock and the time of the cached list |
 | Recall | Current | Only as of the cached list's date |
 | Sale and redemption | Current | No |
 | Scratch code | Yes | No |
 | Copied QR | May be flagged | Cannot be detected |
 
-The offline result is always "Limited check, not current", with the date of the cached data. Codes are never queued for later submission, because the user might mistake a queued code for a completed check.
+The offline result is always "Limited check, not current", with the date of the cached data. If the label is recalled, expired or not confirmed, that is the heading and "Limited check" stands below. A list older than 30 days is called old. The limited check takes the place of an unanswered scan only: an unanswered code stays "Not confirmed yet", because it may have been used. It needs one earlier visit and a certificate that the browser trusts, since browsers register no service worker otherwise. Codes are never queued for later submission, because the user might mistake a queued code for a completed check.
 
 ## 12. Testing and evaluation
 
@@ -457,7 +474,7 @@ The offline result is always "Limited check, not current", with the date of the 
 | Chaincode unit tests | Every function: allowed caller, wrong role, wrong owner, wrong state, suspended organisation |
 | API tests (pytest) | Permissions, validation, hashing, verifier, rules, result precedence |
 | Component tests (Vitest) | Each page with invented answers: loading, empty, refused, waiting, outcome not known, session ended |
-| Browser tests (Playwright, on the running system) | The path from a medicine to a sale by mouse and by keyboard alone; the printed sheet and its QR codes; a recall; the pages of each role, signed in as an admin; axe (at 375 and 1440 px) and page width (at 375, 768, 1024 and 1440 px) on every page, the windows that its buttons open, and the menu |
+| Browser tests (Playwright, on the running system) | The path from a medicine to a sale by mouse and by keyboard alone; the printed sheet and its QR codes; a recall; the consumer check, with a simulated camera that sees the printed QR code, from two devices, by keyboard, of a recalled pack, without a connection (also with an unsigned label and after the expiry date) and in a browser that stores nothing; the pages of each role, signed in as an admin; axe (at 375 and 1440 px) and page width (at 375, 768, 1024 and 1440 px) on every page, the windows that its buttons open, and the menu |
 | Integration on real Fabric | Full path from registration to redemption; rejection; recall |
 | Security | Wrong organisation's token at a gateway; bypassing the API with another organisation's certificate; edited PostgreSQL row; duplicate sale; two redemptions at once; code replay; rate limits |
 
@@ -484,8 +501,9 @@ Measure registration latency by group size, transfer latency, verification respo
 - **Status:** always icon plus text, never colour alone.
 - **Unsettled writes:** a 202 or `pending` is shown as "Waiting for ledger", never as success or failure. A lost answer is shown as "Outcome not known", with a button that repeats the same idempotency key. The application never repeats a write by itself.
 - **Label sheet:** A4, ten labels of 95 by 55 mm on a page, drawn in the browser from the one answer that holds the scratch codes. The codes stay in the memory of the open page. A second question comes before the labels go.
-- **Consumer page (proposed):** one task per screen: scan, enter code, read result. Until Phase 5 the address of the QR code opens a page that says that checking is not available yet.
-- **Phones:** camera access requires HTTPS outside `localhost`, so the demonstration needs a trusted local certificate or an HTTPS tunnel. The implemented pages are reachable from the same computer only.
+- **Consumer page (implemented):** one task per screen: scan, enter code, read result. It is built apart from the staff application, with its own files. The phone's own camera app also opens it, because the QR code is an address; the part with the label is taken out of the address at once. The scanner accepts labels only and never opens an address. All texts are in one file, in English.
+- **Storage:** `localStorage` holds the device secret, and a service worker holds the files of the page and the list for the limited check. Both are for `/verify` only. The scratch code is in the memory of the page and in the body of one request.
+- **Phones:** camera access requires HTTPS outside `localhost`. Phones on the same network reach the consumer page on port 5174 (section 6), after accepting the browser's warning or installing the authority. This was not tried with a phone. The staff pages are reachable from the same computer only.
 
 | Role | Pages implemented |
 |---|---|
@@ -494,7 +512,7 @@ Measure registration latency by group size, transfer latency, verification respo
 | Distributor | Stock, shipments, approved recalls, pack history, organisations, users |
 | Pharmacy | Stock, shipments, sales, approved recalls, pack history, organisations, users |
 
-Users is for admins, and shows their own organisation. Proposed: alerts and investigations for the regulator (Phase 6), Verify for the consumer (Phase 5).
+Users is for admins, and shows their own organisation. The consumer page is open to everyone, without an account. Proposed: alerts and investigations for the regulator (Phase 6).
 
 ## 14. Folder structure
 
@@ -523,18 +541,20 @@ medishield/
     tests/
   e2e/                contract tests on the running network
   test/               checks of the running system
-  docs/               design, plans, hash test vectors
+  docs/               design, plans, hash and label test vectors
   ml/                 proposed: simulator, training, evaluation
     results/          generated output with seed and configuration
-  frontend/           React application, served by nginx (consumer PWA: proposed)
+  frontend/           React applications for staff and consumers, served by nginx
+    public/           manifest and icons of the consumer page
     src/
       api/            client, generated types, sentences for errors, writes
       session/        signing in, and again when the session ends
       components/     shell, lists, windows, fields, notices
       features/       one folder per task
+      verify/         the consumer page; offline/ holds its service worker
     e2e/              browser tests on the running system
-    nginx.conf        web server
-  compose.yaml        database, API, gateways and web server (Fabric has network/compose.yaml)
+    nginx.conf        web server; nginx-phone.conf for phones, nginx-shared.conf for both
+  compose.yaml        database, API, gateways and web servers (Fabric has network/compose.yaml)
   app.sh              starts and stops the application
   .env.example        names only, no values
 ```
@@ -551,8 +571,8 @@ No dates are given, because the deadline, team size and available hours are not 
 | 3. Backend | Database, authentication, one gateway, then four | A user registers a batch through the API; another organisation's token is refused |
 | 4a. Traceability services (implemented) | Units, labels, shipments, sale, recall, stock and history, through the API | One pack moves from manufacturer to sold, through the API, on the real network |
 | 4b. Dashboards (implemented) | React application and the printable label sheet | The same path on screen |
-| 5. Consumer (next) | PWA, scanning, redemption, offline check | A phone redeems a printed label once; the second attempt is flagged |
-| 6. Detection | Simulator, rules, model, review dashboard | An alert can be investigated and closed |
+| 5. Consumer (built and tested here; the test with a real phone is open) | Consumer page, scanning, redemption, access from a phone, offline check | A phone redeems a printed label once; the second attempt is flagged |
+| 6. Detection (next) | Simulator, rules, model, review dashboard | An alert can be investigated and closed |
 | 7. Evaluation | Functional, security, detection and performance runs | Results regenerate from the recorded seeds |
 | 8. Finalisation | Report, diagrams, demonstration, viva preparation | Full rehearsal on the demonstration machine |
 
@@ -645,5 +665,31 @@ Further points were settled during the implementation:
 - Passwords, idempotency keys, the CSRF token and scratch codes are held in the memory of the page only. No browser storage and no service worker is used.
 
 A start from nothing (no containers, volumes, ledger or database) was last tried in Phase 4a. In Phase 4b the exit test ran on an existing installation. Nothing was tried on Windows or WSL2, with a real printer, or with a phone.
+
+**Changes made in Phase 5 (implementation).** They differ from the approved design. The project owner approved the first ten on 2026-12-27, with the Phase 5 plan that lists them.
+
+1. The browser makes a random secret before the first check, and the server keeps only its hash with the redemption. It replaces the signed receipt. A receipt sent after the check is lost with a broken connection, and the genuine buyer would then be told "possible copy".
+2. The table `redemptions` was added. It links the one use of a code to its device hash and its ledger transaction, as `sales` does for a sale.
+3. `scan_records` has `reference`, a random code of 8 characters. The row's own number would show how many checks are made.
+4. Whether a pack is sold or already used is told only after the right scratch code. Someone who copies QR codes could otherwise find out which packs are worth copying.
+5. A label with a wrong signature is answered but not stored. Anyone could otherwise fill the database with invented labels.
+6. Ten wrong codes for a pack in one hour stop further codes for that pack until fewer than ten remain in the last hour. A refused attempt compares no code and is not counted, so that the wait ends.
+7. The consumer page is built as a separate page with its own files. A buyer's phone need not load the staff application, and the two share no session code.
+8. `localStorage` and a service worker are allowed for `/verify` only. The staff pages stay without both.
+9. `app.sh up --phone ADDRESS` starts a second web container that serves only the consumer page, on port 5174. The sign-in page is not offered to the network.
+10. For that address `app.sh` makes a certificate authority, signs one certificate with it and does not keep the authority's private key. Phones trust an authority, not a single certificate, and nobody can make further certificates that the phone would trust.
+
+Further points were settled during the implementation:
+
+- A redemption whose outcome is in doubt is told as "Not confirmed yet", and a decided result is given even if its record cannot be stored (section 11).
+- The page waits 30 seconds for the answer to a label and 60 for the answer to a code. Then it says that there was no answer, and asks again with the same key.
+- nginx sends built text files compressed and limits the consumer paths (section 6). It answers 429 as JSON, since the page would take anything else for "no answer". The addresses of buyers are not written to its error log for these paths.
+- The list of recalls for the limited check comes from PostgreSQL, because the contract has no list of recalled batches. A restored old database gives an old list.
+- The expiry date without a connection is judged by the later of the phone's time and the list's time. A phone's clock can be behind, and the list proves a lower limit.
+- Labels of a suspended manufacturer still count, because its packs may already be sold.
+- One case is known and not handled. If the database was restored from an old copy and does not know a use, the regulator's peer is behind, and the gateway's answer is lost, a used code can end as "checks passed".
+- A pack whose use is in doubt has no command that settles it.
+
+The exit test ran on an existing installation, on Linux, with a simulated camera in Chromium. The project owner's test with a real phone and a printed label is open, and Phase 5 is complete only after it.
 
 **Contribution statement.** MediShield combines established techniques: permissioned ledgers, serialisation, scratch-code authentication and anomaly detection. Its contribution is their integration and a measured comparison of the detection layers. No claim of being first is made.

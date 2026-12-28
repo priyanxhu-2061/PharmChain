@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the MediShield application on top of the Fabric network:
-# app.sh up [--no-build]|seed|reconcile|test|test-ui|down|clean
+# app.sh up [--no-build] [--phone ADDRESS]|seed|reconcile|test|test-ui|down|clean
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -132,6 +132,64 @@ create_web_certificate() {
   )
 }
 
+# private_address TEXT : whether this is one private IPv4 address (10/8, 172.16/12 or 192.168/16) in
+# its usual form. A leading zero is refused, because some programs then read the number as octal.
+private_address() {
+  local part='(0|[1-9][0-9]{0,2})' number
+  [[ $1 =~ ^$part\.$part\.$part\.$part$ ]] || return 1
+  for number in "${BASH_REMATCH[@]:1}"; do
+    ((number <= 255)) || return 1
+  done
+  [[ $1 == 10.* || $1 == 192.168.* || ($1 == 172.* && ${BASH_REMATCH[2]} -ge 16 && ${BASH_REMATCH[2]} -le 31) ]]
+}
+
+# phone_certificate_fits ADDRESS : the three files for phones are there, belong together, are for this
+# address and have at least 30 days left.
+phone_certificate_fits() {
+  local ca="$SECRETS/phone-ca.pem" cert="$SECRETS/phone-cert.pem" key="$SECRETS/phone-private.pem"
+  [[ -f $ca && -f $cert && -f $key ]] &&
+    openssl x509 -in "$cert" -noout -checkend $((30 * 86400)) >/dev/null 2>&1 &&
+    openssl verify -purpose sslserver -verify_ip "$1" -CAfile "$ca" "$cert" >/dev/null 2>&1 &&
+    [[ $(openssl x509 -in "$cert" -noout -pubkey) == "$(openssl pkey -in "$key" -pubout 2>/dev/null)" ]]
+}
+
+# create_phone_certificate ADDRESS : secrets/phone-private.pem and phone-cert.pem, the key and the
+# certificate of the server for phones, and phone-ca.pem, the authority that signed it. Phones trust
+# an authority, not a single certificate. Its key signs this one certificate and is then gone, so that
+# nobody can make another one that a phone would trust. So a new certificate has a new authority.
+create_phone_certificate() {
+  local ca="$SECRETS/phone-ca.pem" cert="$SECRETS/phone-cert.pem" key="$SECRETS/phone-private.pem" file ca_key
+  for file in "$ca" "$cert" "$key"; do
+    [[ ! -e $file || -O $file ]] ||
+      fail "The files in $SECRETS belong to another user. Run app.sh as that user, without sudo."
+  done
+  ! phone_certificate_fits "$1" || return 0
+  # Only this user may read the files.
+  (
+    umask 077
+    mkdir -p "$SECRETS"
+    # A leftover file would keep its old mode.
+    rm -f "$ca.tmp" "$cert.tmp" "$key.tmp"
+    # The authority's key is never in a file and on no command line: openssl reads it from a pipe.
+    ca_key=$(openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256)
+    # A name of its own each time, because a phone may still hold an earlier one.
+    openssl req -x509 -new -key <(printf '%s\n' "$ca_key") -out "$ca.tmp" -days 398 \
+      -subj "/O=MediShield/CN=MediShield demonstration authority $(openssl rand -hex 4)" \
+      -addext basicConstraints=critical,CA:TRUE,pathlen:0 -addext keyUsage=critical,keyCertSign
+    # 397 days: iPhones take at most 825.
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$key.tmp" -out "$cert.tmp" \
+      -CA "$ca.tmp" -CAkey <(printf '%s\n' "$ca_key") -days 397 -subj "/CN=$1" \
+      -addext "subjectAltName=IP:$1" -addext basicConstraints=critical,CA:FALSE \
+      -addext keyUsage=critical,digitalSignature -addext extendedKeyUsage=serverAuth
+    # Moved into place only when all are complete. Should this stop in between, they do not belong
+    # together, and the next "up --phone" makes all three again.
+    mv "$key.tmp" "$key"
+    mv "$cert.tmp" "$cert"
+    mv "$ca.tmp" "$ca"
+  )
+  phone_certificate_fits "$1" || fail "The certificate for phones could not be made."
+}
+
 # Stops when a file is lost that a new one cannot stand in for. Runs before any file is made, so
 # that nothing has changed when the original comes back.
 check_lost_files() {
@@ -196,15 +254,71 @@ check_images() {
   done
 }
 
-# up [--no-build]
+# phone_container : the ID of the container for phones, or nothing. Fails if Docker does not say.
+phone_container() { app_compose --profile phone ps --all --quiet web-phone; }
+
+close_phone_port() {
+  local container
+  container=$(phone_container) || return
+  [[ -z $container ]] || app_compose --profile phone rm --stop --force web-phone
+}
+
+# After an "up --phone" that did not end well. Silent only if there surely is no container for phones.
+warn_open_port() {
+  local container
+  ! container=$(phone_container 2>/dev/null) || [[ -n $container ]] || return 0
+  echo "Port 5174 may be open to other computers. To close it, run: bash app.sh up" >&2
+}
+
+# print_phone_help ADDRESS
+print_phone_help() {
+  cat <<EOF
+The staff pages stay on this computer: https://localhost:5173
+Phones on the same network check packs at: https://$1:5174/verify
+To avoid the browser's warning there, install https://$1:5174/medishield-ca.crt on the phone, but
+only if its SHA-256 fingerprint is the same as this one. Remove it after the demonstration.
+  $(openssl x509 -in "$SECRETS/phone-ca.pem" -noout -fingerprint -sha256 | cut -d= -f2)
+Labels made from now on open this address. Labels made earlier name another one: read them with the
+scanner of the page.
+If the phone does not reach the page: is $1 the address of this computer in that network
+(on Windows: ipconfig)? Is the phone in the same network? Does the firewall let port 5174 in?
+To close port 5174 again: bash app.sh up
+EOF
+}
+
+# up [--no-build] [--phone ADDRESS]
 up() {
-  local org files=()
+  local org files=() build=yes phone=""
+  while (($#)); do
+    case "$1" in
+      --no-build) build="" ;;
+      --phone)
+        [[ $# -ge 2 && -z $phone ]] || usage
+        phone="$2"
+        private_address "$phone" ||
+          fail "\"$phone\" is not a private IPv4 address. Give the one that this computer has in the phone's network, such as 192.168.1.20. Nothing was changed."
+        shift
+        ;;
+      *) usage ;;
+    esac
+    shift
+  done
   # Two at once could each make a label key, and the ledger would keep the one whose file the other
   # has replaced. The lock is on this file and ends with this process.
   command -v flock >/dev/null || fail "flock is missing. Run: sudo apt install util-linux"
   exec 9<"$ROOT/app.sh"
   flock -n 9 || fail "Another \"app.sh up\" is running. Wait until it has ended."
   check_docker
+  if [[ -n $phone ]]; then
+    # Read by compose.yaml: starts web-phone too, and new labels open its address.
+    export COMPOSE_PROFILES=phone VERIFY_URL="https://$phone:5174/verify"
+    # On every way out before the end, a signal included.
+    trap warn_open_port EXIT
+  else
+    export COMPOSE_PROFILES=""
+    # First, so that the port is closed even if something below goes wrong.
+    close_phone_port || fail "The way in for phones (port 5174) could not be closed. It may still be open."
+  fi
   check_fabric
   command -v openssl >/dev/null || fail "openssl is missing. Run: sudo apt install openssl"
   check_lost_files
@@ -214,6 +328,7 @@ up() {
   create_key_pair label
   create_passwords_and_pepper
   create_web_certificate
+  [[ -z $phone ]] || create_phone_certificate "$phone"
 
   # A change in any of these replaces the gateways (see compose.yaml). A private key changes
   # only together with its certificate or its public key, so it is not read here.
@@ -229,12 +344,17 @@ up() {
   # And for the web server.
   WEB_KEYS_HASH=$(sha256sum <"$SECRETS/web-cert.pem" | cut -d' ' -f1)
   export KEYS_HASH API_KEYS_HASH WEB_KEYS_HASH
+  # And for the one for phones.
+  if [[ -n $phone ]]; then
+    PHONE_KEYS_HASH=$(cat "$SECRETS/phone-cert.pem" "$SECRETS/phone-ca.pem" | sha256sum | cut -d' ' -f1)
+    export PHONE_KEYS_HASH
+  fi
 
-  if [[ ${1-} == --no-build ]]; then
+  if [[ -z $build ]]; then
     check_images
   else
     app_compose build ||
-      fail "The images could not be built. Without internet, start the images you have: bash app.sh up --no-build"
+      fail "The images could not be built. Without internet, start the images you have: bash app.sh up --no-build${phone:+ --phone $phone}"
   fi
   start_db || failed
   # A container of its own, removed afterwards; its output comes here.
@@ -244,7 +364,12 @@ up() {
   # Through the manufacturer's gateway, so it must run.
   run_in_api app.label_key ||
     fail "The application is running, but no labels can be made (see the line above)."
-  echo "The application is at https://localhost:5173"
+  if [[ -n $phone ]]; then
+    print_phone_help "$phone"
+    trap - EXIT
+  else
+    echo "The application is at https://localhost:5173"
+  fi
 }
 
 # run_in_api MODULE : runs it in the API container. What "exec" prints goes to this terminal
@@ -306,7 +431,7 @@ down() {
   check_docker
   # Removes the containers and the networks of the application. The keys, the database and
   # the Fabric network stay.
-  app_compose --profile test --profile tools down --remove-orphans
+  app_compose --profile test --profile tools --profile phone down --remove-orphans
 }
 
 clean() {
@@ -318,18 +443,20 @@ clean() {
   echo "The Fabric network with its ledger, and the files in secrets/, are kept."
   read -r -p "Type yes to continue: " answer || true
   [[ $answer == yes ]] || fail "Nothing was deleted."
-  app_compose --profile test --profile tools down --volumes --remove-orphans
+  app_compose --profile test --profile tools --profile phone down --volumes --remove-orphans
 }
 
 usage() {
-  echo "usage: app.sh up [--no-build]|seed|reconcile|test|test-ui|down|clean" >&2
+  echo "usage: app.sh up [--no-build] [--phone ADDRESS]|seed|reconcile|test|test-ui|down|clean" >&2
+  echo "  --phone ADDRESS  also opens the check of a pack to phones on the same network. ADDRESS is this" >&2
+  echo "                   computer's own there, such as 192.168.1.20. A plain \"up\" closes it again." >&2
   exit 2
 }
 
 case "${1-}" in
   up)
-    [[ $# == 1 || ($# == 2 && $2 == --no-build) ]] || usage
-    up "${2-}"
+    shift
+    up "$@"
     ;;
   seed | reconcile | down | clean) "$1" ;;
   test) run_tests ;;

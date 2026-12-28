@@ -264,6 +264,19 @@ def test_reconcile_records_a_sale_that_the_ledger_holds(shop, found):
     assert sale_rows(shop) == before and state(shop) == ("SOLD", False)
 
 
+def test_reconcile_credits_a_sale_even_if_an_earlier_one_is_in_doubt(shop):
+    """Whichever it is, the same pharmacy sold the pack: nobody else can. Left unsettled, the
+    pack would stay locked and its buyer could not check it."""
+    shop.ledger.answer = LOST
+    sell(shop)
+    assert shop.reconcile(on_ledger("AT_PHARMACY")) == 0
+    shop.ledger.answer = LOST
+    sell(shop)
+    assert shop.reconcile(on_ledger("SOLD")) == 0
+    assert [row.status for row in transactions(shop)] == ["FAILED", "COMMITTED"]
+    assert state(shop) == ("SOLD", False)
+
+
 def test_reconcile_drops_a_sale_that_the_ledger_does_not_hold(shop):
     shop.ledger.answer = LOST
     sell(shop)

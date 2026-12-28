@@ -107,12 +107,12 @@ def create_token(
     return token, csrf
 
 
-def create_gateway_token(user_id: str, msp_id: str, role: str) -> str:
-    """For one call to the gateway of "msp_id", made just before it. "user_id" is the user who
-    asked, or a name such as "service:reconcile" when no user is signed in."""
+def create_gateway_token(subject: str, msp_id: str, role: str) -> str:
+    """For one call to the gateway of "msp_id", made just before it. "subject" is the ID of the
+    user who asked, or a name such as "service:reconcile" when no user is signed in."""
     return sign_token(
         GATEWAY_AUDIENCE, GATEWAY_LIFETIME,
-        sub=user_id, org=msp_id, role=role, jti=str(uuid.uuid4()),
+        sub=subject, org=msp_id, role=role, jti=str(uuid.uuid4()),
     )  # fmt: skip
 
 

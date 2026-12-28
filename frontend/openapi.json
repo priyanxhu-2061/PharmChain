@@ -119,6 +119,85 @@
         "title": "BatchOut",
         "type": "object"
       },
+      "CheckOut": {
+        "description": "The answer to a check. Whether a pack is sold or used is told only after the right scratch\ncode: who copies QR codes could otherwise find out which packs are worth copying.",
+        "properties": {
+          "checkedAt": {
+            "format": "date-time",
+            "title": "Checkedat",
+            "type": "string"
+          },
+          "expired": {
+            "title": "Expired",
+            "type": "boolean"
+          },
+          "firstUsedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Firstusedat"
+          },
+          "pack": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PackOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recallRequested": {
+            "title": "Recallrequested",
+            "type": "boolean"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          },
+          "result": {
+            "enum": [
+              "NOT_REGISTERED",
+              "RECORD_MISMATCH",
+              "RECALLED",
+              "READY",
+              "TRY_LATER",
+              "WRONG_CODE",
+              "NO_SALE",
+              "ALREADY_CHECKED",
+              "ALREADY_USED",
+              "WAITING",
+              "PASSED"
+            ],
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result",
+          "pack",
+          "expired",
+          "recallRequested",
+          "reference",
+          "checkedAt",
+          "firstUsedAt"
+        ],
+        "title": "CheckOut",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -205,6 +284,29 @@
           "entries"
         ],
         "title": "HistoryOut",
+        "type": "object"
+      },
+      "LabelMaker": {
+        "properties": {
+          "labelPublicKey": {
+            "title": "Labelpublickey",
+            "type": "string"
+          },
+          "mspId": {
+            "title": "Mspid",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mspId",
+          "name",
+          "labelPublicKey"
+        ],
+        "title": "LabelMaker",
         "type": "object"
       },
       "LabelOut": {
@@ -341,6 +443,37 @@
         "title": "MedicineOut",
         "type": "object"
       },
+      "OfflineBundle": {
+        "description": "What a phone keeps, to check a label when it has no connection.",
+        "properties": {
+          "generatedAt": {
+            "format": "date-time",
+            "title": "Generatedat",
+            "type": "string"
+          },
+          "manufacturers": {
+            "items": {
+              "$ref": "#/components/schemas/LabelMaker"
+            },
+            "title": "Manufacturers",
+            "type": "array"
+          },
+          "recalledBatches": {
+            "items": {
+              "$ref": "#/components/schemas/RecalledBatch"
+            },
+            "title": "Recalledbatches",
+            "type": "array"
+          }
+        },
+        "required": [
+          "generatedAt",
+          "manufacturers",
+          "recalledBatches"
+        ],
+        "title": "OfflineBundle",
+        "type": "object"
+      },
       "OrganisationOut": {
         "properties": {
           "id": {
@@ -380,6 +513,57 @@
           "ledgerStatus"
         ],
         "title": "OrganisationOut",
+        "type": "object"
+      },
+      "PackOut": {
+        "description": "Our record of the pack, once it is known to be the one on the ledger.",
+        "properties": {
+          "batchNo": {
+            "title": "Batchno",
+            "type": "string"
+          },
+          "brandName": {
+            "title": "Brandname",
+            "type": "string"
+          },
+          "dosageForm": {
+            "title": "Dosageform",
+            "type": "string"
+          },
+          "expiryDate": {
+            "format": "date",
+            "title": "Expirydate",
+            "type": "string"
+          },
+          "genericName": {
+            "title": "Genericname",
+            "type": "string"
+          },
+          "manufactureDate": {
+            "format": "date",
+            "title": "Manufacturedate",
+            "type": "string"
+          },
+          "manufacturer": {
+            "title": "Manufacturer",
+            "type": "string"
+          },
+          "strength": {
+            "title": "Strength",
+            "type": "string"
+          }
+        },
+        "required": [
+          "brandName",
+          "genericName",
+          "strength",
+          "dosageForm",
+          "batchNo",
+          "manufactureDate",
+          "expiryDate",
+          "manufacturer"
+        ],
+        "title": "PackOut",
         "type": "object"
       },
       "Reason": {
@@ -555,6 +739,56 @@
         "title": "RecallOut",
         "type": "object"
       },
+      "RecalledBatch": {
+        "description": "A batch as its labels name it.",
+        "properties": {
+          "batchNo": {
+            "title": "Batchno",
+            "type": "string"
+          },
+          "medicineCode": {
+            "title": "Medicinecode",
+            "type": "string"
+          },
+          "mspId": {
+            "title": "Mspid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mspId",
+          "medicineCode",
+          "batchNo"
+        ],
+        "title": "RecalledBatch",
+        "type": "object"
+      },
+      "RedeemRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "device": {
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "title": "Device",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 1000,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "device",
+          "code"
+        ],
+        "title": "RedeemRequest",
+        "type": "object"
+      },
       "SaleChangeOut": {
         "description": "The answer to a write.",
         "properties": {
@@ -639,6 +873,27 @@
           "pending"
         ],
         "title": "SaleOut",
+        "type": "object"
+      },
+      "ScanRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "title": "Device",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 1000,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "device"
+        ],
+        "title": "ScanRequest",
         "type": "object"
       },
       "SessionOut": {
@@ -3783,6 +4038,112 @@
           }
         },
         "summary": "Change User"
+      }
+    },
+    "/api/v1/verify/offline-bundle": {
+      "get": {
+        "operationId": "offline_bundle_api_v1_verify_offline_bundle_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfflineBundle"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Offline Bundle"
+      }
+    },
+    "/api/v1/verify/redeem": {
+      "post": {
+        "operationId": "redeem_api_v1_verify_redeem_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RedeemRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Redeem"
+      }
+    },
+    "/api/v1/verify/scan": {
+      "post": {
+        "operationId": "scan_api_v1_verify_scan_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Scan"
       }
     }
   }

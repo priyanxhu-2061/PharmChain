@@ -4,7 +4,12 @@
 !package.json
 !package-lock.json
 !index.html
+!verify.html
 !tsconfig.json
 !vite.config.ts
+!phone-files.mjs
 !nginx.conf
+!nginx-phone.conf
+!nginx-shared.conf
 !src
+!public

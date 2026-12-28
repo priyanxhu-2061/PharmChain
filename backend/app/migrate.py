@@ -49,6 +49,10 @@ GRANTS = {
     # DELETE: a request that the ledger refused is removed. UPDATE: only the decision, never
     # the batch or what was asked.
     "recalls": "SELECT, INSERT, DELETE, UPDATE (status, decided_at, decision_reason)",
+    # DELETE: a redemption that the ledger refused is removed. It is never changed.
+    "redemptions": "SELECT, INSERT, DELETE",
+    # Checks are added and read, never changed or removed.
+    "scan_records": "SELECT, INSERT",
 }
 
 

@@ -7,20 +7,30 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 
+import jwt
 import pytest
 from conftest import browser, log_in, make_user, refusal
 from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from test_batches import BATCHES, MAKER, body, key, make_medicine
-from test_reconcile import on_ledger
+from test_reconcile import add_sold_unit, on_ledger, redeem
 
 from app import reconcile
 from app.core.errors import ApiError
-from app.models import AuditLog, Base, BlockchainTransaction, MedicineBatch
+from app.models import (
+    AuditLog,
+    Base,
+    BlockchainTransaction,
+    MedicineBatch,
+    MedicineUnit,
+    Organisation,
+    Redemption,
+    ScanRecord,
+)
 from app.services import ledger as service
 from app.services.effects import EFFECTS, REGISTER_BATCH, Effect
-from app.services.users import CurrentUser
+from app.services.users import CurrentUser, service_actor
 
 LOST = refusal(504, "COMMIT_UNKNOWN", txId="tx-lost")
 
@@ -33,11 +43,11 @@ def system(live):
     medicine_id = make_medicine(db, user.organisation_id).id
     # The ledger is looked at by the regulator too.
     make_user(db, "clerk@regulator.medishield.example", "RegulatorMSP", "REGULATOR")
-    client = browser(app)
-    log_in(client, MAKER)
+    signed_in = browser(app)
+    log_in(signed_in, MAKER)
 
     class System:
-        ledger, session = fake, db
+        ledger, session, client = fake, db, signed_in
         actor = CurrentUser(
             id=user.id,
             organisation_id=user.organisation_id,
@@ -49,7 +59,24 @@ def system(live):
         )
 
         def register(self, headers=None, batch_no="B-1"):
-            return client.post(BATCHES, json=body(medicine_id, batch_no), headers=headers or key())
+            return signed_in.post(
+                BATCHES, json=body(medicine_id, batch_no), headers=headers or key()
+            )
+
+        def packs(self) -> list[uuid.UUID]:
+            """Two sold packs, PACK1 and PACK2."""
+            return [add_sold_unit(db, medicine_id, user, code) for code in ("PACK1", "PACK2")]
+
+        def pack(self, unit_id) -> tuple[str, bool]:
+            """Its status here, and whether it is locked."""
+            db.rollback()
+            db.expire_all()
+            unit = db.get(MedicineUnit, unit_id)
+            return unit.status_cache, unit.pending_tx_id is not None
+
+        def redemptions(self) -> dict:
+            db.rollback()
+            return dict(db.execute(select(Redemption.id, Redemption.unit_id)).all())
 
         def batches(self, count: int) -> list[uuid.UUID]:
             """Committed batches, in ID order. The last ID is stored first."""
@@ -318,6 +345,99 @@ def test_a_function_without_an_effect_is_not_settled(system):
         service.settle(session, row_id, "Unknown", "COMMITTED")
     (row,) = system.rows()
     assert (row.id, row.status) == (row_id, "PENDING")
+
+
+# --- The one use of a scratch code ---
+
+
+@pytest.mark.parametrize(
+    "answer, status, pack, kept",
+    [
+        (None, "COMMITTED", ("REDEEMED", False), True),
+        (refusal(409, "RECALLED"), "FAILED", ("SOLD", False), False),
+        (LOST, "PENDING", ("SOLD", True), True),
+    ],
+)
+def test_a_redemption_follows_its_outcome(system, answer, status, pack, kept):
+    unit_id, other_id = system.packs()
+    engine, gateway = system.session.get_bind(), system.ledger.client()
+    # Another pack's redemption is never touched.
+    with Session(engine) as session:
+        redeem(session, gateway, other_id, "PACK2")
+    (other,) = system.redemptions()
+    system.ledger.answer = answer or system.ledger.succeed
+    with Session(engine) as session:
+        if status == "FAILED":
+            with pytest.raises(ApiError):
+                redeem(session, gateway, unit_id)
+        else:
+            assert redeem(session, gateway, unit_id).status == status
+    (row,) = [each for each in system.rows() if each.entity_id == "PACK1"]
+    assert row.status == status
+    assert system.pack(unit_id) == pack and system.pack(other_id) == ("REDEEMED", False)
+    assert system.redemptions() == {other: other_id} | ({row.id: unit_id} if kept else {})
+
+
+def test_a_write_that_no_user_asked_for_names_the_service(system):
+    unit_id, _ = system.packs()
+    with Session(system.session.get_bind()) as session:
+        actor = service_actor(session)
+        redeem(session, system.ledger.client(), unit_id)
+    regulator = system.session.scalar(
+        select(Organisation.id).where(Organisation.msp_id == "RegulatorMSP")
+    )
+    assert (actor.id, actor.organisation_id, actor.is_admin) == (None, regulator, False)
+    (call,) = system.ledger.calls
+    claims = jwt.decode(call.token, options={"verify_signature": False})
+    assert (call.msp_id, claims["org"], claims["role"], claims["sub"]) == (
+        "RegulatorMSP", "RegulatorMSP", "REGULATOR", "service:verify",
+    )  # fmt: skip
+    entry = system.session.scalars(select(AuditLog).where(AuditLog.action == "unit.redeem")).one()
+    assert (entry.user_id, entry.entity_type, entry.entity_id) == (None, "medicine_unit", "PACK1")
+
+
+def scanned_then_refused(engine, fake):
+    """An "answer" that refuses units whose first label was scanned before the outcome."""
+
+    def answer(call):
+        if call.operation != "RegisterMedicineUnits":
+            return fake.succeed(call)
+        with Session(engine) as session:
+            unit = session.scalars(
+                select(MedicineUnit).where(
+                    MedicineUnit.unit_code == call.args["unitsJson"][0]["unitId"]
+                )
+            ).one()
+            session.add(
+                ScanRecord(
+                    unit_id=unit.id, submitted_code=unit.unit_code, stage="SCAN",
+                    code_result="NONE", result="NOT_REGISTERED", reference="WXYZ6789",
+                )
+            )  # fmt: skip
+            session.commit()
+        return refusal(409, "RECALLED")(call)
+
+    return answer
+
+
+def test_a_scan_does_not_keep_units_that_the_ledger_refused(system):
+    """Their labels may have been scanned before the outcome was known."""
+    (batch_id,) = system.batches(1)
+    row = BlockchainTransaction(
+        function_name="RegisterMedicineBatch", entity_type="medicine_batch",
+        entity_id=str(batch_id), idempotency_key=uuid.uuid4(), request_hash="0" * 64,
+        status="COMMITTED",
+    )  # fmt: skip
+    system.session.add(row)
+    system.session.commit()
+
+    system.ledger.answer = scanned_then_refused(system.session.get_bind(), system.ledger)
+    response = system.client.post(f"{BATCHES}/{batch_id}/units", json={"count": 1}, headers=key())
+    assert (response.status_code, response.json()["code"]) == (409, "RECALLED")
+    system.session.rollback()
+    assert system.session.scalars(select(MedicineUnit)).all() == []
+    scan = system.session.scalars(select(ScanRecord)).one()
+    assert scan.unit_id is None and scan.submitted_code
 
 
 # --- The lock ---

@@ -1,10 +1,10 @@
 // Packs at the places where a test needs them, made through the API: the way there is the subject of
 // path.spec.ts.
 import type { Page } from '@playwright/test';
-import { newName } from './steps';
+import { type Label, newName } from './steps';
 
 // Sends one request with the session of this page. "wanted": the one field of the answer that is
-// needed. The rest, such as the scratch codes of new packs, never leaves the browser.
+// needed. The rest never leaves the browser.
 async function send<T>(page: Page, path: string, body: unknown, wanted: string): Promise<T> {
     const { status, value } = await page.evaluate(async ({ path, body, wanted }) => {
         const { csrfToken } = await (await fetch('/api/v1/auth/me')).json();
@@ -22,12 +22,23 @@ async function send<T>(page: Page, path: string, body: unknown, wanted: string):
     return value;
 }
 
-export async function makeBatch(maker: Page, count: number) {
+async function register(maker: Page) {
     const name = newName();
     const medicineId = await send<string>(maker, '/medicines', { code: name, brandName: `Example ${name}`, genericName: 'paracetamol', strength: '500 mg', dosageForm: 'tablet' }, 'id');
     const batchId = await send<string>(maker, '/batches', { medicineId, batchNo: name, manufactureDate: '2026-01-01', expiryDate: '2099-12-12' }, 'id');
-    const packs = await send<string[]>(maker, `/batches/${batchId}/units`, { count }, 'unitCodes');
-    return { name, batchId, packs };
+    return { name, batchId };
+}
+
+export async function makeBatch(maker: Page, count: number) {
+    const batch = await register(maker);
+    return { ...batch, packs: await send<string[]>(maker, `/batches/${batch.batchId}/units`, { count }, 'unitCodes') };
+}
+
+// The same with the labels, for a test that uses a scratch code. From here on no error may quote them:
+// see quietly().
+export async function makeLabels(maker: Page, count: number) {
+    const batch = await register(maker);
+    return { ...batch, labels: await send<Label[]>(maker, `/batches/${batch.batchId}/units`, { count }, 'labels') };
 }
 
 // Makes a shipment that nobody has answered yet.
@@ -38,6 +49,10 @@ export async function handOver(sender: Page, receiver: Page, toMsp: string, unit
     await send(receiver, `/shipments/${id}/accept`, undefined, 'id');
     return id;
 }
+
+export const sell = (seller: Page, unitCode: string) => send<string>(seller, '/sales', { unitCode }, 'id');
+export const askForRecall = (page: Page, batchId: string) => send<string>(page, '/recalls', { batchId, reason: 'A test of the pages' }, 'id');
+export const approveRecall = (regulator: Page, id: string) => send<string>(regulator, `/recalls/${id}/approve`, undefined, 'id');
 
 // The next two change what a page reads, not the server. So the windows that need such rows can be seen
 // on every installation, and nobody is suspended.
@@ -57,5 +72,3 @@ export const inventUsers = (page: Page) => change(page, '/users', rows => [...ro
 ]);
 export const inventSuspendedPharmacy = (page: Page) => change(page, '/organisations', rows =>
     rows.map(row => row.role === 'PHARMACY' ? { ...row, ledgerStatus: 'SUSPENDED' } : row));
-
-export const askForRecall = (page: Page, batchId: string) => send<string>(page, '/recalls', { batchId, reason: 'A test of the pages' }, 'id');

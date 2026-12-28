@@ -318,7 +318,13 @@ def test_every_route_refuses_a_gateway_token(app, client, admin):
     token = security.create_gateway_token(str(admin.id), "ManufacturerMSP", "MANUFACTURER")
     client.cookies.set(COOKIE, token)
     client.headers["X-CSRF-Token"] = "anything"
-    public = {("get", "/api/v1/health"), ("post", LOGIN)}
+    public = {
+        ("get", "/api/v1/health"),
+        ("post", LOGIN),
+        ("get", "/api/v1/verify/offline-bundle"),
+        ("post", "/api/v1/verify/redeem"),
+        ("post", "/api/v1/verify/scan"),
+    }
     routes = [
         (method, path)
         for path, methods in app.openapi()["paths"].items()

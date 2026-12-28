@@ -5,8 +5,9 @@ Design: `docs/superpowers/specs/2026-12-23-medishield-design.md`.
 
 | | |
 |---|---|
-| **Implemented** | The Fabric network and contract (Phase 2). Four gateways, the HTTP API with login and users, PostgreSQL, organisation approval and suspension, medicines and batches (Phase 3). The services that follow a pack (Phase 4a): units with signed labels and scratch codes, shipments that are accepted, rejected or cancelled, sales, recalls, stock, and the ledger history of a unit. The web application (Phase 4b): pages for the four organisations, printable label sheets, and browser tests. |
-| **Proposed, not implemented** | Consumer checks and redemption (Phase 5, next), clone detection (Phase 6) and its evaluation (Phase 7). A QR code on a label already opens a page, which says that checking is not available yet. |
+| **Implemented** | The Fabric network and contract (Phase 2). Four gateways, the HTTP API with login and users, PostgreSQL, organisation approval and suspension, medicines and batches (Phase 3). The services that follow a pack (Phase 4a): units with signed labels and scratch codes, shipments that are accepted, rejected or cancelled, sales, recalls, stock, and the ledger history of a unit. The web application (Phase 4b): pages for the four organisations, printable label sheets, and browser tests. The buyer's check (Phase 5): a page without sign-in that scans a label, takes its scratch code once and shows a result, also for phones on the same network, and a limited check without a connection. |
+| **Built, not tested** | The buyer's check on a real phone and with a printed label. "Test with a real phone" below is the open test of Phase 5. |
+| **Proposed, not implemented** | Clone detection (Phase 6): rules, alerts, an anomaly score and investigations. Its evaluation (Phase 7). The check only reports that a scratch code was used before. |
 | **Future** | Outside the current plan, for example one API and database for each organisation, TLS between all services and more than one orderer. |
 
 What the ledger can show is whether a record still matches what was written,
@@ -14,7 +15,8 @@ and which organisation wrote it. It cannot show that a physical medicine
 is genuine or safe.
 
 **Not yet run on Windows or WSL2.** Everything below was run on Linux only, and the
-pages in Chromium only. No label was printed on a real printer or read with a phone.
+pages in Chromium only. No label was printed on a real printer or read with a phone. Steps for
+Windows, Android and iPhone are written from documentation or from memory, and are marked.
 
 ## The network
 
@@ -102,6 +104,7 @@ network, in their own Compose file, `compose.yaml`. Use `app.sh`, not `docker co
 bash network/network.sh up && bash network/network.sh deploy   # first
 bash app.sh up          # build, create keys and passwords, update the database, start
 bash app.sh up --no-build  # the same with the images already built, without building
+bash app.sh up --phone 192.168.1.20  # also lets phones check packs; with your own address
 bash app.sh seed        # once: the four organisations and their admins
 bash app.sh reconcile   # settle writes whose outcome nobody learned
 bash app.sh test        # backend tests, on a throwaway database
@@ -116,8 +119,8 @@ bash app.sh clean       # delete the containers and the database; asks first
 
 `up` returns when every container is healthy and the ledger has the public key that
 labels are checked with. It creates what is missing in `secrets/` (mode 600, ignored
-by Git) and never replaces what is there, apart from the web server's certificate
-and its key. **Keep a copy of this folder in a safe
+by Git) and never replaces what is there, apart from the certificates of the two web
+servers and their keys. **Keep a copy of this folder in a safe
 place, together with the database:** these files are in no other place, and whoever
 has them can act as the system.
 
@@ -130,19 +133,34 @@ has them can act as the system.
 | `db-app-password` | no | Nothing: `up` makes a new one and gives it to the database |
 | `token-private.pem`, `token-public.pem` | no | Everyone must log in again. If only the private one is lost, delete the public one too |
 | `web-private.pem`, `web-cert.pem` | no | Nothing: `up` makes a new pair, also when under 30 days remain or the two do not match. The browser warns again |
+| `phone-private.pem`, `phone-cert.pem`, `phone-ca.pem` | no | Nothing: `up --phone` makes new ones, also for another address or when under 30 days remain. Phones then need the new authority (see "Check a pack with a phone") |
 
 `up` builds the images first, and a build may need the internet. Where there is
 none, for example at a demonstration venue, run a normal `bash app.sh up` with
-internet beforehand, then start with `bash app.sh up --no-build`. It builds and
+internet beforehand, then start with `bash app.sh up --no-build`. For phones add
+`--phone <address>` there too: without it, port 5174 is closed. `--no-build` builds and
 downloads nothing, and fails with the name of any image that is missing. It starts
 the images as they are, so later changes to the code are not in them. It has not
 been tried on a computer that was disconnected.
 
+**Going back to a version without the buyer's check.** That version cannot start with the newer
+database. **The second command deletes the records of all checks and of who used which code, and
+nothing brings them back.** The ledger still knows the used packs, so after a later update their
+buyers read "Code already used", also on the device that used the code. Run this in Ubuntu while the
+project folder still has this version. Then check out the older one and run `bash app.sh up`:
+
+```bash
+bash app.sh up   # closes port 5174, which the older version does not know
+APP_UID=$(id -u) APP_GID=$(id -g) docker compose run --rm migrate alembic downgrade 0006
+```
+
 `test/app.test.sh` stops the manufacturer's gateway for a short time, and suspends
-the distributor and approves it again. It leaves behind four deactivated users and one
-medicine in the database, and in the database and on the ledger four batches with nine
-units, their shipments, two sales, one rejected recall and one approved one. It approves
-a recall of its own batch only. Run nothing else beside it.
+the distributor and approves it again. It opens port 5174 to the network for about half a
+minute, with a certificate of its own, and then puts your `phone-*` files back. It leaves
+behind four deactivated users and one medicine in the database, and in the database and on
+the ledger four batches with ten units, their shipments, sales and checks, one rejected recall
+and one approved one. It approves a recall of its own batch only. Run nothing else beside it,
+and do not run it while phones are using port 5174.
 
 On a network that inspects HTTPS, the image build cannot verify the download
 servers. Give it that network's certificate file, without turning verification
@@ -227,6 +245,8 @@ Add only `web-cert.pem`, and never copy a file with `private` in its name out of
 | Organisations | names and status | names and status | names and status | also approves and suspends |
 | Users (admins only) | its own | its own | its own | its own |
 
+Everyone, without signing in: `/verify`, the check of a pack.
+
 The pages only hide what a role may not do. The API and the contract refuse it.
 
 **"Waiting for ledger"** means that the outcome of a change is not known yet. It is neither
@@ -257,12 +277,14 @@ organisation that each step names, for example each in its own browser profile.
 7. Pack history: the same code. It shows six steps, from Registered to Sold, and "Our
    record of this pack matches the ledger". If you show the sold pack again on the Sales
    page, there is no button to sell it.
-8. **Regulator.** Recalls > "Ask for a recall". Search for the batch number, choose the
+8. **Buyer.** Check the sold pack with its scratch code (see "Check a pack"). Its history then
+   has a seventh step, Redeemed.
+9. **Regulator.** Recalls > "Ask for a recall". Search for the batch number, choose the
    batch and give a reason. Open the recall, "Approve recall", and type the batch number to
    confirm. **An approved recall cannot be taken back**, so do this only with a batch made
    for it.
-9. **Pharmacy.** The packs that are left say "Recalled" in the stock and have no "Sell"
-   any more. The ledger refuses to sell them.
+10. **Pharmacy.** The packs that are left say "Recalled" in the stock and have no "Sell"
+    any more. The ledger refuses to sell them.
 
 The same path with `curl` is at the end of this file.
 
@@ -285,13 +307,166 @@ The same path with `curl` is at the end of this file.
 
 What was measured, in a PDF made by Chromium and turned into pictures: the QR code is 34 mm
 wide with its white border, 100 labels fill 10 pages, and every code could be read back at
-300 dpi. Paper from a real printer and the camera of a phone were not tested.
+300 dpi. The page of the check read a picture of 200 dpi through a simulated camera. Paper from a
+real printer and the camera of a phone were not tested.
+
+### Check a pack
+
+The buyer's check needs no account. Try it on this computer with a pack that the pharmacy has
+sold:
+
+1. Open `https://localhost:5173/verify` and press "Scan QR code". Allow the camera, and hold the
+   printed label in front of it. Without a camera, open the pack's `qrText` as an address (see
+   "The API with curl"); the pages show it only as a picture.
+2. Compare the medicine, batch and expiry date with the pack, and type the scratch code. Capitals
+   and the hyphen do not matter.
+3. Read the result.
+
+| Result | Meaning | What to do |
+|---|---|---|
+| Registered pack: checks passed | The label and our record agree with the ledger, the sale is recorded, and the code was not used before. It is used now | - |
+| You already checked this pack | The same browser used the code before | - |
+| Code already used: possible copy | The code was used on another device or in another browser. **This is not proof of a copy** | Do not use it until the pharmacy has checked |
+| No sale recorded | The code is right, but the pharmacy has not recorded the sale. The code is not used up | Ask the pharmacy to record it, then "Check again" |
+| Scratch code does not match | A slip, or the code of another pack | Compare each letter |
+| Too many wrong codes | Ten wrong codes for this pack within an hour, from anyone | Wait one hour |
+| Recalled: do not use | The regulator has approved a recall of the batch | Return it to the pharmacy |
+| Record does not match | Our record and the ledger, or the label, disagree | Do not use it until it has been checked |
+| Not registered | No manufacturer known here signed this label, or the pack is unknown | Do not use it. Ask the pharmacy |
+| Not confirmed yet | The outcome is not known: neither a pass nor a failure | Keep the page open and press "Ask again" after a few minutes |
+
+"Expired", or "A recall of this batch is being examined", stands beside any of these, and above a
+result that is otherwise good. **Every result is about the label. None can show what is inside the
+pack.**
+
+The browser keeps one random secret, by which the server knows this device again; the server
+stores only its hash. The scratch code is stored nowhere. The same person counts as a new device,
+and reads "Code already used" for a pack that they have checked before:
+
+- in another browser, or after the browser's data were deleted;
+- in a private window, whose secret goes when the window is closed;
+- when the address of the page is another one: the computer's address has changed, or the pack was
+  checked at `localhost` and now at port 5174.
+
+**Without a connection** the page still opens after one earlier visit, and says "Limited check, not
+current". It compares the manufacturer's signature, the expiry date and a list of recalled
+batches from the last visit. It does not ask for the scratch code, and it cannot notice a copy or
+say whether a pack was sold or used. This works only where the browser **trusts** the certificate:
+with an accepted warning Chromium does not store the page.
+
+### Check a pack with a phone
+
+`up --phone` starts a second web server on port 5174. It has the check and nothing else; the staff
+pages stay on this computer. Computer and phone must be in the same network, and anyone else in it
+can open the check too.
+
+```bash
+bash app.sh up --phone 192.168.1.20   # the address of this computer in that network
+```
+
+It ends with the address for the phone, `https://<address>:5174/verify`, and a fingerprint.
+**Labels made from now on open that address. Labels made earlier name another one**, such as
+`localhost`, which a phone's camera app cannot open: read those with "Scan QR code" on the page.
+A plain `bash app.sh up` closes the port, and new labels name `localhost` again; so does
+`up --no-build` without `--phone`. If the computer gets another address, run `up --phone` with the
+new one. Every phone is then a new device (see "Check a pack").
+
+The phone's browser warns, because nobody knows the certificate. There are two ways on:
+
+- **Accept the warning.** Enough for the full check. Do this only for this address and in a
+  network that you trust.
+- **Install the authority** that signed the certificate, `phone-ca.pem`. Only then is there no
+  warning, and only then can the check without a connection work. Its key was never in a file and
+  is gone, so nobody can make another certificate with it. Still, **remove it after the
+  demonstration**.
+
+To install it, open `https://<address>:5174/medishield-ca.crt` on the phone. The warning comes
+once more, so somebody in between could have changed the file: **compare the SHA-256 fingerprint**
+on the phone, all of it, with the one from Ubuntu. If they differ, or the phone does not show one,
+remove it. Android may ask you to set a screen lock first*.
+
+```bash
+openssl x509 -in secrets/phone-ca.pem -noout -subject -enddate -fingerprint -sha256
+```
+
+These steps were **not tried on a phone**. Names differ between versions and makers. The main
+paths follow the help pages of [Google](https://support.google.com/pixelphone/answer/2844832) and
+Apple ([profiles](https://support.apple.com/102400), [trust](https://support.apple.com/102390)), as
+a web search quoted them on 27 December 2026; what is marked * is from memory.
+
+| | Android (Pixel) | iPhone |
+|---|---|---|
+| Install | Settings > Security & privacy > More security settings > Encryption & credentials > Install a certificate > CA certificate*, and choose the downloaded file* | Open the address in Safari* and allow the download*. Within 8 minutes: Settings > the entry for the profile > Install |
+| Compare | Encryption & credentials > Trusted credentials > User* > MediShield* | While installing: More Details* > the certificate*, **before** the next step |
+| Trust | nothing more | Settings > General > About > Certificate Trust Settings: switch it on |
+| Remove | Encryption & credentials > User credentials, or Trusted credentials > User > the certificate > Remove | Settings > General > VPN & Device Management* > the profile > Remove Profile* |
+
+Chrome on Android uses such a certificate*. Firefox has its own list and may go on warning*.
+
+### Test with a real phone
+
+Phase 5 is complete only after this test. Tick each line, and write down what was different.
+Do it at home or in another network that you trust, and finish it on one address: after a change of
+address every phone is a new device. You need a printer and one phone, better two.
+
+Prepare:
+
+- [ ] In **Ubuntu**: `bash network/network.sh up`, then `bash app.sh up`. Sign in on this computer.
+- [ ] In **PowerShell**: `ipconfig`. Under the Wi-Fi adapter, note the "IPv4 Address", such as
+  `192.168.1.20`. Not the one under "vEthernet (WSL)".
+- [ ] In **Ubuntu**, with your address: `bash app.sh up --phone 192.168.1.20`. Keep the
+  fingerprint that it prints.
+- [ ] On **this computer**, open `https://192.168.1.20:5174/verify` and accept the warning. "Check a
+  medicine pack" appears. If not, the firewall is not the cause: check the address, and what `up`
+  printed.
+- [ ] Phone in the same Wi-Fi, mobile data off. Use the browser that the phone's camera app opens. Open
+  the same address and accept the warning. The same page appears. If only the phone fails, see "The
+  phone does not reach the page" under "Likely errors".
+- [ ] Make a **new** batch with two packs (see "One pack on screen"). Labels made before name
+  `localhost`.
+- [ ] Print the sheet at 100 %. The QR code is 34 mm wide on paper. Write 1 and 2 on the two labels.
+- [ ] Ship both packs to the pharmacy. Sell pack 1, not pack 2.
+
+Check:
+
+- [ ] First phone, pack 1: scan it with "Scan QR code". The medicine and batch are right.
+- [ ] Type the right code with its last character changed to another letter from A to H: "Scratch code
+  does not match". Do not use 0, 1, I or O. No code has them, so the page does not send such a code.
+- [ ] Type the right code: "Registered pack: checks passed".
+- [ ] Reload and check the pack again: "You already checked this pack".
+- [ ] Pack 1 again, as a second device. The right code gives "Code already used: possible copy", with
+  the time of the first use. Do **one** of these:
+  - **With a second phone:** same Wi-Fi, mobile data off. Scan the label with its **camera app**,
+    which opens the page. Accept the warning.
+  - **With only one phone:** open a private window by hand, type the address of the page and accept the
+    warning if it comes. Use "Scan QR code" there, **not** the camera app: that opens the normal
+    window, which is the first device. Then close the private window and test the camera app on its
+    own: scan pack 1 with it. The page opens, and the right code gives "You already checked this pack".
+- [ ] Pack 2, right code: "No sale recorded". Sell it on the computer, press "Check again":
+  "checks passed".
+- [ ] On the computer, the pack history of pack 1 ends with one step "Redeemed".
+
+Without a connection, if you want to test it:
+
+- [ ] Install the authority, compare the fingerprint, and open the page without a warning. Wait a
+  few seconds, then close it.
+- [ ] Switch on flight mode and open the page again. Scan a label: "Limited check, not current",
+  and no field for a code.
+
+Clean up:
+
+- [ ] Remove the authority from each phone.
+- [ ] In **Ubuntu**: `bash app.sh up`, without `--phone`. The phone no longer reaches the page.
+- [ ] In **PowerShell**: remove the firewall rule, if you made one. If you set the Wi-Fi to private for
+  this test and it was public before, set it back.
+- [ ] Destroy the sheet and any PDF of it.
 
 ### Browser tests
 
 `bash app.sh test-ui` opens the running application in Chromium and follows packs on the
 real ledger: the whole path with the mouse and again with the keyboard alone, the printed
-sheet, a recall, the pages of each role, and every page at 375, 768, 1024 and 1440 px. The
+sheet, a recall, the buyer's check, the pages of each role, and every page at 375, 768, 1024 and
+1440 px. For the check, a simulated camera sees the QR code of the printed sheet. The
 tool axe checks the pages, and the windows of their buttons, for the faults of accessibility
 that it can find by itself. Install once, in
 Ubuntu; the second command asks for your Linux password:
@@ -310,11 +485,13 @@ showing them. Other settings come from the environment:
 | `UI_PASSWORD_REGULATOR` and so on | the password, if it is not to be asked for. Do not type it into a command: it would stay in the shell's history |
 | `CHROMIUM_PATH` | a Chromium that is already on the computer |
 
-- Each test makes its own medicine and batch, named `UI-...`, with packs, shipments, sales
-  and recalls. They **stay** in the database and on the ledger. No organisation is suspended
-  and no user is changed.
-- The tests accept the self-signed certificate. This holds only for the browser that they
+- Most tests make their own medicine and batch, named `UI-...`, with packs, shipments, sales,
+  recalls, checks and used codes. They **stay** in the database and on the ledger. No
+  organisation is suspended and no user is changed.
+- The tests accept the self-signed certificate. This holds only for the browsers that they
   start.
+- The pictures for the simulated camera show QR codes only. They are in a temporary folder that
+  only you can open, and are deleted after each test.
 - They sign in as admins only. That a user who is no admin has no Users page is checked by the
   tests of the pages (`npm test`) and of the API, not here.
 - They record no pictures, video or trace, because these would hold passwords and scratch
@@ -323,12 +500,12 @@ showing them. Other settings come from the environment:
 
 ### The API
 
-The pages use only this API. Every change needs the `X-CSRF-Token` header, and a write to
-the ledger also needs a header `Idempotency-Key`. "The API with curl" at the end of this
-file shows how to use both.
+The pages use only this API. Every change needs the `X-CSRF-Token` header, except under
+`/verify`, and a write to the ledger also needs a header `Idempotency-Key`. "The API with
+curl" at the end of this file shows how to use both.
 
 **Which key to send again.** The API does the work once for each key. This is the one rule, also
-for the messages under "Likely errors":
+for the messages under "Likely errors". Only `/verify/redeem` has a shorter one, below:
 
 | Answer to a write | Next request |
 |---|---|
@@ -356,6 +533,9 @@ for the messages under "Likely errors":
 | `POST /recalls` with `{"batchId": "...", "reason": "1 to 500 characters"}` | the batch's manufacturer; the regulator |
 | `POST /recalls/{id}/approve` (no body); `/reject` with `{"reason": "..."}` | the regulator |
 | `GET /recalls`, `GET /recalls/{id}` | the regulator all; a manufacturer those of its batches; a distributor or pharmacy approved ones |
+| `POST /verify/scan` with `{"label": "...", "device": "..."}` | anyone |
+| `POST /verify/redeem` with `label`, `device` and `code` | anyone |
+| `GET /verify/offline-bundle` | anyone |
 | `GET /health` | anyone |
 
 For the labels that `POST /batches/{id}/units` returns:
@@ -371,8 +551,27 @@ For the labels that `POST /batches/{id}/units` returns:
 - Units whose labels were lost stay registered and in the manufacturer's stock, and
   cannot be labelled later. Make new units.
 - `qrText` is an address with the pack's data and the manufacturer's signature behind
-  the `#`. The page at that address says that checking is not available yet (Phase 5). It
-  sends nothing about the label to the server.
+  the `#`. A browser does not send that part when it opens the address. The page takes it out
+  of the address and sends it to `/verify/scan` in the body of a request.
+
+The three paths under `/verify` belong to the buyer's check. They need no login and no CSRF
+token. `label` is the text behind the `#`, `device` 32 random bytes in Base64url, and
+`/verify/redeem` needs an `Idempotency-Key` too.
+
+- `/verify/scan` answers `READY`, or why the label is refused. It does not say whether the pack is
+  sold or used: that is told only after the right code.
+- `/verify/redeem` checks the label again, then the code, and uses the code on the ledger. Its
+  `result` is one of those under "Check a pack". After 202 with `WAITING`, or no answer at all (also
+  an error answer without a `code`), the outcome is not known: send the same key again. After any
+  other answer a new key is right, because the server knows the device.
+- Each stored check has a `reference` of eight characters. The page asks the buyer to quote it; no
+  page or path of the staff looks one up yet.
+- A label that no manufacturer signed is answered but not stored.
+- `/verify/offline-bundle` has the public label keys and the approved recalls, for the check
+  without a connection.
+- The web server allows each address 5 requests a second to these paths, with 20 more at once, and
+  20 open at a time. A caller who hangs up counts until the API is done. Above that it answers 429
+  `TOO_MANY_REQUESTS`.
 
 A shipment is `OPEN` until it is `ACCEPTED`, `REJECTED` or `CANCELLED`. The
 contract decides who may receive it and whether it may still be answered. The units
@@ -417,7 +616,7 @@ unit has at most one sale. A second one is refused by the contract with 409
 | `IN_TRANSIT` | in an open shipment; still the sender's |
 | `AT_DISTRIBUTOR`, `AT_PHARMACY` | accepted by that organisation |
 | `SOLD` | the pharmacy has recorded its sale |
-| `REDEEMED` | its scratch code was used; no route does this yet |
+| `REDEEMED` | its scratch code was used, once |
 
 `GET /units` answers from the API's copies, so it works while the ledger does not.
 Each row names the owner (`ownerMsp`), since the regulator sees every organisation's.
@@ -458,6 +657,7 @@ PostgreSQL as its `postgres` user.
 | `gateway-<organisation>` (4) | that organisation's TLS CA certificate, gateway certificate and private key; the token's public key. The manufacturer's alone also gets the private key that signs labels | `medishield` (Fabric), `medishield-app` |
 | `api` | the token's private key; the pepper, which no other container gets; the password of the database role `medishield_app`. No Fabric identity and no label key | `medishield-app`, `medishield-web` |
 | `web` | the web server's certificate and private key | `medishield-web` |
+| `web-phone` (only after `up --phone`) | the certificate for phones, its private key and the authority's certificate. The key of the authority does not exist any more. Of the pages, only the buyer's | `medishield-web` |
 | `migrate` (runs during `up`, then removed) | both database passwords | `medishield-app` |
 | `db` | the database volume; the owner's password only on its very first start | `medishield-app` |
 | `db-test` (only for `app.sh test`) | nothing secret: data in memory, no password | its own; port 5433 on `127.0.0.1` |
@@ -466,7 +666,8 @@ The role `medishield_app`, used by the API, `seed` and `reconcile`, reads and
 writes rows. It cannot create, alter or drop tables, and can only add to and read
 the audit log. `medishield-app` has no way in or out of the computer.
 `medishield-web` exists so that ports 8000 (the API) and 5173 (the web server) can
-be published on `127.0.0.1`; the web server reaches the API over it.
+be published on `127.0.0.1`; the web server reaches the API over it. After `up --phone`, port
+5174 is published on every address of this computer, and is the only one that is.
 Address translation and outside name lookups are off there. That stops
 connections to other computers, not every outgoing packet: a packet can still
 leave, with a private address that no reply finds.
@@ -634,7 +835,76 @@ another 138 MiB.
 transaction had reached it, `reconcile` found the packs on the ledger after five minutes and
 the marks went from the page. When it had not, the page said that the labels must not be used.
 
+### The complete path to the buyer (Phase 5)
+
+One run of the exit test on 2026-12-27, on the same kind of machine. As in Phase 4b it did
+**not** start from nothing: the network was running, and the ledger and the database were kept.
+Images and package caches were already there. The gateway, frontend and backend tests ran at the
+same time, so each of them took longer than it would alone. Not measured on Windows, WSL2 or a
+phone.
+
+| Step | Time |
+|---|---|
+| `network.sh up` (already running) | 2 s |
+| gateway `npm ci` and tests (56) | 20 s |
+| frontend `npm ci`, `npm run check` and tests (732) | 43 s |
+| `app.sh test` (1196 backend tests) | 165 s |
+| `app.sh up` (pages and backend built again, the rest cached) | 11 s |
+| `test/app.test.sh` | 240 s |
+| `app.sh test-ui` (17 browser tests, four at a time) | 78 s |
+
+One `docker stats --no-stream` reading at 18:40 UTC, shortly before that run, on a system that had
+been in use for hours and without the server for phones:
+
+| Containers | Memory |
+|---|---|
+| 4 peers | 89 to 93 MiB each |
+| 4 contract services | 32 to 35 MiB each |
+| orderer | 52 MiB |
+| 5 certificate authorities | 7 to 10 MiB each |
+| 4 gateways | 38, 55, 64 and 268 MiB (the regulator's, as in Phase 4b) |
+| API | 79 MiB |
+| web server | 5 MiB |
+| PostgreSQL | 69 MiB |
+| total, 21 containers | about 1170 MiB |
+
+The test database used another 260 MiB.
+
 ## Limitations
+
+The buyer's check:
+
+- **It is about the label and its history.** Nobody can tell from it what is inside a pack.
+- If a copy is checked before the pack it was copied from, the honest buyer reads "Code already
+  used". A copy that nobody checks is not noticed.
+- A forged label can lead to another website that looks the same and shows any result. Compare the
+  address, or open the page yourself and use its scanner. The scanner never opens an address.
+- Whoever has the QR code of a pack can block its codes for an hour with ten wrong ones, and keep it
+  blocked for as long as they send ten more every hour. Guesses sent at the same moment can pass the
+  limit of ten by a few.
+- A device is known only while its browser keeps its data, and only at one address of the page.
+- "Not confirmed yet" can last until `app.sh reconcile` is run. If a use that `reconcile` had
+  recorded as failed is on the ledger after all, that pack gets this answer until somebody corrects
+  the database; no command does.
+- A pass can be wrong if three things come together: a database restored from an old copy, so
+  that it does not know a use; a regulator's peer that is behind; and a lost answer of its gateway.
+- Labels of a suspended manufacturer still count, because its packs may already be sold.
+- The recall list of the check without a connection comes from the database and is as old as the
+  last visit. The expiry date is judged by the later of the phone's clock and the date of the
+  list.
+- The database keeps a record of each check with the hash of the device, but no name, address,
+  place or type of browser. The log of the web server has none of these either, with one exception:
+  its error log can name a phone's address when something other than the check itself fails.
+- **The hash of the device links all packs that were checked in one browser, with the times.**
+- The records of checks grow without an end, and no command clears them. With one genuine label, each
+  address can add about 5 a second.
+- For a check the API acts with the role of the regulator, because the contract lets nobody else
+  record the use of a code. Only our own code limits this to reading and `RedeemUnit`.
+- The limit of 20 open checks is for one address and one of the two servers. While a gateway is slow,
+  several addresses together can still keep the API too busy for the staff.
+- Behind Docker all phones can appear as one address, and then share one limit of requests.
+- The server for phones is open to everyone in the network. Close it when you are done.
+- The page is in English only.
 
 Application:
 
@@ -728,10 +998,11 @@ Application:
 
 Web application:
 
-- The certificate is self-signed. Browsers warn until you trust it. The address works on
-  this computer only, so a phone cannot open it yet (Phase 5).
-- Nothing on a page says that a medicine is genuine. The QR code can be photocopied, and
-  nothing detects copies yet (Phase 6).
+- The certificate is self-signed. Browsers warn until you trust it. The staff pages open on
+  this computer only.
+- Nothing on a page says that a medicine is genuine. The QR code can be photocopied. Apart from
+  the message to the buyer whose code was used before, nothing looks for copies or tells the
+  regulator (Phase 6).
 - Whoever sees the label sheet, or a PDF of it, sees the scratch codes. They are kept only in the
   memory of the open page, but the browser and its extensions can read that.
 - Signing out in one tab does not clear the others. They may still show data, also a label
@@ -785,6 +1056,65 @@ above.
 "Open the application". If it warns again after you trusted the certificate, `up` has made a
 new one. If the address does not open at all, run `bash app.sh up`.
 
+**`... is not a private IPv4 address`** from `up --phone`. Give the address of this computer in
+the phone's network: four numbers that begin with `192.168.`, `10.` or `172.16.` to `172.31.`.
+
+**The phone does not reach the page.** These steps are for Windows and were **not tried there**.
+
+1. Is it the address from `ipconfig`, today? Is the phone in the same Wi-Fi, not in a guest
+   network? Some public networks keep devices apart; then use another one, such as the hotspot of
+   a phone.
+2. Docker Desktop publishes such a port to the local network unless its network settings limit
+   ports to `localhost` ([its documentation](https://docs.docker.com/desktop/features/networking/)).
+3. Windows Firewall may refuse it. In **PowerShell as administrator**, see whether the Wi-Fi is
+   `Private`, and allow the port for private networks:
+
+   ```powershell
+   Get-NetConnectionProfile
+   New-NetFirewallRule -DisplayName "MediShield phone" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 5174 -Profile Private
+   ```
+
+   Set your own Wi-Fi to private in Settings > Network & internet > Wi-Fi, and never a public one.
+   A rule that blocks Docker Desktop wins over this one: look for it under Windows Security >
+   Firewall & network protection > Allow an app through firewall. Afterwards:
+
+   ```powershell
+   Remove-NetFirewallRule -DisplayName "MediShield phone"
+   ```
+
+**The camera app opens `localhost`, or an address that does not answer.** The label was made
+before `up --phone`, or with another address. Open the page yourself and use "Scan QR code".
+
+**The phone warns again** although the authority was installed. A new certificate has a new
+authority, for example after a change of address. Remove the old one and install the new one. On an
+iPhone, the trust has to be switched on separately.
+
+**"The check is busy".** Too many requests at once, or the ledger or the database does not answer.
+Wait a moment. If it stays, run `bash network/network.sh up` and `bash app.sh up`.
+
+**"Not confirmed yet" stays.** Wait five minutes, run `bash app.sh reconcile`, then press "Ask
+again".
+
+**The page of the check stays old or does not open** although the server is right. The service
+worker in that browser may be faulty. On one device, delete the data of the site in the settings of
+the browser. That also deletes the device's secret, so packs already checked there then give "Code
+already used". For all devices, give them a service worker that removes itself: deleting the file is
+not enough. Take the two lines with `startOffline` out of `frontend/src/verify/main.tsx`, put this in
+place of `frontend/src/verify/offline/sw.ts`, and run `bash app.sh up`, with `--phone` if phones
+have it. Each browser gets it at its next visit.
+
+```ts
+/// <reference lib="webworker" />
+export {};
+declare const self: ServiceWorkerGlobalScope;
+self.addEventListener('install', () => void self.skipWaiting());
+self.addEventListener('activate', event => event.waitUntil((async () => {
+    const ours = (await caches.keys()).filter(name => name.startsWith('medishield-verify-'));
+    await Promise.all(ours.map(name => caches.delete(name)));
+    await self.registration.unregister();
+})()));
+```
+
 **`Chromium is missing`** or **`The packages of the pages are missing`** from `test-ui`. Run the
 command in the message once (see "Browser tests").
 
@@ -836,8 +1166,8 @@ exist`). PostgreSQL stopped while creating the
 database, but already counts it as created. There is nothing in it yet: run
 `bash app.sh clean`, then `up`.
 
-**Port 8000, 5173 or 5433 is taken** (`port is already allocated`). Stop the program
-that holds it (`sudo ss -ltnp | grep -E ':(8000|5173|5433) '`).
+**Port 8000, 5173, 5174 or 5433 is taken** (`port is already allocated`). Stop the program
+that holds it (`sudo ss -ltnp | grep -E ':(8000|5173|5174|5433) '`).
 
 **`missing or invalid settings: PEPPER_PATH (not the pepper of this database)`** in the
 API's log, or 500 `WRONG_PEPPER`. `secrets/pepper` is not the file that this database
@@ -1020,7 +1350,7 @@ ask maker GET /organisations; echo
 `--noproxy` keeps the password away from a web proxy, if your shell has one set.
 
 A token lasts 15 minutes; log in again after that. Every change needs the
-`X-CSRF-Token` header, and a write to the ledger also needs a header
+`X-CSRF-Token` header, except under `/verify`, and a write to the ledger also needs a header
 `Idempotency-Key` with a new UUID. When a request must be sent again, the table "Which key
 to send again" under "The API" says whether with the same key or a new one.
 
