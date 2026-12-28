@@ -54,6 +54,19 @@ export const sell = (seller: Page, unitCode: string) => send<string>(seller, '/s
 export const askForRecall = (page: Page, batchId: string) => send<string>(page, '/recalls', { batchId, reason: 'A test of the pages' }, 'id');
 export const approveRecall = (regulator: Page, id: string) => send<string>(regulator, `/recalls/${id}/approve`, undefined, 'id');
 
+export const openCase = (regulator: Page, unitCode: string) => send<string>(regulator, '/investigations', { unitCode }, 'id');
+export const closeCase = (regulator: Page, id: string) =>
+    send<string>(regulator, `/investigations/${id}/close`, { decision: 'NO_COPY_FOUND', notes: 'A test of the pages' }, 'id');
+
+// A pack that the pharmacy has sold, with its label.
+export async function sellNewPack([maker, carrier, seller]: Page[]) {
+    const { name, labels: [label] } = await makeLabels(maker, 1);
+    await handOver(maker, carrier, 'DistributorMSP', [label.unitCode]);
+    await handOver(carrier, seller, 'PharmacyMSP', [label.unitCode]);
+    await sell(seller, label.unitCode);
+    return { name, label };
+}
+
 // The next two change what a page reads, not the server. So the windows that need such rows can be seen
 // on every installation, and nobody is suspended.
 type Row = Record<string, unknown>;

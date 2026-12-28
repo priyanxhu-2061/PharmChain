@@ -2,18 +2,17 @@
 import type { Browser, Page } from '@playwright/test';
 import type { components } from '../src/api/schema';
 import { quietly } from './support/accounts';
-import { codeField, enterCode, openLabel, scanLabel, title, watchCode, whatIsKept, wrongCode } from './support/buyer';
+import { codeField, enterCode, labelOf, openLabel, scanLabel, title, watchCode, whatIsKept, wrongCode } from './support/buyer';
 import { pictureOf } from './support/camera';
 import { faultsOf } from './support/checkPage';
 import { keyboard, mouse } from './support/hand';
 import { approveRecall, askForRecall, handOver, makeLabels, sell } from './support/prepare';
 import { readSheet } from './support/print';
-import { addMedicine, expectWholeHistory, type Label, leaveLabels, makePacks, moveToPharmacy, newName, registerBatch, sellShownPack, showPackToSell } from './support/steps';
+import { addMedicine, expectWholeHistory, leaveLabels, makePacks, moveToPharmacy, newName, registerBatch, sellShownPack, showPackToSell } from './support/steps';
 import { expect, test } from './support/test';
 
 const PASSED = 'Registered pack: checks passed';
 const LIMIT = 'This check is about the label. It cannot show what is inside the pack.';
-const labelOf = ({ qrText }: Label) => qrText.slice(qrText.indexOf('#') + 1);
 
 const photographSheet = (maker: Page, browser: Browser) => quietly('print the label sheet and take pictures of its QR codes', async () =>
     (await readSheet(browser, await maker.pdf({ preferCSSPageSize: true }))).pictures);

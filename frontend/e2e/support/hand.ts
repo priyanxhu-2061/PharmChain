@@ -10,6 +10,8 @@ export interface Hand {
     // language of the computer.
     date(field: Locator, date: string): Promise<void>;
     choose(list: Locator, option: string): Promise<void>;
+    // One radio button of a group.
+    pick(group: Locator, name: string): Promise<void>;
 }
 
 export const mouse: Hand = {
@@ -18,6 +20,7 @@ export const mouse: Hand = {
     write: (field, text) => field.fill(text),
     date: (field, date) => field.fill(date),
     choose: async (list, option) => void await list.selectOption({ label: option }),
+    pick: (group, name) => group.getByRole('radio', { name, exact: true }).check(),
 };
 
 // A full page of the stock has three for each of its 50 packs.
@@ -60,5 +63,17 @@ export const keyboard: Hand = {
     choose: async (list, option) => {
         await (await reach(list)).type(option);
         await expect(list.locator('option:checked')).toHaveText(option);
+    },
+    // Tab stops once in a group where nothing is chosen yet, and the arrows choose.
+    pick: async (group, name) => {
+        const buttons = group.getByRole('radio');
+        const keys = await reach(buttons.first());
+        await keys.press('Space');
+        const wanted = group.getByRole('radio', { name, exact: true });
+        for (let at = 1; at < await buttons.count() && !await wanted.isChecked(); at++) {
+            await keys.press('ArrowDown');
+        }
+        await expect(wanted).toBeChecked();
+        await expect(wanted).toBeFocused();
     },
 };
