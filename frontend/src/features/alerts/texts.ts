@@ -54,7 +54,8 @@ const RULES: Record<Alert['rule'], RuleText> = {
     },
     SCORE: {
         short: 'Unusual pattern of checks', evidence: [],
-        sentence: () => 'The anomaly score of this pack is above the limit that was set for it.',
+        // The alert stays, but the page shows the score of the latest check.
+        sentence: () => 'The anomaly score of this pack was above the limit that was set for it. A later check may have lowered it again.',
     },
 };
 

@@ -18,7 +18,8 @@ test.each<[string, Record<string, number>, string]>([
     ['R6', { scans_after_use: 2 }, 'After the scratch code was used, the label was scanned 2 times, not by the device that had used the code.'],
     ['R7', { record_mismatches: 1 }, 'In 1 check, our record of this pack did not match the ledger or the label.'],
     ['R7', { record_mismatches: 5 }, 'In 5 checks, our record of this pack did not match the ledger or the label.'],
-    ['SCORE', {}, 'The anomaly score of this pack is above the limit that was set for it.'],
+    // Said of the past: the score shown is that of the latest check, and it can be lower again.
+    ['SCORE', {}, 'The anomaly score of this pack was above the limit that was set for it. A later check may have lowered it again.'],
 ])('%s with %o is one sentence with its numbers', (rule, evidence, words) => {
     expect(sentenceFor(rule, evidence)).toBe(words);
 });
