@@ -4,7 +4,7 @@ Blockchain-Based Medicine Traceability System with Clone Detection
 
 | | |
 |---|---|
-| Status | Approved 2026-12-23. **Implemented:** Phase 2, the Fabric network and the contract; Phase 3, the gateways, the FastAPI service and PostgreSQL for login, users, organisation status, medicines and batches; Phase 4a, units with signed labels and scratch codes, shipments, sales, recalls, stock and unit history, through the API; Phase 4b, the web application of the four organisations with printable label sheets; and Phase 5, the buyer's check of a pack with its one-time scratch code, from the computer or from a phone on the same network, and a limited check without a connection. Each has its tests. **Phase 5: built and tested here; the test with a real phone is open.** **Proposed, not implemented:** clone detection (Phase 6) and evaluation (Phase 7). |
+| Status | Approved 2026-12-23. **Implemented:** Phase 2, the Fabric network and the contract; Phase 3, the gateways, the FastAPI service and PostgreSQL for login, users, organisation status, medicines and batches; Phase 4a, units with signed labels and scratch codes, shipments, sales, recalls, stock and unit history, through the API; Phase 4b, the web application of the four organisations with printable label sheets; Phase 5, the buyer's check of a pack with its one-time scratch code, from the computer or from a phone on the same network, and a limited check without a connection; and Phase 6, clone detection: rules and an anomaly score that raise alerts, the regulator's cases, and the simulator and training behind the score. Each has its tests. **Phase 5: built and tested here; the test with a real phone is open.** **Proposed, not implemented:** the evaluation (Phase 7). How well the detection works has not been measured, and this document gives no figure for it. |
 | Source | The project master prompt. The two project reports were not available, so this document must be reconciled with them (section 16). |
 | Versions checked | 2026-12-23, against npm, PyPI and the Hyperledger repositories |
 
@@ -111,7 +111,7 @@ Fabric **2.5.17** is chosen over 3.1.6. MediShield needs none of the version 3 a
 | `fabric-contract-api`, `fabric-shim` | 2.5.8 | Chaincode image runs Node 22 |
 | Python | 3.12 | scikit-learn 1.10 needs 3.12 or later |
 | FastAPI / SQLAlchemy / Alembic | 0.168 / 2.1 / 1.20 | |
-| scikit-learn / pandas / NumPy | 1.10 / 3.1 / 2.5 | |
+| scikit-learn | 1.10.0 | Only in `ml/`, for the training. The API does not have it |
 | React / Vite / Tailwind CSS | 19.3.1 / 8.4.6 / 4.3.5 | |
 | react-router / TanStack Query | 8.5.5 / 5.108.9 | |
 | qrcode-generator / lucide-react / Fira Sans (`@fontsource/fira-sans`) | 2.0.4 / 1.96.0 / 5.3.1 | |
@@ -135,7 +135,7 @@ Web server     nginx: the built pages, and /api passed on to FastAPI
                nginx for phones, optional: the consumer page only
                                | HTTP / REST, internal
 Application    FastAPI: auth, catalogue, shipments, verification,
-               rules, Isolation Forest, investigations
+               rules, anomaly score, investigations
                  |                         | internal REST + gateway token
                  | SQL                     v
                  |          Gateway-REG  Gateway-MFR  Gateway-DST  Gateway-PHA
@@ -200,6 +200,8 @@ sequenceDiagram
   A->>D: Settle the redemption, log the check
   A-->>C: Result, reference and time
 ```
+
+After each check that was stored, the scan too, the API judges the pack before it answers (section 11). This is not in the diagram, because it changes nothing in the answer.
 
 A label whose signature is wrong causes no call to a gateway, once the manufacturer's key is known. The API reads each key from the ledger once and remembers it.
 
@@ -354,8 +356,8 @@ All primary keys are UUID unless stated. `ts` means `timestamptz`. Every foreign
 | `redemptions` | id, unit_id, device_hash char(64), redeemed_at ts | PK id, the same as its row in `blockchain_transactions`; FK unit_id; UNIQUE unit_id; CHECK device_hash | |
 | `scan_records` | id bigint, unit_id nullable, submitted_code varchar(64), device_hash char(64) nullable, stage varchar(16), code_result varchar(16), result varchar(32), reference varchar(8), scanned_at ts | PK id; FK unit_id, set to null if the unit is removed; UNIQUE reference; CHECK device_hash, stage, code_result, result | (unit_id, scanned_at) |
 | `recalls` | id, batch_id, requested_by_org, requested_by, reason varchar(500), status varchar(16), requested_at ts, decided_at ts nullable, decision_reason varchar(500) nullable | PK id; FKs to batches, organisations and users; CHECK status | (batch_id, status) |
-| `suspicious_activities` | id, unit_id, rule_code varchar(16) nullable, severity varchar(8), anomaly_score double precision nullable, model_version varchar(32), evidence jsonb, created_at ts | PK id; FK unit_id | (severity, created_at) |
-| `investigations` | id, unit_id, opened_by, status varchar(16), decision varchar(24) nullable, notes text, opened_at ts, closed_at ts | PK id; FKs to units and users | (status, opened_at) |
+| `suspicious_activities` | id, unit_id, rule_code varchar(16), severity varchar(8), anomaly_score double precision nullable, model_version varchar(32) nullable, evidence jsonb, times integer, created_at ts, last_seen_at ts, investigation_id nullable | PK id; FKs to units and investigations; UNIQUE (unit_id, rule_code) while investigation_id is null; CHECK rule_code, severity; CHECK score and model version together | |
+| `investigations` | id, unit_id, opened_by, status varchar(16), decision varchar(24) nullable, notes text nullable, opened_at ts, closed_by nullable, closed_at ts nullable | PK id; FKs to units and users; UNIQUE unit_id while the status is `OPEN`; CHECK that a closed case has a decision, notes, a person and a time, and an open one none | (status, opened_at); (unit_id, closed_at) |
 | `blockchain_transactions` | id, tx_id varchar(64) nullable, function_name varchar(64), entity_type varchar(32), entity_id varchar(64), idempotency_key uuid, request_hash char(64), status varchar(12), error_code varchar(48), created_at ts | PK id; UNIQUE tx_id, idempotency_key | (status, created_at); entity_id |
 | `audit_logs` | id bigint, user_id nullable, action varchar(64), entity_type varchar(32), entity_id varchar(64), created_at ts | PK id; FK user_id | (user_id, created_at) |
 
@@ -366,6 +368,8 @@ All primary keys are UUID unless stated. `ts` means `timestamptz`. Every foreign
 `pending_tx_id` names the ledger write that is changing a unit or batch and is not settled yet. Until it is settled, by the request or by the reconciliation command, the row accepts no further change.
 
 `submitted_code` in `scan_records` holds the unit ID, never a scratch code. `device_hash` is SHA-256 of `device:` and the browser's secret. No IP address, location or browser name is stored. A label that no manufacturer signed is not stored at all.
+
+An alert is open while its `investigation_id` is empty. Closing a case writes the case into all open alerts of the pack. `times` counts how often the evidence of an open alert changed, not the checks. `evidence` holds numbers only, never a device, and is empty for `SCORE`. The API's database role can delete neither table's rows, and cannot change which pack or rule an alert names or who opened a case.
 
 ## 10. API plan
 
@@ -383,7 +387,7 @@ All paths begin with `/api/v1`.
 | Sales | `GET, POST /sales` | Pharmacy |
 | Recalls | `GET, POST /recalls`, `GET /recalls/{id}`, `POST /recalls/{id}/approve`, `POST /recalls/{id}/reject` | Read: regulator all, manufacturer those of its batches, distributor and pharmacy approved ones; request: manufacturer and regulator; decide: regulator |
 | Consumer | `POST /verify/scan`, `POST /verify/redeem`, `GET /verify/offline-bundle` | Public, rate limited |
-| Review | `GET /alerts`, `GET /alerts/{id}`, `GET, POST /investigations`, `PATCH /investigations/{id}` | Regulator |
+| Review | `GET /alerts`, `GET /alerts/{unit_code}`, `GET /checks/{reference}`, `GET, POST /investigations`, `POST /investigations/{id}/close` | Regulator |
 
 Label generation and unit registration are one operation: labels are returned in the same response that creates the units, because plaintext codes are not stored. One request makes 1 to 100 units. A lost label file therefore requires new units.
 
@@ -392,6 +396,8 @@ A batch is returned with `recall_status`. A unit in stock is returned with `batc
 **Since Phase 4b.** `GET /batches?batchNo=...` keeps the batches whose number contains that text. A batch is also returned with `manufacturer_msp`, `medicine_code`, `brand_name` and `pending`. `GET /units?unit_code=...` finds one unit in the caller's stock by its whole code. A value that is already taken gives 409 `ALREADY_USED`; `CONFLICT` keeps only its ledger meaning. 503 `LABELS_UNAVAILABLE` means that the manufacturer's gateway did not sign the labels and that nothing was recorded; the same key is used again. The types of the pages are generated from the API's OpenAPI description.
 
 **Consumer paths, since Phase 5.** They take no session. `POST /verify/scan` takes `label` and `device`; `POST /verify/redeem` also takes `code` and an `Idempotency-Key`. Both return `result`, `pack`, `expired`, `recall_requested`, `reference`, `checked_at` and `first_used_at`. A scan that finds nothing wrong answers `READY`; whether a pack is sold or used is told only after the right code. An outcome that is not known is 202 with `WAITING`. `GET /verify/offline-bundle` returns the manufacturers' label keys, read from the ledger, and the approved recalls, read from PostgreSQL, with the time.
+
+**Review paths, since Phase 6.** `GET /alerts` lists the packs that have open alerts, by severity, then score, then time. `GET /alerts/{unit_code}` returns one pack with its open and settled alerts, its newest 100 checks and its cases, also if it has no alert. `POST /investigations` takes `unitCode`; closing takes `decision` (`NO_COPY_FOUND`, `SUSPECTED_COPY` or `INCONCLUSIVE`) and `notes`. The errors are `CASE_OPEN`, `CASE_CLOSED`, `UNIT_NOT_READY` and `CONFLICT`. There is no `Idempotency-Key`, because nothing goes to the ledger and a pack has at most one open case, which is closed once. Opening and closing are in the audit log, without the notes. A consumer answer also has `unusualActivity`.
 
 **Security controls.** Argon2id password hashes; short-lived JWTs signed with an asymmetric key and held in an `HttpOnly`, `Secure`, `SameSite` cookie, with CSRF protection; Pydantic validation; SQLAlchemy bound parameters; request limits per address (nginx, consumer paths) and per unit (ten wrong codes in an hour); secrets from environment files excluded by `.gitignore`; audit log entries without secret values. Logout clears the cookie; a copied token remains valid until its short expiry.
 
@@ -411,19 +417,29 @@ A batch is returned with `recall_status`. A unit in stock is returned with `batc
 | Right code, already redeemed otherwise | `ALREADY_USED` | Code already used: possible copy |
 | All passed | `PASSED` | Registered pack: checks passed |
 | The outcome is not known | `WAITING`, in place of the result that is not known | Not confirmed yet |
-| Redeemed now, but a medium or high rule fired | proposed, Phase 6 | Checks passed, with unusual activity |
+| All passed, with signs of a copy before this use | `PASSED`, with the remark `unusualActivity` | Registered pack: checks passed, below "Unusual activity was seen for this pack" |
 
 Every result is read from the ledger, never from `status_cache`. A pack expired at the time of checking always shows the expiry warning, alongside any other result, and an open recall request shows that it is being examined. If the result is otherwise good, the warning is the heading and the result stands below it. Every result states that the check is about the label and cannot show what is inside the pack.
 
-**When a genuine buyer is warned.** The browser makes a random secret before the first check and keeps it. The server stores its hash with the redemption, before it asks the ledger. A repeated check from the same browser is therefore recognised, also when the first answer was lost. The browser keeps the secret for one address of the page. At another one, such as a new address of the computer, or port 5174 after `localhost`, it is a new device, and the genuine buyer reads "Code already used". For these and other cases, the page explains that a warning is not proof, advises against use until checked, and gives a reference number to quote. No staff page looks up a reference yet.
+**When a genuine buyer is warned.** The browser makes a random secret before the first check and keeps it. The server stores its hash with the redemption, before it asks the ledger. A repeated check from the same browser is therefore recognised, also when the first answer was lost. The browser keeps the secret for one address of the page. At another one, such as a new address of the computer, or port 5174 after `localhost`, it is a new device, and the genuine buyer reads "Code already used". For these and other cases, the page explains that a warning is not proof, advises against use until checked, and gives a reference number to quote. The regulator finds the check by it.
 
 **A use in doubt.** If reconciliation recorded a redemption as failed and the ledger shows the pack as redeemed after all, nobody knows whose use it was. The check then answers "Not confirmed yet" and logs it for the operator, and never "possible copy".
 
 **A result without a record.** If the record of a check cannot be stored, a decided result is still given, without a reference. Only a wrong code that cannot be counted gives an error, because the limit of ten could otherwise be passed.
 
-### Rules (proposed, Phase 6)
+### When the buyer is told of unusual activity (implemented)
 
-| Code | Condition (initial values) | Severity |
+The remark stands beside `PASSED` only. It is worked out for the moment at which the code was used, and counts what was stored by then since the pack's last closed case. It appears if
+
+- R2 or R3 (below) is reached by the checks of **other** devices alone,
+- R4 is reached, or
+- the last closed case of the pack ended with `SUSPECTED_COPY`.
+
+The score never causes it. The remark is no refusal, and is not repeated at a later check (`ALREADY_CHECKED`). If it cannot be worked out in time, it is left out and one line is logged.
+
+### Rules (implemented)
+
+| Code | Condition | Severity |
 |---|---|---|
 | R1 | Correct code reused by a device that did not redeem it | High |
 | R2 | Correct code entered while no sale is recorded | High |
@@ -431,25 +447,35 @@ Every result is read from the ledger, never from `status_cache`. A pack expired 
 | R4 | Four or more devices for one unit | Medium |
 | R5 | Six or more scans in 10 minutes | Low |
 | R6 | Scan by a different device after redemption | Low |
+| R7 | The stored record differs from the ledger or the label | High |
+| `SCORE` | The anomaly score is above the limit stored with the model | Low |
 
-These values are starting assumptions. They may be tuned only on the tuning dataset.
+The values are those fixed on 2026-12-23, before any result was seen. They may be tuned only on the tuning dataset, in Phase 7.
 
 A device is represented by a random identifier in browser storage, hashed by the server. It resets when storage is cleared, so it is weak evidence. Location is not collected.
 
-### Isolation Forest (proposed, Phase 6)
+**How a pack is judged.** After a check is committed, the API judges the pack in the same request, in a transaction of its own. The buyer's result is decided by then. An advisory lock for each pack orders judging and the closing of a case. There is one open alert for each pack and rule. It is touched again only when its evidence changes, because R1, R2 and R4 would otherwise move with every harmless check. After a case is closed, only later checks count, for the rules and for the score.
 
-- **Features, calculated only from data available at the time of the scan:** total scans, median gap between scans, shortest gap, wrong-code count, distinct devices, scans after redemption, hours since sale, and a flag for missing sale.
-- **Training:** mostly normal simulated behaviour, with a fixed random seed and saved model version.
-- **Use:** the score orders the regulator's queue. It may add a "review" flag. It never sets a consumer result or closes a case by itself.
+**Limits of the effort.** At most the newest 500 checks are read. Four packs are judged at a time; another waits 500 ms for a place and is then left for its next check, with one line in the log. A lock may take 500 ms, a statement 1 s and the whole judging 2 s.
+
+### Anomaly score, an Isolation Forest (implemented)
+
+- **Features** (`backend/app/detection/features.py`), calculated only from data available at the time of the check: number of checks, median gap, shortest gap, wrong codes, distinct devices, scans by others after redemption, hours since sale, and a flag for missing sale. The counts and hours go through a logarithm.
+- **Training** (`ml/`): on simulated packs, copied ones included and not marked, each at its last check. `backend/app/detection/model.json` records what it was made from: 3,510 packs from the seeds 1000 to 1004, 100 trees of 256 samples, random state 7, scikit-learn 1.10.0 and the hash of the assumptions.
+- **Model file:** JSON, read by `backend/app/detection/forest.py`. A test compares its scores with those of scikit-learn (`docs/score-vectors.json`). The version is the beginning of the SHA-256 of the trees.
+- **Limit:** 0.609, the 99th percentile of the scores of the simulated honest packs, each at its last check. This is not "1 % of checks": the API gives a score at every check, and an honest pack can be above the limit early and below it later.
+- **Use:** the score orders packs of equal severity in the regulator's list, and may add the alert `SCORE`. It never sets a consumer result or closes a case by itself.
 - **Why both methods:** rules explain known patterns; the model may surface unusual combinations that no rule describes. Whether it adds value here is a question for the evaluation, not an assumption.
+
+**The simulated behaviour is the project's own invention.** `ml/assumptions.toml` holds every number, and none comes from measured data on buyers. The project owner approved the main ones with the Phase 6 plan; those added while building are marked in the file.
 
 ### What cloning looks like to the system
 
 | Attack | Expected behaviour |
 |---|---|
 | Invented serial number | Rejected: not registered or signature invalid |
-| QR copied, no valid scratch code | Code mismatch |
-| QR and code both copied from an opened pack | First redemption passes; later ones read "Code already used". If the copy is redeemed first, the genuine buyer receives the warning. |
+| QR copied, no valid scratch code | Code mismatch; R3 after three wrong codes in 24 hours, R4 after four devices |
+| QR and code both copied from an opened pack | First redemption passes; later ones read "Code already used" and raise R1. If the copy is redeemed first, the genuine buyer receives the warning. |
 | Copied pack that nobody scans | Not detected |
 
 ### Offline verification
@@ -474,11 +500,14 @@ The offline result is always "Limited check, not current", with the date of the 
 | Chaincode unit tests | Every function: allowed caller, wrong role, wrong owner, wrong state, suspended organisation |
 | API tests (pytest) | Permissions, validation, hashing, verifier, rules, result precedence |
 | Component tests (Vitest) | Each page with invented answers: loading, empty, refused, waiting, outcome not known, session ended |
-| Browser tests (Playwright, on the running system) | The path from a medicine to a sale by mouse and by keyboard alone; the printed sheet and its QR codes; a recall; the consumer check, with a simulated camera that sees the printed QR code, from two devices, by keyboard, of a recalled pack, without a connection (also with an unsigned label and after the expiry date) and in a browser that stores nothing; the pages of each role, signed in as an admin; axe (at 375 and 1440 px) and page width (at 375, 768, 1024 and 1440 px) on every page, the windows that its buttons open, and the menu |
+| Browser tests (Playwright, on the running system) | The path from a medicine to a sale by mouse and by keyboard alone; the printed sheet and its QR codes; a recall; the consumer check, with a simulated camera that sees the printed QR code, from two devices, by keyboard, of a recalled pack, without a connection (also with an unsigned label and after the expiry date) and in a browser that stores nothing; an alert from the second use of a code to a closed case, by mouse and by keyboard, a closing whose answer is lost, and the remark of unusual activity; the pages of each role, signed in as an admin; axe (at 375 and 1440 px) and page width (at 375, 768, 1024 and 1440 px) on every page, the windows that its buttons open, and the menu |
+| Tests of `ml/` (pytest) | The simulator against the API's own rules of precedence, the shares of the assumptions, and a new training compared with the stored model |
 | Integration on real Fabric | Full path from registration to redemption; rejection; recall |
 | Security | Wrong organisation's token at a gateway; bypassing the API with another organisation's certificate; edited PostgreSQL row; duplicate sale; two redemptions at once; code replay; rate limits |
 
-### Clone detection experiment
+### Clone detection experiment (proposed, Phase 7)
+
+The simulator, the assumptions (step 1) and the separate seeds (step 3) exist since Phase 6. The labels of step 2 are in the simulator. Steps 4 to 7 have not been done, and only training seeds have been used. R7 stays out of the comparison, because it shows changed data and not a copy.
 
 1. Write and commit the simulation assumptions **before** choosing rule thresholds.
 2. Label each simulated unit as cloned or not. Include awkward normal behaviour: repeat scans, family members, typing errors, cleared browser storage and unrecorded sales.
@@ -503,20 +532,21 @@ Measure registration latency by group size, transfer latency, verification respo
 - **Label sheet:** A4, ten labels of 95 by 55 mm on a page, drawn in the browser from the one answer that holds the scratch codes. The codes stay in the memory of the open page. A second question comes before the labels go.
 - **Consumer page (implemented):** one task per screen: scan, enter code, read result. It is built apart from the staff application, with its own files. The phone's own camera app also opens it, because the QR code is an address; the part with the label is taken out of the address at once. The scanner accepts labels only and never opens an address. All texts are in one file, in English.
 - **Storage:** `localStorage` holds the device secret, and a service worker holds the files of the page and the list for the limited check. Both are for `/verify` only. The scratch code is in the memory of the page and in the body of one request.
+- **Alerts and cases (implemented):** the regulator's list gives the reasons in words, and one page for a pack shows why it is listed, its checks by "Device A", "Device B" and its cases. No text calls a pack copied, fake or genuine; only a person's decision says "suspected".
 - **Phones:** camera access requires HTTPS outside `localhost`. Phones on the same network reach the consumer page on port 5174 (section 6), after accepting the browser's warning or installing the authority. This was not tried with a phone. The staff pages are reachable from the same computer only.
 
 | Role | Pages implemented |
 |---|---|
-| Regulator | Batches, stock, shipments, recalls (request, approve, reject), pack history, organisations (approve, suspend), users |
+| Regulator | Batches, stock, shipments, recalls (request, approve, reject), alerts, one pack's checks, cases (open, close), pack history, organisations (approve, suspend), users |
 | Manufacturer | Medicines, batches with packs and labels, stock, shipments, recalls (request), pack history, organisations, users |
 | Distributor | Stock, shipments, approved recalls, pack history, organisations, users |
 | Pharmacy | Stock, shipments, sales, approved recalls, pack history, organisations, users |
 
-Users is for admins, and shows their own organisation. The consumer page is open to everyone, without an account. Proposed: alerts and investigations for the regulator (Phase 6).
+Users is for admins, and shows their own organisation. The consumer page is open to everyone, without an account.
 
 ## 14. Folder structure
 
-Folders marked "proposed" do not exist yet.
+The folder marked "proposed" does not exist yet.
 
 ```text
 medishield/
@@ -537,13 +567,16 @@ medishield/
       models/         SQLAlchemy models
       schemas/        Pydantic models
       services/       business logic
+      detection/      rules, features and score, without database or network; model.json
     alembic/          database migrations
     tests/
   e2e/                contract tests on the running network
   test/               checks of the running system
-  docs/               design, plans, hash and label test vectors
-  ml/                 proposed: simulator, training, evaluation
-    results/          generated output with seed and configuration
+  docs/               design, plans, test vectors for hashes, labels and scores
+  ml/                 simulator and training; uses detection/ of the backend
+    assumptions.toml  every number of the simulated behaviour, and the seeds
+    tests/
+    results/          proposed, Phase 7: output of the evaluation
   frontend/           React applications for staff and consumers, served by nginx
     public/           manifest and icons of the consumer page
     src/
@@ -572,8 +605,8 @@ No dates are given, because the deadline, team size and available hours are not 
 | 4a. Traceability services (implemented) | Units, labels, shipments, sale, recall, stock and history, through the API | One pack moves from manufacturer to sold, through the API, on the real network |
 | 4b. Dashboards (implemented) | React application and the printable label sheet | The same path on screen |
 | 5. Consumer (built and tested here; the test with a real phone is open) | Consumer page, scanning, redemption, access from a phone, offline check | A phone redeems a printed label once; the second attempt is flagged |
-| 6. Detection (next) | Simulator, rules, model, review dashboard | An alert can be investigated and closed |
-| 7. Evaluation | Functional, security, detection and performance runs | Results regenerate from the recorded seeds |
+| 6. Detection (implemented) | Simulator, rules, model, review dashboard | An alert can be investigated and closed |
+| 7. Evaluation (next) | Functional, security, detection and performance runs | Results regenerate from the recorded seeds |
 | 8. Finalisation | Report, diagrams, demonstration, viva preparation | Full rehearsal on the demonstration machine |
 
 Phase 2 carries the most technical risk. **If time runs short, cut in this order:** offline check, dashboard charts, distributor-specific screens. Do not cut chaincode authorisation, one-time redemption or the evaluation.
@@ -691,5 +724,39 @@ Further points were settled during the implementation:
 - A pack whose use is in doubt has no command that settles it.
 
 The exit test ran on an existing installation, on Linux, with a simulated camera in Chromium. The project owner's test with a real phone and a printed label is open, and Phase 5 is complete only after it.
+
+**Changes made in Phase 6 (implementation).** They differ from the approved design. The project owner approved them on 2026-12-28, with the Phase 6 plan that lists them.
+
+1. Rule R7 was added: a record that does not match raises an alert. The buyer is told already, and the regulator would not know. It is a sign of changed data, not of a copy.
+2. For the buyer, R2 and R3 count other devices only. The page tells a buyer to have a missing sale recorded and to check again. That buyer, or one who types badly, must not be warned because of it.
+3. "Unusual activity" is a remark beside `PASSED`, like "Expired", and no result of its own. The stored result words stay as they are.
+4. There is one open alert for each pack and rule, with a count and first and last time. A person who repeats a check would otherwise add rows without end.
+5. `suspicious_activities` has `times`, `last_seen_at` and `investigation_id`, and `rule_code` is always set; `investigations` has `closed_by`. Change 4 needs this, and it shows which alerts a case settled.
+6. `GET /alerts` lists packs and `GET /alerts/{unit_code}` shows one with its checks. `POST /investigations/{id}/close` replaces `PATCH`. A regulator examines a pack, not a rule, and a case changes only once.
+7. `GET /checks/{reference}` was added. A buyer is told to quote a reference, and no page could look it up.
+8. The model is a JSON file read by our own code. Loading a saved Python object can run code, and the API would need about 145 MB of packages (measured for the Phase 6 plan).
+
+Further points were settled during the implementation:
+
+- Assumptions were needed that the plan does not have, such as the time from sale to first check. They were chosen before a rule or model had been run on simulated packs. One was added in review: 20 % of all buyers who check first do so within 180 days instead of 7, since a late first check could otherwise only have been that of a copy.
+- The score, too, sees only the checks after the last closed case. `SCORE` would otherwise come back at every check of a settled pack.
+- `times` counts changes of the evidence and is not shown on the page, where it could be read as a number of checks.
+- `SCORE` stays open until a case is closed, although a later check may lower the score below the limit. The page says that the score "was above" its limit.
+
+**Known limits of Phase 6**
+
+- Copies that nobody checks are not found. If a copy is checked before the genuine pack, the copy passes, and only a later check, such as the genuine buyer's, raises the alert.
+- The model learned from simulated behaviour whose assumptions are the project's own. Whether it adds anything to the rules is open until Phase 7, and "little" is a valid result.
+- Not simulated: recalled packs, records that do not match, labels that are not registered, and outcomes that are not known. In the simulation a sale older than about 210 days occurs only with copies (180 days to a first check and 30 to a second), which favours the model there. The sale of a pack whose code was copied is never recorded late, and a copy with an unknown code is never checked before the genuine sale. Phase 7 must name these.
+- Alerts and cases are in PostgreSQL only. Whoever controls the database can change them, and the ledger would not show it.
+- Under a burst of checks a pack may not be judged until its next check. Nothing repeats the judging. The limit of four is for each API process and for all packs together.
+- A check that began before a case was closed and is committed after it raises nothing, a matter of milliseconds. A check stored just before the closing is settled with it, although the regulator has not seen it.
+- Addresses and browsers are not persons. An honest buyer with a second phone, cleared storage or another address can raise R1, R4 and R6. Wrong codes, or a check before the sale was recorded, on a buyer's own second phone cause the remark on the first.
+- Anyone with a photo of a label can raise alerts for that pack and the remark for its buyer.
+- The remark is not shown at a later check, and is left out if it takes too long. A fourth device whose own scan could not be stored is not told.
+- Checks from before Phase 6 are judged only when the pack is checked again.
+- The training was repeated on one computer only. Another may give slightly different trees.
+
+The exit test ran on an existing installation, on Linux. Its times are in the README. Proposed for later, without a plan: alerts for the other organisations, messages to the regulator, and links between packs that the same device checked.
 
 **Contribution statement.** MediShield combines established techniques: permissioned ledgers, serialisation, scratch-code authentication and anomaly detection. Its contribution is their integration and a measured comparison of the detection layers. No claim of being first is made.
