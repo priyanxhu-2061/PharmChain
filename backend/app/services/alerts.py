@@ -1,7 +1,8 @@
 """Judges a pack after each buyer's check that was stored, and keeps what it finds for the
 regulator. The buyer's answer is known by then: nothing here may change it or hold it up for long.
 
-The one thing for the buyer is unusual_activity(), a remark beside "passed".
+The one thing for the buyer is unusual_activity(), a remark beside "passed". The regulator reads
+the list of packs here; one pack and its cases are in services/investigations.py.
 """
 
 import logging
@@ -11,22 +12,28 @@ from datetime import datetime
 from functools import lru_cache
 from threading import BoundedSemaphore, Lock
 
-from sqlalchemy import Row, Select, and_, func, or_, select, update
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import Row, Select, and_, case, exists, func, or_, select, update
+from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
 from sqlalchemy.orm import Session
 
+from app.core import codes
 from app.core.db import let_go, log_fault
+from app.core.errors import ApiError
 from app.detection import features, forest
 from app.detection.checks import Check, Pack
 from app.detection.rules import Finding, judge, unusual_for
 from app.models import (
     BlockchainTransaction,
     Investigation,
+    Medicine,
+    MedicineBatch,
+    MedicineUnit,
     Redemption,
     Sale,
     ScanRecord,
     SuspiciousActivity,
 )
+from app.schemas.review import AlertedPackOut, FoundCheckOut
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +47,12 @@ PLACES, PLACE_MS = 4, 500
 # For each of the four statements that look for unusual activity. The buyer waits for them and for
 # the judging, together less than 3 seconds.
 REMARK_MS = 100
+
+# The highest first. In a query the rank stands for the word, whose alphabet has another order.
+SEVERITIES = ("HIGH", "MEDIUM", "LOW")
+SEVERITY_RANK = case(
+    {severity: rank for rank, severity in enumerate(SEVERITIES)}, value=SuspiciousActivity.severity
+)
 
 places = BoundedSemaphore(PLACES)
 
@@ -84,10 +97,10 @@ def lock_pack(session: Session, unit_id: uuid.UUID) -> None:
     session.execute(select(func.pg_advisory_xact_lock(number)))
 
 
-def judge_pack(session: Session, unit_id: uuid.UUID) -> None:
+def judge_pack(session: Session, unit_id: uuid.UUID, until: datetime | None = None) -> None:
     """Raises what the pack's checks since its last closed case give reason for, as at the newest
-    of them. Needs lock_pack(). Does not commit."""
-    pack = load_pack(session, unit_id)
+    of them. Checks after "until" are left for later. Needs lock_pack(). Does not commit."""
+    pack = load_pack(session, unit_id, until)
     since = last_closed(session, unit_id)
     if since is not None:
         # The rules could leave them out themselves, but the score has no "since".
@@ -105,6 +118,83 @@ def judge_pack(session: Session, unit_id: uuid.UUID) -> None:
         found.append(Finding("SCORE", "LOW", {}))
     raise_alerts(session, unit_id, found, now)
     keep_score(session, unit_id, score, version)
+
+
+# --- For the regulator ---
+
+
+def list_packs(session: Session, limit: int, offset: int) -> list[AlertedPackOut]:
+    """The packs with open alerts, the most urgent first."""
+    alerted = (
+        select(
+            SuspiciousActivity.unit_id,
+            func.min(SEVERITY_RANK).label("rank"),
+            func.array_agg(
+                aggregate_order_by(
+                    SuspiciousActivity.rule_code, SEVERITY_RANK, SuspiciousActivity.rule_code
+                )
+            ).label("rules"),
+            # The same in all of them (keep_score).
+            func.max(SuspiciousActivity.anomaly_score).label("anomaly_score"),
+            func.min(SuspiciousActivity.created_at).label("first_seen_at"),
+            func.max(SuspiciousActivity.last_seen_at).label("last_seen_at"),
+        )
+        .where(SuspiciousActivity.investigation_id.is_(None))
+        .group_by(SuspiciousActivity.unit_id)
+        .subquery()
+    )
+    rows = session.execute(
+        select(
+            MedicineUnit.unit_code,
+            Medicine.code.label("medicine_code"),
+            Medicine.brand_name,
+            Medicine.strength,
+            MedicineBatch.batch_no,
+            alerted.c.rank,
+            alerted.c.rules,
+            alerted.c.anomaly_score,
+            alerted.c.first_seen_at,
+            alerted.c.last_seen_at,
+            exists()
+            .where(Investigation.unit_id == alerted.c.unit_id, Investigation.status == "OPEN")
+            .label("case_open"),
+        )
+        .join(alerted, alerted.c.unit_id == MedicineUnit.id)
+        .join(MedicineBatch, MedicineBatch.id == MedicineUnit.batch_id)
+        .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
+        .order_by(
+            alerted.c.rank,
+            alerted.c.anomaly_score.desc().nulls_last(),
+            alerted.c.last_seen_at.desc(),
+            MedicineUnit.unit_code,
+        )
+        .limit(limit)
+        .offset(offset)
+    )
+    packs = []
+    for row in rows:
+        values = dict(row._mapping)
+        packs.append(AlertedPackOut(severity=SEVERITIES[values.pop("rank")], **values))
+    return packs
+
+
+def find_check(session: Session, reference: str) -> FoundCheckOut:
+    """The check with this reference, as a buyer reads it out or types it."""
+    typed = codes.normalise(reference)
+    # Nothing else can be a reference. Among it is what PostgreSQL would not take, a zero byte.
+    found = None
+    if len(typed) == codes.REFERENCE_LENGTH and set(typed) <= set(codes.ALPHABET):
+        found = session.execute(
+            select(
+                ScanRecord.submitted_code.label("unit_code"),
+                ScanRecord.unit_id.is_not(None).label("pack_known"),
+                ScanRecord.scanned_at.label("checked_at"),
+                ScanRecord.result,
+            ).where(ScanRecord.reference == typed)
+        ).one_or_none()
+    if found is None:
+        raise ApiError(404, "NOT_FOUND", "no such check")
+    return FoundCheckOut(**found._mapping)
 
 
 # --- For the buyer ---

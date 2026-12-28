@@ -225,7 +225,7 @@ def device_hash(device: str) -> str:
 
 
 def new_reference() -> str:
-    return "".join(secrets.choice(codes.ALPHABET) for _ in range(8))
+    return "".join(secrets.choice(codes.ALPHABET) for _ in range(codes.REFERENCE_LENGTH))
 
 
 def store(

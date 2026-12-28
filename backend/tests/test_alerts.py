@@ -687,7 +687,7 @@ def test_a_slow_statement_is_stopped(pack, broken_alert, short_limits, caplog):
 def test_many_statements_are_stopped_together(pack, monkeypatch, short_limits, caplog):
     """Each is within its own limit, and only the sum is too much."""
 
-    def slow(session, unit_id):
+    def slow(session, unit_id, until):
         for _ in range(100):
             session.execute(text("SELECT pg_sleep(0.05)"))
 

@@ -15,6 +15,8 @@ from app.core.config import get_settings
 ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 # The version of the pepper in use, stored with each verifier.
 KEY_VERSION = 1
+# Of the reference of a check, which has the same alphabet. It is no secret.
+REFERENCE_LENGTH = 8
 
 
 def new_unit_code() -> str:

@@ -4,6 +4,40 @@
  */
 
 export interface paths {
+    "/api/v1/alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Alerts */
+        get: operations["list_alerts_api_v1_alerts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/alerts/{unit_code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Examine Pack */
+        get: operations["examine_pack_api_v1_alerts__unit_code__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/login": {
         parameters: {
             query?: never;
@@ -107,6 +141,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/checks/{reference}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find Check */
+        get: operations["find_check_api_v1_checks__reference__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -118,6 +169,41 @@ export interface paths {
         get: operations["health_api_v1_health_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/investigations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Cases */
+        get: operations["list_cases_api_v1_investigations_get"];
+        put?: never;
+        /** Open Case */
+        post: operations["open_case_api_v1_investigations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/investigations/{case_id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close Case */
+        post: operations["close_case_api_v1_investigations__case_id__close_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -490,6 +576,76 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AlertOut */
+        AlertOut: {
+            /** Anomalyscore */
+            anomalyScore: number | null;
+            /** Caseid */
+            caseId: string | null;
+            /** Evidence */
+            evidence: {
+                [key: string]: number;
+            };
+            /**
+             * Firstseenat
+             * Format: date-time
+             */
+            firstSeenAt: string;
+            /**
+             * Lastseenat
+             * Format: date-time
+             */
+            lastSeenAt: string;
+            /**
+             * Rule
+             * @enum {string}
+             */
+            rule: "R1" | "R2" | "R3" | "R4" | "R5" | "R6" | "R7" | "SCORE";
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "HIGH" | "MEDIUM" | "LOW";
+            /** Times */
+            times: number;
+        };
+        /**
+         * AlertedPackOut
+         * @description A pack with its open alerts.
+         */
+        AlertedPackOut: {
+            /** Anomalyscore */
+            anomalyScore: number | null;
+            /** Batchno */
+            batchNo: string;
+            /** Brandname */
+            brandName: string;
+            /** Caseopen */
+            caseOpen: boolean;
+            /**
+             * Firstseenat
+             * Format: date-time
+             */
+            firstSeenAt: string;
+            /**
+             * Lastseenat
+             * Format: date-time
+             */
+            lastSeenAt: string;
+            /** Medicinecode */
+            medicineCode: string;
+            /** Rules */
+            rules: ("R1" | "R2" | "R3" | "R4" | "R5" | "R6" | "R7" | "SCORE")[];
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "HIGH" | "MEDIUM" | "LOW";
+            /** Strength */
+            strength: string;
+            /** Unitcode */
+            unitCode: string;
+        };
         /** BatchCreate */
         BatchCreate: {
             /** Batchno */
@@ -551,6 +707,55 @@ export interface components {
             /** Txid */
             txId: string | null;
         };
+        /** CaseClose */
+        CaseClose: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "NO_COPY_FOUND" | "SUSPECTED_COPY" | "INCONCLUSIVE";
+            /** Notes */
+            notes: string;
+        };
+        /** CaseCreate */
+        CaseCreate: {
+            /** Unitcode */
+            unitCode: string;
+        };
+        /** CaseOut */
+        CaseOut: {
+            /** Batchno */
+            batchNo: string;
+            /** Brandname */
+            brandName: string;
+            /** Closedat */
+            closedAt: string | null;
+            /** Closedby */
+            closedBy: string | null;
+            /** Decision */
+            decision: ("NO_COPY_FOUND" | "SUSPECTED_COPY" | "INCONCLUSIVE") | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Notes */
+            notes: string | null;
+            /**
+             * Openedat
+             * Format: date-time
+             */
+            openedAt: string;
+            /** Openedby */
+            openedBy: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "OPEN" | "CLOSED";
+            /** Unitcode */
+            unitCode: string;
+        };
         /**
          * CheckOut
          * @description The answer to a check. Whether a pack is sold or used is told only after the right scratch
@@ -578,6 +783,67 @@ export interface components {
             result: "NOT_REGISTERED" | "RECORD_MISMATCH" | "RECALLED" | "READY" | "TRY_LATER" | "WRONG_CODE" | "NO_SALE" | "ALREADY_CHECKED" | "ALREADY_USED" | "WAITING" | "PASSED";
             /** Unusualactivity */
             unusualActivity: boolean;
+        };
+        /** ExaminedPackOut */
+        ExaminedPackOut: {
+            /**
+             * Batchid
+             * Format: uuid
+             */
+            batchId: string;
+            /** Batchno */
+            batchNo: string;
+            /** Brandname */
+            brandName: string;
+            /** Cases */
+            cases: components["schemas"]["CaseOut"][];
+            /** Checks */
+            checks: components["schemas"]["PackCheckOut"][];
+            /** Dosageform */
+            dosageForm: string;
+            /**
+             * Expirydate
+             * Format: date
+             */
+            expiryDate: string;
+            /** Genericname */
+            genericName: string;
+            /** Manufacturermsp */
+            manufacturerMsp: string;
+            /** Medicinecode */
+            medicineCode: string;
+            /** Morechecks */
+            moreChecks: boolean;
+            /** Onledger */
+            onLedger: boolean;
+            /** Openalerts */
+            openAlerts: components["schemas"]["AlertOut"][];
+            sale: components["schemas"]["PackSaleOut"] | null;
+            /** Settledalerts */
+            settledAlerts: components["schemas"]["AlertOut"][];
+            /** Strength */
+            strength: string;
+            /** Unitcode */
+            unitCode: string;
+            /** Usedat */
+            usedAt: string | null;
+        };
+        /** FoundCheckOut */
+        FoundCheckOut: {
+            /**
+             * Checkedat
+             * Format: date-time
+             */
+            checkedAt: string;
+            /** Packknown */
+            packKnown: boolean;
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "NOT_REGISTERED" | "RECORD_MISMATCH" | "RECALLED" | "READY" | "TRY_LATER" | "WRONG_CODE" | "NO_SALE" | "ALREADY_CHECKED" | "ALREADY_USED" | "WAITING" | "PASSED";
+            /** Unitcode */
+            unitCode: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -701,6 +967,33 @@ export interface components {
             /** Role */
             role: string;
         };
+        /** PackCheckOut */
+        PackCheckOut: {
+            /**
+             * Checkedat
+             * Format: date-time
+             */
+            checkedAt: string;
+            /**
+             * Coderesult
+             * @enum {string}
+             */
+            codeResult: "NONE" | "RIGHT" | "WRONG";
+            /** Device */
+            device: string;
+            /** Reference */
+            reference: string;
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "NOT_REGISTERED" | "RECORD_MISMATCH" | "RECALLED" | "READY" | "TRY_LATER" | "WRONG_CODE" | "NO_SALE" | "ALREADY_CHECKED" | "ALREADY_USED" | "WAITING" | "PASSED";
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "SCAN" | "REDEEM";
+        };
         /**
          * PackOut
          * @description Our record of the pack, once it is known to be the one on the ledger.
@@ -728,6 +1021,16 @@ export interface components {
             manufacturer: string;
             /** Strength */
             strength: string;
+        };
+        /** PackSaleOut */
+        PackSaleOut: {
+            /** Pharmacymsp */
+            pharmacyMsp: string;
+            /**
+             * Soldat
+             * Format: date-time
+             */
+            soldAt: string;
         };
         /**
          * Reason
@@ -1102,6 +1405,77 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_alerts_api_v1_alerts_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                "X-CSRF-Token"?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                medishield_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertedPackOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    examine_pack_api_v1_alerts__unit_code__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-CSRF-Token"?: string | null;
+            };
+            path: {
+                unit_code: string;
+            };
+            cookie?: {
+                medishield_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExaminedPackOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     login_api_v1_auth_login_post: {
         parameters: {
             query?: never;
@@ -1349,6 +1723,41 @@ export interface operations {
             };
         };
     };
+    find_check_api_v1_checks__reference__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-CSRF-Token"?: string | null;
+            };
+            path: {
+                reference: string;
+            };
+            cookie?: {
+                medishield_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundCheckOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     health_api_v1_health_get: {
         parameters: {
             query?: never;
@@ -1367,6 +1776,119 @@ export interface operations {
                     "application/json": {
                         [key: string]: string;
                     };
+                };
+            };
+        };
+    };
+    list_cases_api_v1_investigations_get: {
+        parameters: {
+            query?: {
+                status?: ("OPEN" | "CLOSED") | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                "X-CSRF-Token"?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                medishield_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_case_api_v1_investigations_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-CSRF-Token"?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                medishield_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaseCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    close_case_api_v1_investigations__case_id__close_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-CSRF-Token"?: string | null;
+            };
+            path: {
+                case_id: string;
+            };
+            cookie?: {
+                medishield_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaseClose"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

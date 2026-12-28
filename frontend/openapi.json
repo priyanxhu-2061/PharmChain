@@ -1,6 +1,180 @@
 {
   "components": {
     "schemas": {
+      "AlertOut": {
+        "properties": {
+          "anomalyScore": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anomalyscore"
+          },
+          "caseId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caseid"
+          },
+          "evidence": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Evidence",
+            "type": "object"
+          },
+          "firstSeenAt": {
+            "format": "date-time",
+            "title": "Firstseenat",
+            "type": "string"
+          },
+          "lastSeenAt": {
+            "format": "date-time",
+            "title": "Lastseenat",
+            "type": "string"
+          },
+          "rule": {
+            "enum": [
+              "R1",
+              "R2",
+              "R3",
+              "R4",
+              "R5",
+              "R6",
+              "R7",
+              "SCORE"
+            ],
+            "title": "Rule",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "HIGH",
+              "MEDIUM",
+              "LOW"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "times": {
+            "title": "Times",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rule",
+          "severity",
+          "evidence",
+          "anomalyScore",
+          "times",
+          "firstSeenAt",
+          "lastSeenAt",
+          "caseId"
+        ],
+        "title": "AlertOut",
+        "type": "object"
+      },
+      "AlertedPackOut": {
+        "description": "A pack with its open alerts.",
+        "properties": {
+          "anomalyScore": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anomalyscore"
+          },
+          "batchNo": {
+            "title": "Batchno",
+            "type": "string"
+          },
+          "brandName": {
+            "title": "Brandname",
+            "type": "string"
+          },
+          "caseOpen": {
+            "title": "Caseopen",
+            "type": "boolean"
+          },
+          "firstSeenAt": {
+            "format": "date-time",
+            "title": "Firstseenat",
+            "type": "string"
+          },
+          "lastSeenAt": {
+            "format": "date-time",
+            "title": "Lastseenat",
+            "type": "string"
+          },
+          "medicineCode": {
+            "title": "Medicinecode",
+            "type": "string"
+          },
+          "rules": {
+            "items": {
+              "enum": [
+                "R1",
+                "R2",
+                "R3",
+                "R4",
+                "R5",
+                "R6",
+                "R7",
+                "SCORE"
+              ],
+              "type": "string"
+            },
+            "title": "Rules",
+            "type": "array"
+          },
+          "severity": {
+            "enum": [
+              "HIGH",
+              "MEDIUM",
+              "LOW"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "strength": {
+            "title": "Strength",
+            "type": "string"
+          },
+          "unitCode": {
+            "title": "Unitcode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "unitCode",
+          "medicineCode",
+          "brandName",
+          "strength",
+          "batchNo",
+          "severity",
+          "rules",
+          "anomalyScore",
+          "firstSeenAt",
+          "lastSeenAt",
+          "caseOpen"
+        ],
+        "title": "AlertedPackOut",
+        "type": "object"
+      },
       "BatchCreate": {
         "additionalProperties": false,
         "properties": {
@@ -119,6 +293,151 @@
         "title": "BatchOut",
         "type": "object"
       },
+      "CaseClose": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "enum": [
+              "NO_COPY_FOUND",
+              "SUSPECTED_COPY",
+              "INCONCLUSIVE"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "notes": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Notes",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision",
+          "notes"
+        ],
+        "title": "CaseClose",
+        "type": "object"
+      },
+      "CaseCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "unitCode": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Unitcode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "unitCode"
+        ],
+        "title": "CaseCreate",
+        "type": "object"
+      },
+      "CaseOut": {
+        "properties": {
+          "batchNo": {
+            "title": "Batchno",
+            "type": "string"
+          },
+          "brandName": {
+            "title": "Brandname",
+            "type": "string"
+          },
+          "closedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closedat"
+          },
+          "closedBy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closedby"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "enum": [
+                  "NO_COPY_FOUND",
+                  "SUSPECTED_COPY",
+                  "INCONCLUSIVE"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "openedAt": {
+            "format": "date-time",
+            "title": "Openedat",
+            "type": "string"
+          },
+          "openedBy": {
+            "title": "Openedby",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "OPEN",
+              "CLOSED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "unitCode": {
+            "title": "Unitcode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "unitCode",
+          "brandName",
+          "batchNo",
+          "status",
+          "openedBy",
+          "openedAt",
+          "decision",
+          "notes",
+          "closedBy",
+          "closedAt"
+        ],
+        "title": "CaseOut",
+        "type": "object"
+      },
       "CheckOut": {
         "description": "The answer to a check. Whether a pack is sold or used is told only after the right scratch\ncode: who copies QR codes could otherwise find out which packs are worth copying.",
         "properties": {
@@ -201,6 +520,174 @@
           "unusualActivity"
         ],
         "title": "CheckOut",
+        "type": "object"
+      },
+      "ExaminedPackOut": {
+        "properties": {
+          "batchId": {
+            "format": "uuid",
+            "title": "Batchid",
+            "type": "string"
+          },
+          "batchNo": {
+            "title": "Batchno",
+            "type": "string"
+          },
+          "brandName": {
+            "title": "Brandname",
+            "type": "string"
+          },
+          "cases": {
+            "items": {
+              "$ref": "#/components/schemas/CaseOut"
+            },
+            "title": "Cases",
+            "type": "array"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/PackCheckOut"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "dosageForm": {
+            "title": "Dosageform",
+            "type": "string"
+          },
+          "expiryDate": {
+            "format": "date",
+            "title": "Expirydate",
+            "type": "string"
+          },
+          "genericName": {
+            "title": "Genericname",
+            "type": "string"
+          },
+          "manufacturerMsp": {
+            "title": "Manufacturermsp",
+            "type": "string"
+          },
+          "medicineCode": {
+            "title": "Medicinecode",
+            "type": "string"
+          },
+          "moreChecks": {
+            "title": "Morechecks",
+            "type": "boolean"
+          },
+          "onLedger": {
+            "title": "Onledger",
+            "type": "boolean"
+          },
+          "openAlerts": {
+            "items": {
+              "$ref": "#/components/schemas/AlertOut"
+            },
+            "title": "Openalerts",
+            "type": "array"
+          },
+          "sale": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PackSaleOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "settledAlerts": {
+            "items": {
+              "$ref": "#/components/schemas/AlertOut"
+            },
+            "title": "Settledalerts",
+            "type": "array"
+          },
+          "strength": {
+            "title": "Strength",
+            "type": "string"
+          },
+          "unitCode": {
+            "title": "Unitcode",
+            "type": "string"
+          },
+          "usedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usedat"
+          }
+        },
+        "required": [
+          "unitCode",
+          "medicineCode",
+          "brandName",
+          "strength",
+          "batchNo",
+          "batchId",
+          "genericName",
+          "dosageForm",
+          "expiryDate",
+          "manufacturerMsp",
+          "onLedger",
+          "sale",
+          "usedAt",
+          "openAlerts",
+          "settledAlerts",
+          "checks",
+          "moreChecks",
+          "cases"
+        ],
+        "title": "ExaminedPackOut",
+        "type": "object"
+      },
+      "FoundCheckOut": {
+        "properties": {
+          "checkedAt": {
+            "format": "date-time",
+            "title": "Checkedat",
+            "type": "string"
+          },
+          "packKnown": {
+            "title": "Packknown",
+            "type": "boolean"
+          },
+          "result": {
+            "enum": [
+              "NOT_REGISTERED",
+              "RECORD_MISMATCH",
+              "RECALLED",
+              "READY",
+              "TRY_LATER",
+              "WRONG_CODE",
+              "NO_SALE",
+              "ALREADY_CHECKED",
+              "ALREADY_USED",
+              "WAITING",
+              "PASSED"
+            ],
+            "title": "Result",
+            "type": "string"
+          },
+          "unitCode": {
+            "title": "Unitcode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "unitCode",
+          "packKnown",
+          "checkedAt",
+          "result"
+        ],
+        "title": "FoundCheckOut",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -520,6 +1007,67 @@
         "title": "OrganisationOut",
         "type": "object"
       },
+      "PackCheckOut": {
+        "properties": {
+          "checkedAt": {
+            "format": "date-time",
+            "title": "Checkedat",
+            "type": "string"
+          },
+          "codeResult": {
+            "enum": [
+              "NONE",
+              "RIGHT",
+              "WRONG"
+            ],
+            "title": "Coderesult",
+            "type": "string"
+          },
+          "device": {
+            "title": "Device",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "NOT_REGISTERED",
+              "RECORD_MISMATCH",
+              "RECALLED",
+              "READY",
+              "TRY_LATER",
+              "WRONG_CODE",
+              "NO_SALE",
+              "ALREADY_CHECKED",
+              "ALREADY_USED",
+              "WAITING",
+              "PASSED"
+            ],
+            "title": "Result",
+            "type": "string"
+          },
+          "stage": {
+            "enum": [
+              "SCAN",
+              "REDEEM"
+            ],
+            "title": "Stage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "checkedAt",
+          "device",
+          "stage",
+          "codeResult",
+          "result",
+          "reference"
+        ],
+        "title": "PackCheckOut",
+        "type": "object"
+      },
       "PackOut": {
         "description": "Our record of the pack, once it is known to be the one on the ledger.",
         "properties": {
@@ -569,6 +1117,25 @@
           "manufacturer"
         ],
         "title": "PackOut",
+        "type": "object"
+      },
+      "PackSaleOut": {
+        "properties": {
+          "pharmacyMsp": {
+            "title": "Pharmacymsp",
+            "type": "string"
+          },
+          "soldAt": {
+            "format": "date-time",
+            "title": "Soldat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pharmacyMsp",
+          "soldAt"
+        ],
+        "title": "PackSaleOut",
         "type": "object"
       },
       "Reason": {
@@ -1526,6 +2093,169 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/alerts": {
+      "get": {
+        "operationId": "list_alerts_api_v1_alerts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 1000000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Csrf-Token"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "medishield_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Medishield Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AlertedPackOut"
+                  },
+                  "title": "Response List Alerts Api V1 Alerts Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Alerts"
+      }
+    },
+    "/api/v1/alerts/{unit_code}": {
+      "get": {
+        "operationId": "examine_pack_api_v1_alerts__unit_code__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "unit_code",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Unit Code",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Csrf-Token"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "medishield_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Medishield Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExaminedPackOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Examine Pack"
+      }
+    },
     "/api/v1/auth/login": {
       "post": {
         "operationId": "login_api_v1_auth_login_post",
@@ -2033,6 +2763,77 @@
         "summary": "Register Units"
       }
     },
+    "/api/v1/checks/{reference}": {
+      "get": {
+        "operationId": "find_check_api_v1_checks__reference__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "reference",
+            "required": true,
+            "schema": {
+              "title": "Reference",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Csrf-Token"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "medishield_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Medishield Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FoundCheckOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Find Check"
+      }
+    },
     "/api/v1/health": {
       "get": {
         "operationId": "health_api_v1_health_get",
@@ -2053,6 +2854,268 @@
           }
         },
         "summary": "Health"
+      }
+    },
+    "/api/v1/investigations": {
+      "get": {
+        "operationId": "list_cases_api_v1_investigations_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "OPEN",
+                    "CLOSED"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 1000000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Csrf-Token"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "medishield_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Medishield Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CaseOut"
+                  },
+                  "title": "Response List Cases Api V1 Investigations Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Cases"
+      },
+      "post": {
+        "operationId": "open_case_api_v1_investigations_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Csrf-Token"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "medishield_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Medishield Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaseCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaseOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open Case"
+      }
+    },
+    "/api/v1/investigations/{case_id}/close": {
+      "post": {
+        "operationId": "close_case_api_v1_investigations__case_id__close_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Csrf-Token"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "medishield_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Medishield Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaseClose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaseOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Close Case"
       }
     },
     "/api/v1/medicines": {
