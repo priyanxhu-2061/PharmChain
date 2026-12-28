@@ -456,7 +456,7 @@ A device is represented by a random identifier in browser storage, hashed by the
 
 **How a pack is judged.** After a check is committed, the API judges the pack in the same request, in a transaction of its own. The buyer's result is decided by then. An advisory lock for each pack orders judging and the closing of a case. There is one open alert for each pack and rule. It is touched again only when its evidence changes, because R1, R2 and R4 would otherwise move with every harmless check. After a case is closed, only later checks count, for the rules and for the score.
 
-**Limits of the effort.** At most the newest 500 checks are read. Four packs are judged at a time; another waits 500 ms for a place and is then left for its next check, with one line in the log. A lock may take 500 ms, a statement 1 s and the whole judging 2 s.
+**Limits of the effort.** At most the newest 500 checks are read. Four packs are judged at a time; another waits 500 ms for a place and is then left for its next check, with one line in the log. A lock may take 500 ms, a statement 1 s and the whole judging 2 s. These three begin once the database has answered. They do not cover the wait for a free connection or a connection that has gone silent (section 16).
 
 ### Anomaly score, an Isolation Forest (implemented)
 
@@ -741,6 +741,7 @@ Further points were settled during the implementation:
 - Assumptions were needed that the plan does not have, such as the time from sale to first check. They were chosen before a rule or model had been run on simulated packs. One was added in review: 20 % of all buyers who check first do so within 180 days instead of 7, since a late first check could otherwise only have been that of a copy.
 - The score, too, sees only the checks after the last closed case. `SCORE` would otherwise come back at every check of a settled pack.
 - `times` counts changes of the evidence and is not shown on the page, where it could be read as a number of checks.
+- If a pack has a closed case and open alerts, the page says "Counted since the last case was closed", because the table below still shows the older checks.
 - `SCORE` stays open until a case is closed, although a later check may lower the score below the limit. The page says that the score "was above" its limit.
 
 **Known limits of Phase 6**
@@ -750,6 +751,9 @@ Further points were settled during the implementation:
 - Not simulated: recalled packs, records that do not match, labels that are not registered, and outcomes that are not known. In the simulation a sale older than about 210 days occurs only with copies (180 days to a first check and 30 to a second), which favours the model there. The sale of a pack whose code was copied is never recorded late, and a copy with an unknown code is never checked before the genuine sale. Phase 7 must name these.
 - Alerts and cases are in PostgreSQL only. Whoever controls the database can change them, and the ledger would not show it.
 - Under a burst of checks a pack may not be judged until its next check. Nothing repeats the judging. The limit of four is for each API process and for all packs together.
+- The time limits of judging begin once the database has answered. The final review measured an answer after 8.1 s with all connections taken for 8 s, and after 7.1 s with a connection silent for 7 s. The check is stored and its result is right by then.
+- "Last seen" can move, and a count can fall, without a new event, because old checks leave the window of a rule. 500 later checks push older ones out, for the rules and for the buyer's remark.
+- Closing a case can be answered with 503 although the case was closed, if the database's answer to the commit was lost. The page then reads the pack again; another caller must do so too.
 - A check that began before a case was closed and is committed after it raises nothing, a matter of milliseconds. A check stored just before the closing is settled with it, although the regulator has not seen it.
 - Addresses and browsers are not persons. An honest buyer with a second phone, cleared storage or another address can raise R1, R4 and R6. Wrong codes, or a check before the sale was recorded, on a buyer's own second phone cause the remark on the first.
 - Anyone with a photo of a label can raise alerts for that pack and the remark for its buyer.

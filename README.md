@@ -146,38 +146,71 @@ the images as they are, so later changes to the code are not in them. It has not
 been tried on a computer that was disconnected.
 
 **Before an update of a system whose data matter**, keep a copy of the database. `up` changes its
-tables where a new version needs it, and nothing makes a copy by itself. This writes one that only
-you can read. It holds every user and check, so keep it as safe as `secrets/`, and outside the
-project folder. Putting such a copy back was not tried in this project:
+tables where a new version needs it, and nothing makes a copy by itself. Run this in Ubuntu while the
+application is running. It writes a file with the date and time in its name into your home folder,
+which only you can read, and checks that PostgreSQL can list what is in it:
 
 ```bash
-(umask 077; docker exec medishield-app-db-1 pg_dump -U medishield -Fc medishield > ~/medishield-before.dump)
+(
+  umask 077
+  file=~/medishield-$(date +%Y%m%d-%H%M%S).dump
+  if docker exec medishield-app-db-1 pg_dump -U medishield -Fc medishield > "$file.part" &&
+    [ -s "$file.part" ] &&
+    docker exec -i medishield-app-db-1 pg_restore --list < "$file.part" > /dev/null &&
+    mv "$file.part" "$file"
+  then
+    echo "Backup: $file"
+  else
+    rm -f "$file.part"
+    echo "NO BACKUP WAS MADE"
+    exit 1
+  fi
+)
 ```
 
-**Going back to an older version.** It cannot start with the newer database. Run this in Ubuntu while
-the project folder still has this version. Then check out the older one and run `bash app.sh up`.
-**Each of the two last commands deletes data, and nothing brings them back:**
+Go on only if the last line begins with `Backup:`. **Keep a copy of the folder `secrets/` with it.** The
+pepper is there, and without it no scratch code can be checked. Both are secret: the file holds every
+user and check. Putting such a copy back was not tried in this project.
+
+**Going back to an older version.** It cannot start with the newer database, so the newer tables must
+go first, while the project folder still has this version. Make a backup as above. Then run this in
+Ubuntu, in the project folder. It deletes nothing, and closes port 5174, which versions before Phase 5
+do not know:
 
 ```bash
-bash app.sh up   # closes port 5174, which versions before Phase 5 do not know
-# To Phase 5: deletes all alerts and cases. The checks stay.
+bash app.sh up
+```
+
+Then run **one** of the next two commands, not both.
+
+To Phase 5, run only this. **It deletes for good all alerts, and all cases with their decisions.** The
+checks and the used codes stay:
+
+```bash
 APP_UID=$(id -u) APP_GID=$(id -g) docker compose run --rm migrate alembic downgrade 0007
-# Or further back, to a version without the buyer's check: deletes also the records of all checks and
-# of who used which code.
+```
+
+To a version before Phase 5, run only this instead. **It deletes for good all alerts and cases, the
+records of all checks, and who used which code:**
+
+```bash
 APP_UID=$(id -u) APP_GID=$(id -g) docker compose run --rm migrate alembic downgrade 0006
 ```
 
-After the second, the ledger still knows the used packs. So after a later update their buyers read
-"Code already used", also on the device that used the code. The way back from Phase 6 was run only
-on the test database (`backend/tests/test_schema.py`), not on a running system.
+The ledger still knows the used packs then. So after a later update their buyers read "Code already
+used", also on the device that used the code.
+
+After the one command, check out the older version and run `bash app.sh up`. The way back from Phase 6
+was run only on the test database (`backend/tests/test_schema.py`), not on a running system.
 
 `test/app.test.sh` stops the manufacturer's gateway for a short time, and suspends the distributor
 and approves it again. It opens port 5174 to the network for about half a minute, with a
 certificate of its own, and then puts your `phone-*` files back. It leaves behind four deactivated
 users and one medicine in the database, and in the database and on the ledger four batches with ten
 units, their shipments, sales and checks, one rejected recall and one approved one. In the database
-alone it leaves the alerts of these checks and one closed case. It approves a recall of its own
-batch only. Run nothing else beside it, and do not run it while phones are using port 5174.
+alone it leaves four closed cases, which settle the alerts of its packs. If it stops with FAIL, some
+packs can stay in the regulator's list. It approves a recall of its own batch only. Run nothing else
+beside it, and do not run it while phones are using port 5174.
 
 On a network that inspects HTTPS, the image build cannot verify the download
 servers. Give it that network's certificate file, without turning verification
@@ -420,7 +453,8 @@ To try it, take a pack that the pharmacy has sold:
 5. "Close the case". Choose "No copy found", "Suspected copy" or "Inconclusive", and give a reason
    of 1 to 2,000 characters. **A closed case cannot be changed.** All open alerts of the pack are
    settled with it, and the pack leaves the list. The counts start again: a later check is judged
-   without the earlier ones.
+   without the earlier ones. If the pack is listed again, the page says "Counted since the last case
+   was closed", while the table of checks still shows the older ones too.
 6. After "Suspected copy" the page has a link to ask for a recall of the batch. Nothing is asked for
    by itself, and no case stops a sale.
 
@@ -601,8 +635,10 @@ showing them. Other settings come from the environment:
 
 - Most tests make their own medicine and batch, named `UI-...`, with packs, shipments, sales,
   recalls, checks and used codes, and with them alerts and closed cases. They **stay** in the database
-  and, but for checks, alerts and cases, on the ledger. Some of the packs stay in the regulator's
-  list of alerts, because no test settles them. No organisation is suspended and no user is changed.
+  and, but for checks, alerts and cases, on the ledger. At its end each test closes a case for the packs
+  that it made suspicious, so a whole run leaves none of them in the regulator's list. A test that
+  fails before its end leaves its packs there. So can an anomaly score above its limit, for a pack
+  with ordinary checks. No organisation is suspended and no user is changed.
 - The tests accept the self-signed certificate. This holds only for the browsers that they
   start.
 - The pictures for the simulated camera show QR codes only. They are in a temporary folder that
@@ -1049,7 +1085,7 @@ The buyer's check:
 
 - **It is about the label and its history.** Nobody can tell from it what is inside a pack.
 - If a copy is checked before the pack it was copied from, the copy passes, and the honest buyer reads
-  "Code already used". Only then is there an alert.
+  "Code already used". Only a later check, such as the genuine buyer's, raises the alert.
 - A forged label can lead to another website that looks the same and shows any result. Compare the
   address, or open the page yourself and use its scanner. The scanner never opens an address.
 - Whoever has the QR code of a pack can block its codes for an hour with ten wrong ones, and keep it
@@ -1110,12 +1146,24 @@ Clone detection:
 - **Judging can be left out.** At most four packs are judged at a time, and a check waits at most
   half a second for a place and two for the judging. Under a burst of checks, also of other packs,
   a pack may stay unjudged until its **next** check. Nothing repeats it.
+- **These time limits begin once the database has answered.** They cover neither the wait for a free
+  connection to it nor a connection that has gone silent. The final review of Phase 6 measured an
+  answer after 8.1 s with all connections taken for 8 s, and after 7.1 s with a connection silent for
+  7 s. The check is stored and its result is right by then; the buyer only waits for it.
 - Checks made before Phase 6 are judged only when the pack is checked again.
 - A check that began before a case was closed and is stored just after raises nothing: a gap of
   milliseconds. A check that is stored just before is settled with the case, although nobody has
   seen it.
-- At most the newest 500 checks of a pack are judged, and the newest 100 are shown. A check that was
-  found by its reference is not marked on the page, and is not in the table if it is older.
+- At most the newest 500 checks of a pack are judged, and the newest 100 are shown. So 500 later
+  checks push older ones out, for the rules and also for the buyer's remark. A check that was found by
+  its reference is not marked on the page, and is not in the table if it is older.
+- "Last seen" can move, and a count can fall, without a new event of that kind: the rules with a time
+  window no longer count old checks, and any later check of the pack works the numbers out again.
+- Closing a case can be answered with 503 although the case was closed, if the database's own answer
+  was lost. The page then reads the pack again and says what it finds. With `curl`, read
+  `GET /alerts/{unit_code}` before you close it again.
+- A fourth device whose own scan could not be stored is not counted, so its buyer does not get the
+  remark for four devices.
 - Each check is judged after it is stored, so its buyer waits a little longer for the answer.
 - Only the regulator sees alerts. No e-mail or message is sent. Packs that were checked by the same
   device are not linked.
