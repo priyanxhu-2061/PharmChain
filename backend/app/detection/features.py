@@ -27,7 +27,9 @@ NO_GAP = timedelta(days=90) / HOUR
 
 def of(pack: Pack, now: datetime) -> list[float]:
     """The values in the order of NAMES, from what was known at `now`."""
-    checks = [check for check in pack.checks if check.at <= now]
+    known = [check for check in pack.checks if check.at <= now]
+    # The gaps need the order of time, whatever order the caller has read them in.
+    checks = sorted(known, key=lambda check: check.at)
     gaps = [(later.at - earlier.at) / HOUR for earlier, later in pairwise(checks)] or [NO_GAP]
     sold = pack.sale_at is not None and pack.sale_at <= now
     amounts = [

@@ -51,6 +51,12 @@ def test_a_pack_without_checks_raises_nothing():
     assert judge(pack(), NOW) == []
 
 
+def test_an_entry_that_was_not_compared_raises_nothing():
+    # Too many wrong codes before it: the code was not looked at.
+    late = [Check(NOW - hours(1), BUYER, "REDEEM", "NONE", "TRY_LATER")] * 6
+    assert judge(pack(*late), NOW) == []
+
+
 def test_an_honest_path_raises_nothing():
     honest = pack(
         scan(hours(3)),
@@ -241,21 +247,39 @@ def test_for_the_buyer_too_only_checks_after_since_and_up_to_now_count():
 # --- The package itself ---
 
 
+FILES = sorted(Path(detection.__file__).parent.rglob("*.py"))
+
+
+def imported(file: Path) -> set[str]:
+    names = set()
+    for node in ast.walk(ast.parse(file.read_text())):
+        if isinstance(node, ast.Import):
+            names |= {alias.name for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            names.add("." * node.level + (node.module or ""))
+    return names
+
+
+def called(file: Path) -> set[str]:
+    """The last part of each name that is called: "now" for datetime.now()."""
+    calls = [node.func for node in ast.walk(ast.parse(file.read_text())) if type(node) is ast.Call]
+    return {getattr(func, "attr", getattr(func, "id", "")) for func in calls}
+
+
 def test_the_package_imports_only_itself_and_the_standard_library():
-    files = sorted(Path(detection.__file__).parent.rglob("*.py"))
-    assert {"checks.py", "features.py", "rules.py"} <= {file.name for file in files}
-    imported = set()
-    for file in files:
-        for node in ast.walk(ast.parse(file.read_text())):
-            if isinstance(node, ast.Import):
-                imported |= {alias.name for alias in node.names}
-            elif isinstance(node, ast.ImportFrom):
-                imported.add("." * node.level + (node.module or ""))
+    assert {"checks.py", "features.py", "rules.py"} <= {file.name for file in FILES}
     foreign = {
         name
-        for name in imported
+        for name in set().union(*map(imported, FILES))
         if name.split(".")[0] not in sys.stdlib_module_names
         and name != "app.detection"
         and not name.startswith("app.detection.")
     }
     assert foreign == set()
+
+
+@pytest.mark.parametrize("file", FILES, ids=lambda file: file.name)
+def test_the_package_reads_no_clock(file):
+    # The time is an argument. Otherwise the simulator could not judge a pack at another moment.
+    assert not called(file) & {"now", "utcnow", "today"}
+    assert "time" not in imported(file)

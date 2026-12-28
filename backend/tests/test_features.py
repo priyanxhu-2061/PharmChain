@@ -87,6 +87,11 @@ def test_a_check_at_this_moment_counts():
     assert of(PACK, after(4))["scans"] == log1p(3)
 
 
+def test_the_order_of_the_checks_does_not_matter():
+    turned = replace(PACK, checks=PACK.checks[::-1])
+    assert features.of(turned, after(24)) == features.of(PACK, after(24))
+
+
 @pytest.mark.parametrize("count", [0, 1])
 def test_without_two_checks_both_gaps_are_90_days(count):
     values = of(replace(PACK, checks=PACK.checks[:count]), after(24))
@@ -99,6 +104,12 @@ def test_without_a_sale_up_to_now(sale_at):
     values = of(replace(PACK, sale_at=sale_at), after(5))
     assert values["hours_since_sale"] == 0
     assert values["no_sale"] == 1
+
+
+def test_a_sale_at_this_moment_counts():
+    values = of(PACK, SALE)
+    assert values["hours_since_sale"] == 0
+    assert values["no_sale"] == 0
 
 
 def test_scans_after_a_use_by_an_unknown_device_are_not_counted():
