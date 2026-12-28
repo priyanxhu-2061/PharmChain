@@ -16,10 +16,10 @@ const pack = (more: Pack = {}): Answer => ({ status: 200, json: examined(more) }
 const withCase = (more = {}) => pack({ cases: [openCase(more)] });
 const closed = (more = {}) => pack({ cases: [closedCase(more)], openAlerts: [], settledAlerts: [alert({ caseId: 'case-1' })] });
 
-async function open(first: Answer, answers: Parameters<typeof fakeApi>[0] = {}) {
+async function open(first: Answer, answers: Parameters<typeof fakeApi>[0] = {}, client = createQueryClient()) {
     window.history.replaceState(null, '', `/alerts/${code(1)}`);
     const server = fakeApi({ 'GET /auth/me': person('REGULATOR'), [GET]: first, 'GET /organisations': { status: 200, json: organisations() }, ...answers });
-    render(<App client={createQueryClient()}/>);
+    render(<App client={client}/>);
     await screen.findByRole('region', { name: 'The pack' });
     return { server, user: userEvent.setup() };
 }
@@ -148,6 +148,63 @@ test('if the pack cannot be read either, the page says so and lets the user read
     await screen.findByText('This case is closed');
 });
 
+test('an older case that is closed does not stand for the one that was to be closed', async () => {
+    const both = pack({ cases: [openCase(), closedCase({ id: 'case-0' })] });
+    const { user } = await open(both, { [CLOSE]: noConnection });
+    await fill(user);
+    await send(user);
+    await screen.findByText(/still shows this case as open/);
+    expect(screen.queryByText('This case is closed')).toBeNull();
+    await user.click(await screen.findByRole('button', { name: 'Close the case' }));
+    expect(reason()).toBe('Both phones are theirs.');
+});
+
+test.each<[string, Answer, string]>([['done', closed(), 'This case is closed'], ['not done', withCase(), 'Outcome not known']])(
+    'after a lost answer that shows as %s the focus goes to the notice', async (_, now, title) => {
+        const { server, user } = await open(withCase(), { [CLOSE]: noConnection });
+        await fill(user);
+        server.answers[GET] = now;
+        await send(user);
+        await screen.findByText(/so the pack was read again/);
+        expect(document.activeElement).not.toBe(document.body);
+        expect(document.activeElement!.textContent).toContain(title);
+    });
+
+// --- Another pack, and one that is gone ---
+
+function goTo(number: number) {
+    act(() => {
+        // With the place in the history that the router itself writes.
+        const { idx = 0 } = (window.history.state ?? {}) as { idx?: number };
+        window.history.pushState({ usr: null, key: `pack-${idx + 1}`, idx: idx + 1 }, '', `/alerts/${code(number)}`);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    return screen.findByText(code(number), { selector: 'code' });
+}
+
+test('the result and the window of one pack do not go on to the next one', async () => {
+    const second = { [`GET /alerts/${code(2)}`]: { status: 200, json: examined({ unitCode: code(2) }) } };
+    const { user } = await open(pack(), { [OPEN]: { status: 201, json: openCase() }, ...second });
+    await openIt(user);
+    await screen.findByText('You have opened a case.');
+    await goTo(2);
+    expect(screen.queryByText('You have opened a case.')).toBeNull();
+    await user.click(await screen.findByRole('button', { name: 'Open a case' }));
+    await goTo(1);
+    await screen.findByRole('button', { name: 'Open a case' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+test('for a pack that is gone since it was read nothing is offered', async () => {
+    const client = createQueryClient();
+    const { server } = await open(pack(), {}, client);
+    expect(button('Open a case')).not.toBeNull();
+    server.answers[GET] = refusal(404, 'NOT_FOUND');
+    await act(() => client.invalidateQueries());
+    await screen.findByText('The newest data could not be read');
+    expect(button('Open a case')).toBeNull();
+});
+
 // --- Somebody else was there ---
 
 test('a case that was closed already is shown with its decision, person and time', async () => {
@@ -174,9 +231,13 @@ test('a case that was opened already is shown with its person and time', async (
 test('a window that is open while another person settles this case does not go on to the next one', async () => {
     const { server, user } = await open(withCase(), { [CLOSE]: refusal(409, 'CONFLICT') });
     await fill(user);
-    server.answers[GET] = pack({ cases: [openCase({ id: 'case-2' }), closedCase()] });
+    server.answers[GET] = pack({ cases: [openCase({ id: 'case-2' }), closedCase({ decision: 'INCONCLUSIVE', closedBy: 'other@regulator.example' })] });
     await send(user);
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const notice = (await screen.findByText('This case is closed')).closest('[role=status]')!;
+    expect(notice.textContent).toMatch(/Inconclusive.*other@regulator\.example.*2026-12-28.*took too long and was stopped\. Another one closed the case/);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(page()).not.toMatch(/[Nn]othing was changed|Not done|still here|request came/);
+    expect(document.activeElement!.textContent).toContain('This case is closed');
     await user.click(await screen.findByRole('button', { name: 'Close the case' }));
     expect(reason()).toBe('');
 });
@@ -185,7 +246,7 @@ test('a closing that took too long says so, and what was typed stays in the wind
     const { server, user } = await open(withCase(), { [CLOSE]: refusal(409, 'CONFLICT') });
     await fill(user);
     await send(user);
-    await dialog().findByText(/took too long.*nothing was changed.*still here/);
+    await dialog().findByText(/took too long.*this request changed nothing.*still here/i);
     expect(reason()).toBe('Both phones are theirs.');
     server.answers[CLOSE] = { status: 200, json: closedCase() };
     await waitFor(() => expect(dialog().getByRole('button', { name: 'Close the case' }).getAttribute('aria-disabled')).toBe('false'));

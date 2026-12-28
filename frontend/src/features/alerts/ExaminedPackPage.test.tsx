@@ -44,7 +44,7 @@ test('every alert has its sentence, and the score its meaning, once', async () =
     const why = await part('Why it is listed');
     expect(why.getAllByRole('listitem')).toHaveLength(3);
     const [first, second] = why.getAllByRole('listitem').map(item => item.textContent);
-    expect(first).toMatch(/High.*Code used again.*entered 2 times after another device.*2026-12-26.*2026-12-28/);
+    expect(first).toMatch(/High.*Code used again.*entered 2 times after its first use.*2026-12-26.*2026-12-28/);
     expect(second).toMatch(/Medium.*3 times within 24 hours/);
     expect(why.getByText('0.71')).toBeDefined();
     expect(why.getAllByText(/learned from simulated behaviour/)).toHaveLength(1);

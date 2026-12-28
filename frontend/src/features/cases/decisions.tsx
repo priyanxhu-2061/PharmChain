@@ -115,7 +115,8 @@ export function CloseDialog({ closing, possible, reading }: Props & { closing: R
         <StepDialog title="Close the case?" step={closing} possible={possible} done="You have closed the case."
             about={write.state === 'committed' ? 'The alerts that were settled with it are listed below.' : undefined}
             unclear={<FindingOut write={write} reading={reading}/>}
-            words={{ CONFLICT: 'This took too long, so it was stopped, and nothing was changed. What you typed is still here. Try again in a moment.' }}>
+            // If another request closed the case meanwhile, lostAnswer.tsx says so once the pack was read.
+            words={{ CONFLICT: `This took too long and was stopped. This request changed nothing. ${closing.dialog.shown && possible ? 'What you typed is still here. Try again in a moment.' : ''}` }}>
             <CloseForm closing={closing} reading={reading}/>
         </StepDialog>
     );

@@ -25,7 +25,8 @@ interface RuleText {
 const RULES: Record<Alert['rule'], RuleText> = {
     R1: {
         short: 'Code used again', evidence: ['already_used'],
-        sentence: used => `The right scratch code was entered ${times(used)} after another device had used it.`,
+        // The device of the first use is not known if only the ledger has that use.
+        sentence: used => `The right scratch code was entered ${times(used)} after its first use, not counting the device known to have used it first.`,
     },
     R2: {
         short: 'Code used without a sale', evidence: ['no_sale'],
@@ -69,7 +70,7 @@ export function sentenceFor(rule: string, evidence: Record<string, number>): str
     return numbers.every(number => typeof number === 'number') ? text.sentence(...numbers) : `${text.short}.`;
 }
 
-export const SCORE_NOTE = 'The score was learned from simulated behaviour, not from real buyers. It orders the list and proves nothing.';
+export const SCORE_NOTE = 'The score was learned from simulated behaviour, not from real buyers. The list shows the most severe packs first, and among equally severe ones those with the highest score. The score proves nothing.';
 export const NO_PROOF = 'An alert is a reason to look, not a proof. A device is one browser at one address, so one person can have several.';
 
 const DONE: Record<string, string> = {

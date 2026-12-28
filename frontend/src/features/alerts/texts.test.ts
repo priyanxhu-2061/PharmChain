@@ -4,8 +4,8 @@ import { TEXTS } from '../../verify/texts';
 import { DECISIONS, NO_PROOF, SCORE_NOTE, SEVERITIES, sentenceFor, shortFor, toldTheBuyer, whatWasDone } from './texts';
 
 test.each<[string, Record<string, number>, string]>([
-    ['R1', { already_used: 1 }, 'The right scratch code was entered once after another device had used it.'],
-    ['R1', { already_used: 3 }, 'The right scratch code was entered 3 times after another device had used it.'],
+    ['R1', { already_used: 1 }, 'The right scratch code was entered once after its first use, not counting the device known to have used it first.'],
+    ['R1', { already_used: 3 }, 'The right scratch code was entered 3 times after its first use, not counting the device known to have used it first.'],
     ['R2', { no_sale: 1 }, 'The right scratch code was entered once while no sale of this pack was recorded.'],
     ['R2', { no_sale: 2 }, 'The right scratch code was entered 2 times while no sale of this pack was recorded.'],
     ['R3', { wrong_codes: 3, hours: 24 }, 'A wrong scratch code was entered 3 times within 24 hours.'],
@@ -60,6 +60,10 @@ test('what the buyer was told has the words of the page of the buyer', () => {
         expect(toldTheBuyer(result)).toBe(title);
     }
     expect(toldTheBuyer('READY')).toBe('Label found, code asked for');
+});
+
+test('the score is said to order only within one severity', () => {
+    expect(SCORE_NOTE).toBe('The score was learned from simulated behaviour, not from real buyers. The list shows the most severe packs first, and among equally severe ones those with the highest score. The score proves nothing.');
 });
 
 test('no text calls a pack copied, fake or genuine', () => {

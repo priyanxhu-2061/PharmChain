@@ -416,7 +416,6 @@ def test_a_slow_judgement_is_stopped(pack, monkeypatch):
 
 def test_a_closing_that_takes_too_long_in_all_leaves_the_case_open(pack, monkeypatch):
     """No single statement is too slow here. PostgreSQL then ends the connection."""
-    monkeypatch.setattr(alerts, "TRANSACTION_MS", 300)
     pack.second_use()
     case_id = pack.opened()
 
@@ -425,6 +424,8 @@ def test_a_closing_that_takes_too_long_in_all_leaves_the_case_open(pack, monkeyp
             session.execute(func.pg_sleep(0.1))
 
     with monkeypatch.context() as slowed:
+        # Only here: the closing at the end must succeed, also on a slow computer.
+        slowed.setattr(alerts, "TRANSACTION_MS", 300)
         slowed.setattr(alerts, "judge_pack", slow)
         assert code_of(pack.close(case_id)) == (503, "DATABASE_UNAVAILABLE")
     assert pack.case().status == "OPEN" and len(pack.audit()) == 1
