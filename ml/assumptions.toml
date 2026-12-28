@@ -3,7 +3,7 @@
 # These numbers are invented. No measured data on buyers, in Nepal or elsewhere, was used. The project
 # owner approved them on 28 December 2026, before any rule or model had been run on simulated packs.
 # They are not changed because of a result. The numbers marked "added while building, not in the
-# plan" were chosen before the simulator was written.
+# plan" were chosen before the simulator was written, but for one that says so.
 #
 # A share is a number from 0 to 1. "Evenly" means that every value in the range is equally likely.
 
@@ -57,6 +57,12 @@ most_tries_of_a_wrong_code = 3
 
 # From the sale of a pack or of a copy to its buyer's first check, evenly from 0.
 first_check_within_days = 7
+# This share of all buyers who check does so later: evenly within the longer time instead. People keep
+# medicine for months. Buyers of copies and the first users of a copied code are among them.
+# Added after the simulator was written, in review, and from the numbers alone, not from a result:
+# without it, a first check long after the sale could only have been that of a copy.
+late_first_checks = 0.20
+late_first_check_within_days = 180
 # Between two steps of one check, a scan or an entry of the code, evenly from 0.
 minutes_between_steps = 5
 # From the buyer's first check to the scan by a family member, evenly from 0.
@@ -82,10 +88,11 @@ COPY_CHECKED_FIRST = 0.20
 # - Checking again, the scan by a family member and the late record of a sale count from the end of
 #   the buyer's first check.
 # - The code of a pack in CODE_COPIED_AFTER_USE or COPY_CHECKED_FIRST is used, by definition. So its
-#   sale is always recorded, and the first user always checks and enters the code.
+#   sale is always recorded at once, never late, and the first user always checks and enters the code.
 # - The copies are sold from the sale of the genuine pack on (LABEL_ONLY), or from the first use on
 #   (the other two). In COPY_CHECKED_FIRST, one of the copies is sold together with the genuine pack
 #   and used first. If the genuine buyer checks, the days to that check count from this use.
+# - So a copy with an unknown code is never checked before the genuine pack is sold.
 
 # The first and the last seed of each purpose. No run is used for two purposes.
 [seeds]
