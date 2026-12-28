@@ -184,7 +184,8 @@ test('a double click sends one request', async () => {
 test.each([['no connection', noConnection], ['an answer that is no JSON', { status: 502, text: '<html>' }], ['a success that is no result', { status: 200, json: {} }],
     ['an unknown result', { status: 200, json: { ...check('PASSED'), result: 'SOMETHING_NEW' } }], ['a result of the label alone', { status: 200, json: check('READY') }],
     ['a pass that says nothing of the expiry', { status: 200, json: { ...check('PASSED'), expired: undefined } }],
-    ['a pass that says nothing of a recall', { status: 200, json: { ...check('PASSED'), recallRequested: undefined } }]] as const)(
+    ['a pass that says nothing of a recall', { status: 200, json: { ...check('PASSED'), recallRequested: undefined } }],
+    ['a pass that says nothing of unusual activity', { status: 200, json: { ...check('PASSED'), unusualActivity: undefined } }]] as const)(
     'a lost answer (%s) shows "Not confirmed yet", and "Ask again" repeats the key', async (_, lost) => {
         const { server, user } = open({ [REDEEM]: lost });
         await enter(user);
@@ -259,6 +260,13 @@ test.each([[429, 'TOO_MANY_REQUESTS'], [503, 'LEDGER_UNAVAILABLE'], [503, 'DATAB
         // Still where the buyer pressed, so that pressing again is easy.
         expect(document.activeElement).toBe(press('Check this pack'));
     });
+
+test('an answer to a label may leave out unusual activity, and one to a code brings it', async () => {
+    const { user } = open({ [SCAN]: { status: 200, json: { ...check('READY'), unusualActivity: undefined } }, [REDEEM]: told('PASSED', { unusualActivity: true }) });
+    await enter(user);
+    await heading('Unusual activity was seen for this pack');
+    expect(screen.getByRole('heading', { level: 2, name: 'Registered pack: checks passed' })).toBeDefined();
+});
 
 test('no answer about the label names the connection', async () => {
     const { server, user } = open({ [SCAN]: noConnection });

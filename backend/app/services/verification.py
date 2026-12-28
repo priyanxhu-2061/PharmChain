@@ -56,6 +56,8 @@ class LabelCheck:
     # What the scratch code is compared with. The ledger's hash covers it, so with the results
     # RECALLED and READY it is the right one.
     verifier: bytes | None = field(default=None, repr=False)
+    # At the moment when this device used the code. Known only then.
+    unusual_activity: bool = False
     checked_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
@@ -293,6 +295,8 @@ def told(
         reference=reference,
         checked_at=check.checked_at,
         first_used_at=first_used_at,
+        # No other result tells of it: somebody who tries out codes could learn from it.
+        unusual_activity=result == "PASSED" and check.unusual_activity,
     )
 
 

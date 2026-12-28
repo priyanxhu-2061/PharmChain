@@ -184,6 +184,10 @@
             ],
             "title": "Result",
             "type": "string"
+          },
+          "unusualActivity": {
+            "title": "Unusualactivity",
+            "type": "boolean"
           }
         },
         "required": [
@@ -193,7 +197,8 @@
           "recallRequested",
           "reference",
           "checkedAt",
-          "firstUsedAt"
+          "firstUsedAt",
+          "unusualActivity"
         ],
         "title": "CheckOut",
         "type": "object"

@@ -34,9 +34,18 @@ def get_session() -> Iterator[Session]:
 
 def let_go(session: Session, error: Exception, what: str) -> None:
     """After an error that the caller goes on without: logs it, and leaves the session usable."""
+    log_fault(error, what)
+    end(session)
+
+
+def log_fault(error: Exception, what: str) -> None:
     # Never the message: it can quote the row.
     state = getattr(getattr(error, "orig", None), "sqlstate", None) or "no SQLSTATE"
     log.error("%s: %s (%s)", what, type(error).__name__, state)
+
+
+def end(session: Session) -> None:
+    """Ends a transaction with nothing to keep, even if its connection is lost."""
     try:
         session.rollback()
     except Exception:

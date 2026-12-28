@@ -25,9 +25,11 @@ const RESULTS = { scan: FOR_LABEL, redeem: FOR_CODE };
 const field = (body: unknown, name: string): unknown =>
     typeof body === 'object' && body !== null ? (body as Record<string, unknown>)[name] : undefined;
 
-// Without a word on expiry or recall, a pack could look like a clean pass.
-const isCheck = (body: unknown, results: Check['result'][]): body is Check =>
-    (results as unknown[]).includes(field(body, 'result')) && typeof field(body, 'expired') === 'boolean' && typeof field(body, 'recallRequested') === 'boolean';
+// Without a word on expiry, recall or, after the code, unusual activity, a pack could look like a clean
+// pass.
+const isCheck = (body: unknown, path: 'scan' | 'redeem'): body is Check =>
+    (RESULTS[path] as unknown[]).includes(field(body, 'result')) &&
+    ['expired', 'recallRequested', ...(path === 'redeem' ? ['unusualActivity'] : [])].every(name => typeof field(body, name) === 'boolean');
 
 export async function ask(
     path: 'scan' | 'redeem', body: { label: string; device: string; code?: string }, key?: string,
@@ -53,7 +55,7 @@ export async function ask(
         clearTimeout(timer);
     }
     if (response.ok) {
-        return isCheck(answer, RESULTS[path]) ? answer : 'NO_ANSWER';
+        return isCheck(answer, path) ? answer : 'NO_ANSWER';
     }
     if (typeof field(answer, 'code') !== 'string') {
         return 'NO_ANSWER';

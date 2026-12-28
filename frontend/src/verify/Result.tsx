@@ -33,8 +33,8 @@ export const Head = ({ tone, icon: Icon, title, lines }: { tone: Tone; icon: Luc
         {lines.map(line => <p key={line} className="mt-2">{line}</p>)}
     </div>
 );
-const headOf = ({ title, advice, tone }: Remark) =>
-    <Head tone={tone === 'error' ? 'bad' : 'warning'} icon={TriangleAlert} title={title} lines={[advice]}/>;
+const headOf = ({ title, advice, tone, icon }: Remark) =>
+    <Head tone={tone === 'error' ? 'bad' : 'warning'} icon={icon} title={title} lines={[advice]}/>;
 
 interface Props {
     check: Check;
@@ -53,8 +53,8 @@ export function Result({ check, unanswered = false, sending, onAgain, onLeave }:
     const [tone, icon] = LOOKS[code];
     const lines = [...(unanswered ? [words.lost] : []), advice, ...(firstUse && check.firstUsedAt ? [firstUse(momentOf(check.firstUsedAt))] : [])];
     const remarks = remarksOn(check);
-    // An expired pack, or one that may be recalled, must not look like a pass at first sight. So the
-    // remark is then the heading, and the result stands below it without its colour.
+    // A pack that is expired, may be recalled or had unusual activity must not look like a pass at first
+    // sight. So the remark is then the heading, and the result stands below it without its colour.
     const [first, ...others] = remarks;
     const remarkLeads = tone === 'good' && first;
     const again = code === 'WRONG_CODE' ? words.enterAgain : code === 'NO_SALE' ? words.checkAgain : words.askAgain;

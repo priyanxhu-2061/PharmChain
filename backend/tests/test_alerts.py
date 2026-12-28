@@ -17,7 +17,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from test_migrate import role_engine as role_engine  # a fixture
-from test_redeem import OTHER_DEVICE, WRONG, SoldPack
+from test_redeem import OTHER_DEVICE, WRONG, A, B, C, D, SoldPack
 from test_verify import DEVICE, UNIT, UNIT_READ, code_of
 
 from app.core.db import get_engine
@@ -37,23 +37,10 @@ from app.services import alerts, verification
 from app.services import ledger as service
 from app.services.effects import RECORD_SALE, REDEEM, REGISTER_UNITS
 
-A, B, C, D = (letter * 64 for letter in "abcd")
 MODEL = forest.load(forest.MODEL)
 
 
 class JudgedPack(SoldPack):
-    def add(self, ago=0.0, device=A, stage="SCAN", code_result="NONE", result="READY") -> None:
-        """A check so many minutes ago, straight into the table, so that nothing judges it."""
-        self.db.rollback()
-        self.db.add(
-            ScanRecord(
-                unit_id=self.unit_id, submitted_code=UNIT, device_hash=device, stage=stage,
-                code_result=code_result, result=result, reference=uuid.uuid4().hex[:8],
-                scanned_at=func.now() - timedelta(minutes=ago),
-            )
-        )  # fmt: skip
-        self.db.commit()
-
     def add_many(self, count: int) -> None:
         """Old checks, one each minute, the newest a day ago."""
         self.db.rollback()
@@ -101,28 +88,6 @@ class JudgedPack(SoldPack):
         found = {row.rule_code: row for row in rows}
         assert len(found) == len(rows)
         return found
-
-    def close_case(self, closed_at=None) -> uuid.UUID:
-        """As Task 5 will: the open alerts go to the case."""
-        self.db.rollback()
-        person = self.db.scalar(select(User.id).limit(1))
-        case = Investigation(
-            unit_id=self.unit_id, opened_by=person, status="CLOSED", decision="NO_COPY_FOUND",
-            notes="n", closed_by=person,
-            closed_at=func.clock_timestamp() if closed_at is None else closed_at,
-        )  # fmt: skip
-        self.db.add(case)
-        self.db.flush()
-        self.db.execute(
-            update(SuspiciousActivity)
-            .where(
-                SuspiciousActivity.unit_id == self.unit_id,
-                SuspiciousActivity.investigation_id.is_(None),
-            )
-            .values(investigation_id=case.id)
-        )
-        self.db.commit()
-        return case.id
 
     def record(self, function_name: str, status: str) -> uuid.UUID:
         """A sale or a use, whose ledger write has this status."""
@@ -187,6 +152,15 @@ def test_only_the_newest_500_checks_of_this_pack_are_read(pack):
     checks = alerts.load_pack(pack.db, pack.unit_id).checks
     assert len(checks) == 500
     assert [each.device for each in checks] == [A] * 499 + [B]
+
+
+def test_up_to_a_moment_the_newest_500_checks_until_then_are_read(pack):
+    pack.add_many(600)
+    everything = [scan.scanned_at for scan in pack.rows(ScanRecord)]
+    until = sorted(everything)[-51]
+    checks = alerts.load_pack(pack.db, pack.unit_id, until).checks
+    # The one at that very moment included.
+    assert [each.at for each in checks] == sorted(everything)[50:550]
 
 
 @pytest.mark.parametrize("status", ["PENDING", "FAILED", "COMMITTED"])
@@ -678,7 +652,8 @@ def test_a_wrong_code_is_still_told_and_counted(pack, monkeypatch, caplog):
 
 def test_the_limits_stay_under_three_seconds():
     assert max(alerts.STATEMENT_MS, alerts.LOCK_MS) <= alerts.TRANSACTION_MS
-    assert alerts.PLACE_MS + alerts.TRANSACTION_MS < 3000
+    # Judging, and before it the four statements of unusual_activity().
+    assert 4 * alerts.REMARK_MS + alerts.PLACE_MS + alerts.TRANSACTION_MS < 3000
 
 
 @pytest.fixture

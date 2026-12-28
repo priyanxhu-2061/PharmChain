@@ -172,7 +172,7 @@ const INVENTED: Check = {
         brandName: 'Example', genericName: 'paracetamol', strength: '500 mg', dosageForm: 'tablet', batchNo: 'INVENTED-1',
         manufactureDate: '2026-01-01', expiryDate: '2099-12-12', manufacturer: 'Example manufacturer',
     },
-    expired: false, recallRequested: false, reference: 'K7QM2XPA', checkedAt: '2026-12-27T12:00:00Z', firstUsedAt: null,
+    expired: false, recallRequested: false, reference: 'K7QM2XPA', checkedAt: '2026-12-27T12:00:00Z', firstUsedAt: null, unusualActivity: false,
 };
 const RESULTS: [Check['result'], string][] = [
     ['NOT_REGISTERED', 'Not registered'], ['RECORD_MISMATCH', 'Record does not match'], ['RECALLED', 'Recalled: do not use'],
@@ -230,6 +230,14 @@ test('every screen of the check passes axe and has no sideways scroll', async ({
     answer = { result: 'PASSED', expired: true, recallRequested: true };
     letGo();
     await look('Expired');
+    await expect(page.getByRole('heading', { level: 2, name: PASSED })).toBeVisible();
+
+    // Nor does one with unusual activity.
+    await open({});
+    await codeField(page).fill(NO_CODE_OF_OURS);
+    answer = { result: 'PASSED', unusualActivity: true };
+    await send();
+    await look('Unusual activity was seen for this pack');
     await expect(page.getByRole('heading', { level: 2, name: PASSED })).toBeVisible();
 
     for (const [result, heading] of RESULTS) {

@@ -1,5 +1,7 @@
 """Judges a pack after each buyer's check that was stored, and keeps what it finds for the
 regulator. The buyer's answer is known by then: nothing here may change it or hold it up for long.
+
+The one thing for the buyer is unusual_activity(), a remark beside "passed".
 """
 
 import logging
@@ -9,14 +11,14 @@ from datetime import datetime
 from functools import lru_cache
 from threading import BoundedSemaphore, Lock
 
-from sqlalchemy import Select, func, or_, select, update
+from sqlalchemy import Row, Select, and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.core.db import let_go
+from app.core.db import let_go, log_fault
 from app.detection import features, forest
 from app.detection.checks import Check, Pack
-from app.detection.rules import Finding, judge
+from app.detection.rules import Finding, judge, unusual_for
 from app.models import (
     BlockchainTransaction,
     Investigation,
@@ -35,6 +37,9 @@ LOCK_MS, STATEMENT_MS, TRANSACTION_MS = 500, 1000, 2000
 # So many packs are judged at once in this process, and so long is waited for a place. Each one
 # holds a connection, also while it waits for a lock, and the other requests need theirs.
 PLACES, PLACE_MS = 4, 500
+# For each of the four statements that look for unusual activity. The buyer waits for them and for
+# the judging, together less than 3 seconds.
+REMARK_MS = 100
 
 places = BoundedSemaphore(PLACES)
 
@@ -102,11 +107,52 @@ def judge_pack(session: Session, unit_id: uuid.UUID) -> None:
     keep_score(session, unit_id, score, version)
 
 
+# --- For the buyer ---
+
+
+def unusual_activity(session: Session, unit_id: uuid.UUID, device: str) -> bool:
+    """Whether the buyer whose device used the code of this pack is told of unusual activity.
+    Needs the row of the use, and answers for its moment, so that the answer stays the same later.
+
+    Never raises: without an answer it is False. Leaves the caller's transaction as it was. Only if
+    the connection is lost does that one fail, at its next statement."""
+    try:
+        # Always undone, because this only reads. With it goes the time limit.
+        savepoint = session.begin_nested()
+        try:
+            session.execute(select(func.set_config("statement_timeout", str(REMARK_MS), True)))
+            used_at, closed_at, decision = moment_of_use(session, unit_id)
+            pack = load_pack(session, unit_id, until=used_at)
+        finally:
+            savepoint.rollback()
+        return decision == "SUSPECTED_COPY" or unusual_for(pack, device, used_at, closed_at)
+    except Exception as error:
+        log_fault(error, "unusual activity was not looked for")
+        return False
+
+
+def moment_of_use(session: Session, unit_id: uuid.UUID) -> Row:
+    """When the code was used, and the end and the decision of the last case closed by then."""
+    return session.execute(
+        select(Redemption.redeemed_at, Investigation.closed_at, Investigation.decision)
+        .outerjoin(
+            Investigation,
+            and_(
+                Investigation.unit_id == Redemption.unit_id,
+                Investigation.closed_at <= Redemption.redeemed_at,
+            ),
+        )
+        .where(Redemption.unit_id == unit_id)
+        .order_by(Investigation.closed_at.desc())
+        .limit(1)
+    ).one()
+
+
 # --- What is read ---
 
 
-def newest_checks(unit_id: uuid.UUID) -> Select:
-    return (
+def newest_checks(unit_id: uuid.UUID, until: datetime | None = None) -> Select:
+    checks = (
         select(
             ScanRecord.scanned_at,
             ScanRecord.device_hash,
@@ -118,11 +164,12 @@ def newest_checks(unit_id: uuid.UUID) -> Select:
         .order_by(ScanRecord.scanned_at.desc(), ScanRecord.id.desc())
         .limit(MOST_CHECKS)
     )
+    return checks if until is None else checks.where(ScanRecord.scanned_at <= until)
 
 
-def load_pack(session: Session, unit_id: uuid.UUID) -> Pack:
-    """The pack as the rules see it, with its newest checks."""
-    rows = session.execute(newest_checks(unit_id)).all()
+def load_pack(session: Session, unit_id: uuid.UUID, until: datetime | None = None) -> Pack:
+    """The pack as the rules see it, with its newest checks, or the newest ones up to a moment."""
+    rows = session.execute(newest_checks(unit_id, until)).all()
     # Without the ledger's yes, a sale or a use may still be refused and removed.
     sale_at = session.scalar(
         select(Sale.sold_at)

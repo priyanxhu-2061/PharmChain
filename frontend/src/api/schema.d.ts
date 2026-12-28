@@ -576,6 +576,8 @@ export interface components {
              * @enum {string}
              */
             result: "NOT_REGISTERED" | "RECORD_MISMATCH" | "RECALLED" | "READY" | "TRY_LATER" | "WRONG_CODE" | "NO_SALE" | "ALREADY_CHECKED" | "ALREADY_USED" | "WAITING" | "PASSED";
+            /** Unusualactivity */
+            unusualActivity: boolean;
         };
         /** HTTPValidationError */
         HTTPValidationError: {

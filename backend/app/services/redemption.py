@@ -15,7 +15,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core import codes
-from app.core.db import let_go
+from app.core.db import end, let_go
 from app.core.errors import ApiError
 from app.models import (
     BlockchainTransaction,
@@ -26,7 +26,7 @@ from app.models import (
     ScanRecord,
 )
 from app.schemas.verify import CheckOut, RedeemRequest
-from app.services import ledger, units
+from app.services import alerts, ledger, units
 from app.services.effects import REDEEM
 from app.services.gateway import GatewayClient
 from app.services.users import CurrentUser, service_actor
@@ -140,8 +140,13 @@ def use_code(
 
     refused = None
     try:
-        outcome = send(session, gateway, actor, check, device_id, own_key)
-        return check, "PASSED" if outcome.status == "COMMITTED" else "WAITING", None
+        outcome, unusual = send(session, gateway, actor, check, device_id, own_key)
+        if outcome.status != "COMMITTED":
+            return check, "WAITING", None
+        if outcome.replayed:
+            # The first request with this key ended after our records were read.
+            return passed_before(session, check, device_id)
+        return replace(check, unusual_activity=unusual), "PASSED", None
     except CodeUsed:
         session.rollback()  # with it goes what submit() had begun
     except ApiError as error:
@@ -239,13 +244,20 @@ def from_records(
         if use.device_hash != device_id:
             return check, "ALREADY_USED", use.redeemed_at
         if use.idempotency_key == ledger.stored_key(actor, own_key):
-            return check, "PASSED", None
+            return passed_before(session, check, device_id)
         return check, "ALREADY_CHECKED", use.redeemed_at
     if check.status != "SOLD":
         # A sale that we know of is not denied because the peer does not show it yet.
         return check, "WAITING" if sale else "NO_SALE", None
     # Whether an earlier change is unsettled is for ledger.take() to say, which locks the pack.
     return None
+
+
+def passed_before(session: Session, check: LabelCheck, device_id: str) -> Verdict:
+    """The pass once more, for the request that used the code. Ends the transaction."""
+    unusual = alerts.unusual_activity(session, check.unit_id, device_id)
+    end(session)
+    return replace(check, unusual_activity=unusual), "PASSED", None
 
 
 def send(
@@ -255,7 +267,10 @@ def send(
     check: LabelCheck,
     device_id: str,
     own_key: uuid.UUID,
-) -> ledger.Outcome:
+) -> tuple[ledger.Outcome, bool]:
+    """The outcome, and whether this first use is told of unusual activity."""
+    unusual = False
+
     def prepare(row_id: uuid.UUID) -> dict:
         ledger.take(session, MedicineUnit, [check.unit_id], row_id)
         added = session.scalar(
@@ -266,9 +281,12 @@ def send(
         )
         if added is None:
             raise CodeUsed
+        # Before the ledger is asked: whatever goes wrong here uses nothing up.
+        nonlocal unusual
+        unusual = alerts.unusual_activity(session, check.unit_id, device_id)
         return {"unitId": check.unit_code}
 
-    return ledger.submit(
+    outcome = ledger.submit(
         session,
         gateway,
         actor,
@@ -281,3 +299,4 @@ def send(
         action="unit.redeem",
         prepare=prepare,
     )
+    return outcome, unusual
