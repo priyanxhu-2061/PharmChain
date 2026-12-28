@@ -41,7 +41,7 @@ export const SENTENCES: Record<string, string> = {
     BATCH_NOT_READY: 'This batch is still waiting for the ledger. Try again in a few minutes.',
     UNIT_NOT_READY: 'This pack is still waiting for the ledger. Try again in a few minutes.',
     CASE_OPEN: 'This pack already has an open case. Look at the newest data.',
-    CASE_CLOSED: 'This case was already closed, and nothing was changed. Look at the newest data.',
+    CASE_CLOSED: 'This case is closed already. Look at the newest data.',
     COMMIT_FAILED: 'The ledger did not accept this, and nothing was written. Try again.',
     COMMIT_UNKNOWN: 'The ledger has not confirmed this yet.',
     IDEMPOTENCY_MISMATCH: 'This was mixed up with an earlier request and was not done. Please send it again.',

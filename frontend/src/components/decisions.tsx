@@ -8,6 +8,7 @@ import { useRefreshAfter } from '../api/useRefreshAfter';
 import { useWrite, type Write, type WriteOptions } from '../api/useWrite';
 import { Field } from './Field';
 import { Notice } from './Notice';
+import { inWords, MOST } from './remark';
 import type { FieldError } from './useFormErrors';
 import { useFocusWhenLost } from './useFocusWhenLost';
 import { useWriteDialog, WriteDialog } from './WriteDialog';
@@ -51,7 +52,7 @@ export function useSteps<Name extends string>(steps: Record<Name, Step>, reading
 // "possible": the step still is, as last read. If not, the form goes, and what became of the request
 // stays in the page.
 export function StepDialog({ step: { write, dialog }, possible, ...rest }: {
-    step: Step; possible: boolean; title: string; done: string; about?: string; unclear?: ReactNode; children: ReactNode;
+    step: Step; possible: boolean; title: string; done: string; about?: string; unclear?: ReactNode; words?: Record<string, string>; children: ReactNode;
 }) {
     const over = !possible && !isBusy(write);
     // For good: it must not come back by itself if the step is possible again later.
@@ -82,9 +83,9 @@ export function SendButton({ reading, write, children }: { reading: Reading; wri
     );
 }
 
-export function ReasonField({ readers, error, value, onChange }: { readers: string; error?: FieldError; value: string; onChange: (value: string) => void }) {
+export function ReasonField({ readers, error, value, onChange, most = MOST }: { readers: string; error?: FieldError; value: string; onChange: (value: string) => void; most?: number }) {
     return (
-        <Field label="Reason" hint={`1 to 500 characters. ${readers}`} error={error}>
+        <Field label="Reason" hint={`1 to ${inWords(most)} characters. ${readers}`} error={error}>
             {props => <textarea {...props} rows={4} value={value} onChange={event => onChange(event.target.value)}/>}
         </Field>
     );
