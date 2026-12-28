@@ -146,7 +146,9 @@ export function useWrite<T>(send: (key: string) => Promise<Answer<T>>, { spentWh
         // The same for what was sent last, whatever the form holds by now.
         forgetLatest() {
             if (!sending.current) {
-                unsettled.current.delete(latest.current ?? '');
+                if (latest.current !== null) {
+                    unsettled.current.delete(latest.current);
+                }
                 latest.current = null;
                 setResult({ state: 'idle' });
             }

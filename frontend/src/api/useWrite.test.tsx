@@ -259,6 +259,19 @@ test.each<[string, () => Answer]>([['a lost answer', noConnection as () => Answe
         expect(second).not.toBe(first);
     });
 
+// A write without content is kept under the empty text.
+test('forgetting the latest write when there is none forgets no other', async () => {
+    const form = start({ status: 503, json: { code: 'DATABASE_UNAVAILABLE', message: '' } });
+    const send = (content?: unknown) => act(async () => form.result.current.submit(content));
+    await send();
+    await send({ code: 'B' });
+    act(() => form.result.current.forgetLatest());
+    act(() => form.result.current.forgetLatest());
+    await send();
+    const [first, , third] = form.keys();
+    expect(third).toBe(first);
+});
+
 test('forgetting one write leaves the result of a later one', async () => {
     const form = start({ status: 202, json: { id: 1 } });
     await form.send('A');
