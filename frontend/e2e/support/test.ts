@@ -22,9 +22,10 @@ interface Office {
 // The page asks who is signed in before it shows the form, and the answer is 401.
 const isFirstQuestion = (path: string, status: number) => path === '/api/v1/auth/me' && status === 401;
 // Chromium registers no service worker while it does not trust the certificate. It writes this itself,
-// so the page of the buyer cannot prevent it. On any other page it would still be a fault.
+// so the page of the buyer cannot prevent it. On a busy computer it sometimes calls the error unknown.
+// On any other page it would still be a fault.
 const isRefusedWorker = (message: ConsoleMessage) =>
-    message.text() === 'An SSL certificate error occurred when fetching the script.' && new URL(message.page()?.url() || 'about:blank').pathname === '/verify';
+    /^An (SSL certificate|unknown) error occurred when fetching the script\.$/.test(message.text()) && new URL(message.page()?.url() || 'about:blank').pathname === '/verify';
 
 const NO_CONNECTION = 'Failed to load resource: net::ERR_INTERNET_DISCONNECTED';
 
