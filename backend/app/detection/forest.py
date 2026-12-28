@@ -20,6 +20,8 @@ MODEL = Path(__file__).with_name("model.json")
 FORMAT = 1
 NO_CHILD = -1
 EULER_GAMMA = 0.5772156649015329
+# About the largest number that 32 bits can hold.
+LARGEST = 3.4e38
 
 
 @dataclass(frozen=True)
@@ -48,6 +50,9 @@ class Forest:
         """`row` is what features.of() gives."""
         if len(row) != len(features.NAMES):
             raise ValueError(f"a row has {len(features.NAMES)} values, not {len(row)}")
+        # Also false for "not a number", which would go to the right at every question.
+        if not all(abs(value) <= LARGEST for value in row):
+            raise ValueError("a value is not finite, or too large for 32 bits")
         values = [_as_32_bit(value) for value in row]
         mean = sum(_path_length(tree, values) for tree in self.trees) / len(self.trees)
         # A path of average length gives 0.5, and a shorter one gives more.
@@ -91,7 +96,8 @@ def load(path: Path) -> Forest:
     try:
         _check(model["format"] == FORMAT, "another format")
         _check(model["features"] == list(features.NAMES), "made for other features")
-        _check(_is_number(model["limit"]), "the limit is no number")
+        limit = model["limit"]
+        _check(_is_number(limit) and 0 < limit < 1, "the limit is no score")
         _check(type(model["samples"]) is int and model["samples"] >= 2, "too few samples")
         _check(len(model["trees"]) >= 1, "no trees")
         trees = [Tree(**tree) for tree in model["trees"]]
@@ -99,7 +105,7 @@ def load(path: Path) -> Forest:
             _check_tree(tree, model["samples"])
     except (KeyError, TypeError) as error:
         raise ValueError(f"model: a part is missing or of another kind ({error})") from None
-    return Forest(trees, model["samples"], model["limit"], _version(model["trees"]))
+    return Forest(trees, model["samples"], limit, _version(model["trees"]))
 
 
 def _check_tree(tree: Tree, most: int) -> None:

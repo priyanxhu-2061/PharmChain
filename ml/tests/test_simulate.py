@@ -9,6 +9,7 @@ import ast
 from collections import Counter
 from dataclasses import fields, replace
 from datetime import datetime, timedelta
+from math import sqrt
 from pathlib import Path
 
 import pytest
@@ -31,6 +32,7 @@ PLAIN = replace(
     sale_not_recorded=0,
     sale_recorded_later=0,
     scanned_before_sale=0,
+    late_first_checks=0,
 )
 MINUTE, HOUR, DAY = timedelta(minutes=1), timedelta(hours=1), timedelta(days=1)
 
@@ -45,6 +47,11 @@ def results(each: Simulated, device: str | None = None) -> list[str]:
 
 def devices(each: Simulated) -> list[str]:
     return [check.device for check in each.pack.checks]
+
+
+def first_check(each: Simulated, device: str) -> timedelta:
+    """From the genuine sale to the first check by this device."""
+    return next(c.at for c in each.pack.checks if c.device == device) - each.pack.sale_at
 
 
 def only(attack: str) -> simulate.Assumptions:
@@ -73,6 +80,26 @@ def test_a_missing_or_unknown_assumption_is_refused(tmp_path):
             simulate.load(file)
 
 
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("typing_mistake = 0.08", "typing_mistake = 8.0"),
+        ("typing_mistake = 0.08", "typing_mistake = -0.08"),
+        ("typing_mistake = 0.08", "typing_mistake = nan"),
+        ("LABEL_ONLY = 0.40", "LABEL_ONLY = 0.50"),  # together 1.1
+        ("LABEL_ONLY = 0.40", "LABEL_ONLY = -0.40"),
+        ("COPY_CHECKED_FIRST = 0.20", "COPY_CHECKED_FIRST = 0.10"),
+    ],
+)
+def test_shares_that_cannot_be_are_refused(tmp_path, old, new):
+    text = simulate.FILE.read_text()
+    assert old in text
+    file = tmp_path / "assumptions.toml"
+    file.write_text(text.replace(old, new))
+    with pytest.raises(ValueError):
+        simulate.load(file)
+
+
 def test_the_same_seed_gives_the_same_packs_and_another_seed_others():
     few = replace(ASSUMED, packs=200)
     assert run(few, 1) == run(few, 1)
@@ -86,7 +113,13 @@ def test_the_number_of_packs_and_what_is_said_of_each():
         assert each.copied == (each.attack is not None)
 
 
-# --- Shares. Among 10,000 packs, 0.02 is at least four standard deviations. ---
+# --- Shares ---
+
+
+def near(expected: float) -> object:
+    """Within four standard deviations of a share that is counted among 10,000 packs. A fixed
+    distance would be too wide for the small shares."""
+    return pytest.approx(expected, abs=4 * sqrt(expected * (1 - expected) / 10_000))
 
 
 def share(simulated: list[Simulated], holds) -> float:
@@ -109,7 +142,7 @@ SHARES = [
 @pytest.mark.parametrize(("name", "holds"), SHARES, ids=[name for name, _ in SHARES])
 def test_a_share_is_near_its_assumption(name, holds):
     changed = replace(PLAIN, **{name: getattr(ASSUMED, name)})
-    assert share(packs(changed), holds) == pytest.approx(getattr(ASSUMED, name), abs=0.02)
+    assert share(packs(changed), holds) == near(getattr(ASSUMED, name))
     # Without it, it never happens.
     assert share(packs(replace(PLAIN, **{name: 0})), holds) == 0
 
@@ -118,24 +151,35 @@ def test_the_share_of_new_devices_and_of_late_records():
     again = replace(PLAIN, buyers_who_check_again=1)
     changed = replace(again, new_device_when_checking_again=ASSUMED.new_device_when_checking_again)
     found = share(packs(changed), lambda each: "buyer, new device" in devices(each))
-    assert found == pytest.approx(0.20, abs=0.02)
+    assert found == near(0.20)
 
     missing = replace(PLAIN, sale_not_recorded=1, sale_recorded_later=ASSUMED.sale_recorded_later)
     found = share(packs(missing), lambda each: each.pack.sale_at is not None)
-    assert found == pytest.approx(0.50, abs=0.02)
+    assert found == near(0.50)
+
+
+def test_the_share_of_late_first_checks():
+    # Within 7 days, a late one falls among the others. So only those after 7 days are counted.
+    changed = replace(PLAIN, late_first_checks=ASSUMED.late_first_checks)
+    found = share(packs(changed), lambda each: first_check(each, "buyer") > 7 * DAY)
+    assert found == near(0.20 * 173 / 180)
 
 
 def test_every_share_in_the_file_is_tested_here():
     shares = {each.name for each in fields(ASSUMED) if type(getattr(ASSUMED, each.name)) is float}
     tested = {name for name, _ in SHARES}
-    assert shares - tested == {"new_device_when_checking_again", "sale_recorded_later"}
+    assert shares - tested == {
+        "new_device_when_checking_again",
+        "sale_recorded_later",
+        "late_first_checks",
+    }
 
 
 def test_one_more_scan_can_come_again_and_again():
     found = Counter(len(each.pack.checks) - 1 for each in packs(replace(PLAIN, another_scan=0.30)))
-    assert found[1] / 10_000 == pytest.approx(0.70, abs=0.02)
-    assert found[2] / 10_000 == pytest.approx(0.30 * 0.70, abs=0.02)
-    assert found[3] / 10_000 == pytest.approx(0.30 * 0.30 * 0.70, abs=0.02)
+    assert found[1] / 10_000 == near(0.70)
+    assert found[2] / 10_000 == near(0.30 * 0.70)
+    assert found[3] / 10_000 == near(0.30 * 0.30 * 0.70)
 
 
 def test_the_shares_of_the_attacks():
@@ -143,7 +187,7 @@ def test_the_shares_of_the_attacks():
     found = Counter(each.attack for each in simulated)
     assert set(found) == set(ASSUMED.attacks)
     for attack, expected in ASSUMED.attacks.items():
-        assert found[attack] / 10_000 == pytest.approx(expected, abs=0.02)
+        assert found[attack] / 10_000 == near(expected)
 
 
 # --- Times ---
@@ -179,6 +223,25 @@ def test_the_times_stay_within_their_assumptions():
     assert 6.9 * DAY < longest["first"] <= 7 * DAY
     assert 29.5 * DAY < longest["again"] <= 30 * DAY + HOUR
     assert 23.5 * HOUR < longest["family"] <= 24 * HOUR
+
+
+def test_a_late_first_check_is_within_180_days():
+    late = replace(PLAIN, late_first_checks=1)
+    times = [first_check(each, "buyer") for each in packs(late)]
+    assert min(times) >= timedelta(0)
+    assert 179 * DAY < max(times) <= 180 * DAY
+    # An even spread has its middle in the middle.
+    assert 85 * DAY < sum(times, timedelta(0)) / len(times) < 95 * DAY
+
+
+def test_buyers_of_copies_check_late_too():
+    late = replace(only("LABEL_ONLY"), late_first_checks=1)
+    longest = max(each.pack.checks[-1].at - each.pack.sale_at for each in run(late, 1))
+    assert 200 * DAY < longest <= 240 * DAY + HOUR  # 60 to the sale of the copy and 180
+    # So does the first user of a copied code.
+    for attack, user in [("CODE_COPIED_AFTER_USE", "buyer"), ("COPY_CHECKED_FIRST", "copy 1")]:
+        simulated = run(replace(only(attack), late_first_checks=1), 1)
+        assert max(first_check(each, user) for each in simulated) > 170 * DAY
 
 
 def test_the_steps_of_one_check_are_minutes_apart():
@@ -281,6 +344,14 @@ def test_a_copy_that_is_checked_first():
         assert "buyer" in others
         assert 2 <= len(others) <= 20  # the genuine buyer and 1 to 19 more copies
         assert all(results(each, other) == ["READY", "ALREADY_USED"] for other in others)
+
+
+@pytest.mark.parametrize("late", [0.5, 1])
+def test_a_copy_is_checked_first_also_when_buyers_check_late(late):
+    for each in run(replace(only("COPY_CHECKED_FIRST"), late_first_checks=late), 1):
+        assert devices(each)[:2] == ["copy 1", "copy 1"]
+        assert results(each)[:2] == ["READY", "PASSED"]
+        assert "PASSED" not in results(each)[2:]
 
 
 @pytest.mark.parametrize("attack", ["CODE_COPIED_AFTER_USE", "COPY_CHECKED_FIRST"])

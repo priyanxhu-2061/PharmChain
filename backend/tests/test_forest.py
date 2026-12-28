@@ -119,6 +119,13 @@ def test_a_row_of_another_length_is_refused(load, count):
         load(SMALL).score([0.0] * count)
 
 
+@pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf, 1e39])
+def test_a_value_that_is_not_finite_is_refused(load, value):
+    # 1e39 is too large for 32 bits. No comparison with such a value would mean anything.
+    with pytest.raises(ValueError):
+        load(SMALL).score([*[0.0] * 7, value])
+
+
 # --- A file that does not fit ---
 
 
@@ -154,6 +161,9 @@ def test_a_file_that_is_no_model_is_refused(load, text):
     [
         {"limit": math.nan},
         {"limit": math.inf},
+        {"limit": 0.0},
+        {"limit": 1.0},
+        {"limit": -0.5},
         {"limit": "0.5"},
         {"limit": None},
         {"samples": 1},

@@ -6,8 +6,9 @@ that the application would give. No rule and no score is used here: they are jud
 
 import tomllib
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import UTC, datetime, timedelta
+from math import isclose
 from pathlib import Path
 from random import Random
 
@@ -28,32 +29,34 @@ WRONG_WITHIN = timedelta(hours=1)
 
 @dataclass(frozen=True)
 class Assumptions:
-    """The numbers of assumptions.toml, which explains each of them."""
+    """The numbers of assumptions.toml, which explains each of them. Every float is a share."""
 
     packs: int
-    days: float
+    days: int
     copied_packs: float
     buyers_who_check: float
     buyers_who_only_scan: float
     another_scan: float
     typing_mistake: float
     buyers_who_check_again: float
-    check_again_within_days: float
+    check_again_within_days: int
     new_device_when_checking_again: float
     family_scans: float
     sale_not_recorded: float
     sale_recorded_later: float
-    sale_recorded_within_hours: float
+    sale_recorded_within_hours: int
     scanned_before_sale: float
     fewest_copies: int
     most_copies: int
-    copies_spread_over_days: float
+    copies_spread_over_days: int
     fewest_tries_of_a_wrong_code: int
     most_tries_of_a_wrong_code: int
-    first_check_within_days: float
-    minutes_between_steps: float
-    family_scan_within_hours: float
-    scan_before_sale_within_days: float
+    first_check_within_days: int
+    late_first_checks: float
+    late_first_check_within_days: int
+    minutes_between_steps: int
+    family_scan_within_hours: int
+    scan_before_sale_within_days: int
     attacks: dict[str, float]
 
 
@@ -79,6 +82,14 @@ def load(path: Path = FILE) -> Assumptions:
     assumed = Assumptions(**tomllib.loads(path.read_text())["simulation"])
     if set(assumed.attacks) != {LABEL_ONLY, CODE_COPIED_AFTER_USE, COPY_CHECKED_FIRST}:
         raise ValueError(f"unknown or missing attacks: {sorted(assumed.attacks)}")
+    shares = {
+        each.name: getattr(assumed, each.name) for each in fields(assumed) if each.type is float
+    }
+    for name, share in (shares | assumed.attacks).items():
+        if not 0 <= share <= 1:
+            raise ValueError(f"{name} is no share from 0 to 1: {share}")
+    if not isclose(sum(assumed.attacks.values()), 1):
+        raise ValueError("the shares of the attacks do not add up to 1")
     return assumed
 
 
@@ -158,7 +169,9 @@ def buyer(
 ) -> tuple[datetime, list[Step]]:
     """When the buyer's first check ended, and every step of the buyer and the family. `printed` is
     the code on the pack. `uses_code`: this buyer surely checks and enters it."""
-    begins = sold_at + evenly(rng, days=assumed.first_check_within_days)
+    late = chance(rng, assumed.late_first_checks)
+    within = assumed.late_first_check_within_days if late else assumed.first_check_within_days
+    begins = sold_at + evenly(rng, days=within)
     if not uses_code and not chance(rng, assumed.buyers_who_check):
         return begins, []
     if not uses_code and chance(rng, assumed.buyers_who_only_scan):
