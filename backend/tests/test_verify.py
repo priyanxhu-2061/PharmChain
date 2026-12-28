@@ -187,6 +187,7 @@ def test_a_right_label_shows_the_pack_and_asks_for_the_code(pack):
         "expired": False,
         "recallRequested": False,
         "firstUsedAt": None,
+        "unusualActivity": False,
     }
     (scan,) = pack.scans()
     assert (scan.unit_id, scan.submitted_code, scan.stage, scan.code_result, scan.result) == (
@@ -217,7 +218,7 @@ def test_a_session_changes_nothing(pack):
 
 NOTHING = {
     "result": "NOT_REGISTERED", "pack": None, "expired": False, "recallRequested": False,
-    "firstUsedAt": None,
+    "firstUsedAt": None, "unusualActivity": False,
 }  # fmt: skip
 
 

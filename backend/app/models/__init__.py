@@ -7,6 +7,7 @@ from app.models.consumer import Redemption, ScanRecord
 from app.models.ledger import BlockchainTransaction
 from app.models.organisation import Organisation, Role, User
 from app.models.recalls import Recall
+from app.models.review import Investigation, SuspiciousActivity
 from app.models.trade import Sale, Shipment, ShipmentItem
 from app.models.units import MedicineUnit, PepperVersion, ScratchVerifier, UnitGroup
 
@@ -14,6 +15,7 @@ __all__ = [
     "AuditLog",
     "Base",
     "BlockchainTransaction",
+    "Investigation",
     "Medicine",
     "MedicineBatch",
     "MedicineUnit",
@@ -27,6 +29,7 @@ __all__ = [
     "ScratchVerifier",
     "Shipment",
     "ShipmentItem",
+    "SuspiciousActivity",
     "UnitGroup",
     "User",
 ]

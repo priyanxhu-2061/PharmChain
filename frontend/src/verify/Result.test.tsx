@@ -72,6 +72,36 @@ test.each(['PASSED', 'ALREADY_CHECKED'] as const)('%s never comes first for an e
     expect(both.text).toContain('A recall of this batch is being examined');
 });
 
+const UNUSUAL = 'Unusual activity was seen for this pack';
+
+test('a pass with unusual activity has the remark as its heading, in amber, and the pass below', () => {
+    const { heading, text, container } = show(check('PASSED', { unusualActivity: true }));
+    expect(heading.textContent).toBe(UNUSUAL);
+    expect(heading.className).toContain('text-warn-ink');
+    // Its own icon, not the one of a recall request.
+    const iconOf = (title: HTMLElement) => title.parentElement!.querySelector('svg')!.innerHTML;
+    const icon = iconOf(heading);
+    expect(text).toMatch(/does not prove.*opened or changed.*ask the pharmacy/);
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Registered pack: checks passed');
+    expect(text).toContain('its code was not used before');
+    expect(container.querySelector('.text-good')).toBeNull();
+    // Told, so that it teaches nobody who copies packs.
+    expect(text).not.toMatch(/wrong code|device|other phone|case|regulator|sale was/i);
+    document.body.replaceChildren();
+    expect(iconOf(show(check('PASSED', { recallRequested: true })).heading)).not.toBe(icon);
+    document.body.replaceChildren();
+    expect(show(check('PASSED')).text).not.toContain(UNUSUAL);
+});
+
+test.each([[{ expired: true }, 'Expired'], [{ recallRequested: true }, 'A recall of this batch is being examined']])(
+    'with %j unusual activity is one more line', (more, first) => {
+        const { heading, text, container } = show(check('PASSED', { ...more, unusualActivity: true }));
+        expect(heading.textContent).toBe(first);
+        expect(text).toContain(UNUSUAL);
+        expect(text).toContain('Registered pack: checks passed');
+        expect(container.querySelector('.text-good')).toBeNull();
+    });
+
 test.each(TITLES.map(([result]) => result).filter(result => !['PASSED', 'ALREADY_CHECKED'].includes(result)))(
     '%s keeps its title, with the notes on expiry and recall', result => {
         const { heading, text } = show(check(result, { expired: true, recallRequested: true }));

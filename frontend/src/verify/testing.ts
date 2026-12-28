@@ -9,7 +9,7 @@ export const pack: NonNullable<Check['pack']> = {
 };
 
 export const check = (result: Check['result'], more: Partial<Check> = {}): Check => ({
-    result, pack, expired: false, recallRequested: false, reference: 'K7QM2XPA', checkedAt: '2026-12-27T08:20:00Z', firstUsedAt: null, ...more,
+    result, pack, expired: false, recallRequested: false, reference: 'K7QM2XPA', checkedAt: '2026-12-27T08:20:00Z', firstUsedAt: null, unusualActivity: false, ...more,
 });
 export const told = (result: Check['result'], more: Partial<Check> = {}) =>
     ({ status: result === 'WAITING' ? 202 : 200, json: check(result, more) });

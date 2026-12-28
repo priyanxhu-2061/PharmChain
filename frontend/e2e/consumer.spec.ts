@@ -2,18 +2,17 @@
 import type { Browser, Page } from '@playwright/test';
 import type { components } from '../src/api/schema';
 import { quietly } from './support/accounts';
-import { codeField, enterCode, openLabel, scanLabel, title, watchCode, whatIsKept, wrongCode } from './support/buyer';
+import { codeField, enterCode, labelOf, openLabel, scanLabel, title, watchCode, whatIsKept, wrongCode } from './support/buyer';
 import { pictureOf } from './support/camera';
 import { faultsOf } from './support/checkPage';
 import { keyboard, mouse } from './support/hand';
-import { approveRecall, askForRecall, handOver, makeLabels, sell } from './support/prepare';
+import { approveRecall, askForRecall, handOver, makeLabels, sell, settle } from './support/prepare';
 import { readSheet } from './support/print';
-import { addMedicine, expectWholeHistory, type Label, leaveLabels, makePacks, moveToPharmacy, newName, registerBatch, sellShownPack, showPackToSell } from './support/steps';
+import { addMedicine, expectWholeHistory, leaveLabels, makePacks, moveToPharmacy, newName, registerBatch, sellShownPack, showPackToSell } from './support/steps';
 import { expect, test } from './support/test';
 
 const PASSED = 'Registered pack: checks passed';
 const LIMIT = 'This check is about the label. It cannot show what is inside the pack.';
-const labelOf = ({ qrText }: Label) => qrText.slice(qrText.indexOf('#') + 1);
 
 const photographSheet = (maker: Page, browser: Browser) => quietly('print the label sheet and take pictures of its QR codes', async () =>
     (await readSheet(browser, await maker.pdf({ preferCSSPageSize: true }))).pictures);
@@ -72,6 +71,7 @@ test('a pack goes from the manufacturer to a buyer, and its code passes once', a
 
     // Three checks with the right code, and one use on the ledger.
     await expectWholeHistory(seller, mouse, forMouse.unitCode, true);
+    await settle(await office.enter('REGULATOR'), forMouse.unitCode);
 });
 
 test('a pack of a recalled batch is refused, and its code is not used', async ({ office }) => {
@@ -103,6 +103,8 @@ test('a pack of a recalled batch is refused, and its code is not used', async ({
     await expect(title(buyer, 'Recalled: do not use')).toBeVisible();
     await expect(codeField(buyer)).toHaveCount(0);
     await expectWholeHistory(seller, mouse, label.unitCode);
+    // For the code without a sale.
+    await settle(regulator, label.unitCode);
 });
 
 test('without a connection the page opens again, says that its check is limited, and asks for no code', async ({ office }) => {
@@ -172,7 +174,7 @@ const INVENTED: Check = {
         brandName: 'Example', genericName: 'paracetamol', strength: '500 mg', dosageForm: 'tablet', batchNo: 'INVENTED-1',
         manufactureDate: '2026-01-01', expiryDate: '2099-12-12', manufacturer: 'Example manufacturer',
     },
-    expired: false, recallRequested: false, reference: 'K7QM2XPA', checkedAt: '2026-12-27T12:00:00Z', firstUsedAt: null,
+    expired: false, recallRequested: false, reference: 'K7QM2XPA', checkedAt: '2026-12-27T12:00:00Z', firstUsedAt: null, unusualActivity: false,
 };
 const RESULTS: [Check['result'], string][] = [
     ['NOT_REGISTERED', 'Not registered'], ['RECORD_MISMATCH', 'Record does not match'], ['RECALLED', 'Recalled: do not use'],
@@ -230,6 +232,14 @@ test('every screen of the check passes axe and has no sideways scroll', async ({
     answer = { result: 'PASSED', expired: true, recallRequested: true };
     letGo();
     await look('Expired');
+    await expect(page.getByRole('heading', { level: 2, name: PASSED })).toBeVisible();
+
+    // Nor does one with unusual activity.
+    await open({});
+    await codeField(page).fill(NO_CODE_OF_OURS);
+    answer = { result: 'PASSED', unusualActivity: true };
+    await send();
+    await look('Unusual activity was seen for this pack');
     await expect(page.getByRole('heading', { level: 2, name: PASSED })).toBeVisible();
 
     for (const [result, heading] of RESULTS) {

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the MediShield application on top of the Fabric network:
-# app.sh up [--no-build] [--phone ADDRESS]|seed|reconcile|test|test-ui|down|clean
+# app.sh up [--no-build] [--phone ADDRESS]|seed|reconcile|test|test-ml|test-ui|train|down|clean
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -394,6 +394,22 @@ run_tests() {
   uv run --locked pytest
 }
 
+# in_ml COMMAND... : runs it in the project of the simulator and the training. app.detection is read
+# from the API's folder, so that both use the same code.
+in_ml() {
+  command -v uv >/dev/null || fail "uv is missing. See README.md."
+  (cd "$ROOT/ml" && PYTHONPATH="$ROOT/backend" uv run --locked "$@")
+}
+
+test_ml() {
+  in_ml pytest
+  in_ml ruff check .
+  in_ml ruff format --check .
+}
+
+# Writes backend/app/detection/model.json and docs/score-vectors.json again.
+train() { in_ml python train.py; }
+
 # Browser tests (frontend/e2e) on the running application, as the admins of the four organisations.
 # UI_EMAIL_<ORGANISATION> names another admin than the first one. A password comes from
 # UI_PASSWORD_<ORGANISATION> or is asked for. The tests get it in their environment, never on a
@@ -447,7 +463,7 @@ clean() {
 }
 
 usage() {
-  echo "usage: app.sh up [--no-build] [--phone ADDRESS]|seed|reconcile|test|test-ui|down|clean" >&2
+  echo "usage: app.sh up [--no-build] [--phone ADDRESS]|seed|reconcile|test|test-ml|test-ui|train|down|clean" >&2
   echo "  --phone ADDRESS  also opens the check of a pack to phones on the same network. ADDRESS is this" >&2
   echo "                   computer's own there, such as 192.168.1.20. A plain \"up\" closes it again." >&2
   exit 2
@@ -458,8 +474,9 @@ case "${1-}" in
     shift
     up "$@"
     ;;
-  seed | reconcile | down | clean) "$1" ;;
+  seed | reconcile | train | down | clean) "$1" ;;
   test) run_tests ;;
+  test-ml) test_ml ;;
   test-ui)
     [[ $# == 1 ]] || usage
     test_ui

@@ -20,6 +20,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core import codes, labels
+from app.core.db import let_go
 from app.core.errors import ApiError
 from app.models import Medicine, MedicineBatch, Organisation, Role, ScanRecord
 from app.schemas.units import UnitStatus
@@ -31,7 +32,7 @@ from app.schemas.verify import (
     RecalledBatch,
     ScanRequest,
 )
-from app.services import ledger, recalls, units
+from app.services import alerts, ledger, recalls, units
 from app.services.gateway import GatewayClient, LedgerRefused, LedgerUnavailable
 from app.services.users import service_actor
 
@@ -55,6 +56,8 @@ class LabelCheck:
     # What the scratch code is compared with. The ledger's hash covers it, so with the results
     # RECALLED and READY it is the right one.
     verifier: bytes | None = field(default=None, repr=False)
+    # At the moment when this device used the code. Known only then.
+    unusual_activity: bool = False
     checked_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
@@ -222,7 +225,7 @@ def device_hash(device: str) -> str:
 
 
 def new_reference() -> str:
-    return "".join(secrets.choice(codes.ALPHABET) for _ in range(8))
+    return "".join(secrets.choice(codes.ALPHABET) for _ in range(codes.REFERENCE_LENGTH))
 
 
 def store(
@@ -230,7 +233,7 @@ def store(
 ) -> str | None:
     """Records what the buyer is told and returns its reference. None for a label that nobody
     signed: anyone could otherwise fill the database with invented ones. Raises if the database
-    fails: see try_to_store()."""
+    fails: see try_to_store(). Then judges the pack, which never raises."""
     if check.unit_code is None:
         return None
     unit_id = check.unit_id
@@ -261,7 +264,12 @@ def store(
             continue
         # Nothing is stored if the reference was taken: one of a trillion, so not for long.
         if stored is not None:
-            return reference
+            break
+    # A pack that the ledger does not have may yet be refused and removed, which an alert would
+    # prevent. It is judged once it is there.
+    if unit_id is not None and result != "NOT_REGISTERED":
+        alerts.after_check(session, unit_id)
+    return reference
 
 
 def try_to_store(
@@ -272,20 +280,8 @@ def try_to_store(
     try:
         return store(session, check, device, stage=stage, code_result=code_result, result=result)
     except SQLAlchemyError as error:
-        let_go(session, error)
+        let_go(session, error, "a check was not stored")
         return None
-
-
-def let_go(session: Session, error: SQLAlchemyError) -> None:
-    """After a check could not be stored: logs it, and leaves the session usable."""
-    # Never the message: it can quote the row.
-    state = getattr(getattr(error, "orig", None), "sqlstate", None) or "no SQLSTATE"
-    log.error("a check was not stored: %s (%s)", type(error).__name__, state)
-    try:
-        session.rollback()
-    except SQLAlchemyError:
-        # The connection is gone. Without this, closing the session would try it once more.
-        session.invalidate()
 
 
 def told(
@@ -299,6 +295,8 @@ def told(
         reference=reference,
         checked_at=check.checked_at,
         first_used_at=first_used_at,
+        # No other result tells of it: somebody who tries out codes could learn from it.
+        unusual_activity=result == "PASSED" and check.unusual_activity,
     )
 
 

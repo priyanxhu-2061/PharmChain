@@ -8,14 +8,15 @@ import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
+from typing import get_args
 
 import httpx
 import jwt
 import psycopg
 import pytest
 from conftest import FakeLedger, refusal
-from sqlalchemy import delete, func, select, text
-from sqlalchemy.exc import OperationalError
+from sqlalchemy import delete, func, select, text, update
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
 from test_batches import key, stopped
 from test_migrate import role_engine as role_engine  # a fixture
@@ -38,6 +39,7 @@ from app.main import create_app
 from app.models import (
     AuditLog,
     BlockchainTransaction,
+    Investigation,
     Medicine,
     MedicineUnit,
     Organisation,
@@ -45,16 +47,19 @@ from app.models import (
     Redemption,
     Sale,
     ScanRecord,
+    SuspiciousActivity,
     User,
 )
-from app.schemas.verify import RedeemRequest
+from app.schemas.verify import CheckResult, RedeemRequest
+from app.services import alerts, redemption, verification
 from app.services import ledger as service
-from app.services import redemption, verification
 from app.services.effects import RECORD_SALE, REDEEM
 
 PATH = "/api/v1/verify/redeem"
 RIGHT, WRONG = "ABCDE-FGHJK", "ABCDE-FGHJL"
 OTHER_DEVICE = base64.urlsafe_b64encode(bytes(range(32))).decode().rstrip("=")
+# The stored form of four other devices.
+A, B, C, D = (letter * 64 for letter in "abcd")
 UNKNOWN = refusal(504, "COMMIT_UNKNOWN", txId="tx-unknown")
 
 
@@ -87,6 +92,7 @@ class SoldPack(Pack):
         assert response.status_code == (202 if answer.get("result") == "WAITING" else 200), answer
         used = answer["result"] in ("ALREADY_USED", "ALREADY_CHECKED")
         assert used or answer["firstUsedAt"] is None
+        assert answer["result"] == "PASSED" or answer["unusualActivity"] is False
         self.last = answer
         return answer["result"]
 
@@ -140,6 +146,40 @@ class SoldPack(Pack):
                          sold_by=seller.id))  # fmt: skip
         self.db.commit()
 
+    def add(self, ago=0.0, device=A, stage="SCAN", code_result="NONE", result="READY") -> None:
+        """A check so many minutes ago, straight into the table, so that nothing judges it."""
+        self.db.rollback()
+        self.db.add(
+            ScanRecord(
+                unit_id=self.unit_id, submitted_code=UNIT, device_hash=device, stage=stage,
+                code_result=code_result, result=result, reference=uuid.uuid4().hex[:8],
+                scanned_at=func.now() - timedelta(minutes=ago),
+            )
+        )  # fmt: skip
+        self.db.commit()
+
+    def close_case(self, closed_at=None, decision="NO_COPY_FOUND") -> uuid.UUID:
+        """As Task 5 will: the open alerts go to the case."""
+        self.db.rollback()
+        person = self.db.scalar(select(User.id).limit(1))
+        case = Investigation(
+            unit_id=self.unit_id, opened_by=person, status="CLOSED", decision=decision,
+            notes="n", closed_by=person,
+            closed_at=func.clock_timestamp() if closed_at is None else closed_at,
+        )  # fmt: skip
+        self.db.add(case)
+        self.db.flush()
+        self.db.execute(
+            update(SuspiciousActivity)
+            .where(
+                SuspiciousActivity.unit_id == self.unit_id,
+                SuspiciousActivity.investigation_id.is_(None),
+            )
+            .values(investigation_id=case.id)
+        )
+        self.db.commit()
+        return case.id
+
 
 @pytest.fixture
 def pack(live):
@@ -156,6 +196,7 @@ def test_the_right_code_passes_once(pack):
     assert pack.last["pack"] == seen["pack"] and len(pack.last["reference"]) == 8
     assert set(pack.last) == set(seen)
     assert (pack.last["expired"], pack.last["recallRequested"]) == (False, False)
+    assert pack.last["unusualActivity"] is False
     (row,) = pack.rows(BlockchainTransaction)
     assert (row.function_name, row.entity_type, row.entity_id, row.status) == (
         "RedeemUnit", "medicine_unit", UNIT, "COMMITTED",
@@ -228,7 +269,7 @@ def test_the_code_may_be_typed_in_any_way(pack, typed):
     assert pack.redeem(typed) == "PASSED"
 
 
-def test_the_database_role_of_the_api_may_do_all_of_it(role_engine, engine):
+def test_the_database_role_of_the_api_may_do_all_of_it(role_engine, engine, caplog):
     app, ledger = create_app(), FakeLedger()
     app.state.gateway = ledger.client()
     with Session(engine) as owner:
@@ -237,7 +278,12 @@ def test_the_database_role_of_the_api_may_do_all_of_it(role_engine, engine):
         pack.instead[REDEEM] = refusal(409, "CONFLICT")  # its redemption is removed again
         assert code_of(pack.post()) == (409, "CONFLICT")
         del pack.instead[REDEEM]
-        assert [pack.redeem(), pack.redeem()] == ["PASSED", "ALREADY_CHECKED"]
+        pack.close_case(decision="SUSPECTED_COPY")
+        same = key()
+        for _ in range(2):
+            assert pack.redeem(headers=same) == "PASSED" and pack.last["unusualActivity"] is True
+        assert "unusual activity" not in caplog.text
+        assert pack.redeem() == "ALREADY_CHECKED"
         assert pack.redeem(device=OTHER_DEVICE) == "ALREADY_USED"
         owner.rollback()
 
@@ -833,6 +879,274 @@ def test_a_double_click_sends_one_write(pack):
             second_done.set()
         assert first.result(30).json()["result"] == "PASSED"
     assert pack.writes() == 1
+
+
+# --- Unusual activity, a remark beside "passed" ---
+
+
+def unusual(pack, **more) -> bool:
+    assert pack.redeem(**more) == "PASSED"
+    return pack.last["unusualActivity"]
+
+
+def wrong_codes_of_others(pack, ago=1.0) -> None:
+    for _ in range(3):
+        pack.add(ago, A, "REDEEM", "WRONG", "WRONG_CODE")
+
+
+def test_a_buyer_who_checked_before_the_sale_was_recorded_is_not_warned(pack):
+    """As we advise: have the sale recorded, then check again. The regulator still sees it."""
+    pack.unit["status"] = "AT_PHARMACY"
+    pack.scan()
+    assert pack.redeem() == pack.redeem() == "NO_SALE"
+    pack.unit["status"] = "SOLD"
+    pack.scan()
+    assert unusual(pack) is False
+    assert "R2" in {row.rule_code for row in pack.rows(SuspiciousActivity)}
+
+
+def test_the_buyers_own_wrong_codes_do_not_warn(pack):
+    for _ in range(4):
+        pack.redeem(WRONG)
+    assert unusual(pack) is False
+
+
+@pytest.mark.parametrize("count, expected", [(2, False), (3, True)])
+def test_wrong_codes_of_other_devices_warn(pack, count, expected):
+    for _ in range(count):
+        assert pack.redeem(WRONG, device=OTHER_DEVICE) == "WRONG_CODE"
+    pack.redeem(WRONG)  # the buyer's own is not the third
+    assert unusual(pack) is expected
+
+
+def test_wrong_codes_count_for_24_hours_before_the_use(pack):
+    wrong_codes_of_others(pack, ago=24 * 60 + 1)
+    assert unusual(pack) is False
+
+
+def test_the_right_code_from_another_device_before_the_sale_warns(pack):
+    pack.unit["status"] = "AT_PHARMACY"
+    assert pack.redeem(device=OTHER_DEVICE) == "NO_SALE"
+    pack.unit["status"] = "SOLD"
+    assert unusual(pack) is True
+
+
+@pytest.mark.parametrize("others, expected", [([A, B], False), ([A, B, C], True)])
+def test_the_buyers_own_device_counts_as_one_of_four(pack, others, expected):
+    for device in others:
+        pack.add(5, device)
+    pack.scan()
+    assert unusual(pack) is expected
+
+
+@pytest.mark.parametrize(
+    "decisions, expected",
+    [
+        (["SUSPECTED_COPY"], True),
+        (["NO_COPY_FOUND"], False),
+        (["INCONCLUSIVE"], False),
+        (["SUSPECTED_COPY", "NO_COPY_FOUND"], False),
+        (["NO_COPY_FOUND", "SUSPECTED_COPY"], True),
+    ],
+)
+def test_the_last_closed_case_decides_and_settles_the_earlier_checks(pack, decisions, expected):
+    wrong_codes_of_others(pack)
+    for decision in decisions:
+        pack.close_case(decision=decision)
+    assert unusual(pack) is expected
+
+
+def test_checks_after_the_case_count_again(pack):
+    pack.close_case(func.now() - timedelta(minutes=5))
+    wrong_codes_of_others(pack)
+    assert unusual(pack) is True
+
+
+def test_an_open_case_and_one_of_another_pack_say_nothing(pack):
+    pack.db.rollback()
+    first = pack.db.get_one(MedicineUnit, pack.unit_id)
+    other = MedicineUnit(
+        id=uuid.uuid4(), unit_code="ANOTHER", batch_id=first.batch_id, group_id=first.group_id,
+        data_hash="0" * 64, owner_id_cache=first.owner_id_cache, status_cache="SOLD",
+    )  # fmt: skip
+    person = pack.db.scalar(select(User.id).limit(1))
+    pack.db.add(other)
+    pack.db.flush()
+    pack.db.add(Investigation(unit_id=pack.unit_id, opened_by=person, status="OPEN"))
+    pack.db.add(
+        Investigation(
+            unit_id=other.id, opened_by=person, status="CLOSED", decision="SUSPECTED_COPY",
+            notes="n", closed_by=person, closed_at=func.now(),
+        )
+    )  # fmt: skip
+    pack.db.commit()
+    assert unusual(pack) is False
+
+
+@pytest.mark.parametrize("before", [False, True])
+def test_the_same_key_gives_the_same_remark_whatever_came_later(pack, before):
+    if before:
+        wrong_codes_of_others(pack)
+    same = key()
+    assert unusual(pack, headers=same) is before
+    # More later checks than are read of one pack, each by another device, and before a sale.
+    pack.db.rollback()
+    pack.db.execute(
+        text("""
+            INSERT INTO scan_records
+                (unit_id, submitted_code, device_hash, stage, code_result, result, reference)
+            SELECT :unit_id, 'U', lpad(to_hex(n), 64, '0'), 'REDEEM', 'RIGHT', 'NO_SALE',
+                   lpad(to_hex(n), 8, '0')
+            FROM generate_series(1, 600) AS n"""),
+        {"unit_id": pack.unit_id},
+    )
+    pack.db.commit()
+    pack.close_case(decision="NO_COPY_FOUND" if before else "SUSPECTED_COPY")
+    assert unusual(pack, headers=same) is before
+
+
+def test_after_a_lost_answer_the_remark_comes_with_the_pass(pack):
+    wrong_codes_of_others(pack)
+    same = key()
+    pack.lose_the_answer(sent=True)
+    assert pack.redeem(headers=same) == "WAITING"  # which says nothing of it: see redeem()
+    assert unusual(pack, headers=same) is True
+
+
+def test_the_remark_is_there_if_the_first_request_ends_just_before_the_second(pack, monkeypatch):
+    """The second one read the records too early, and submit() repeats the outcome."""
+    wrong_codes_of_others(pack)
+    real, same = service.submit, key()
+
+    def used_first(session, gateway, actor, **request):
+        monkeypatch.setattr(service, "submit", real)
+        assert unusual(pack, headers=same) is True
+        return real(session, gateway, actor, **request)
+
+    monkeypatch.setattr(service, "submit", used_first)
+    assert unusual(pack, headers=same) is True
+    assert pack.writes() == 1
+
+
+def test_no_other_answer_tells_of_it(pack):
+    """redeem() looks at each one."""
+    wrong_codes_of_others(pack)
+    pack.close_case(decision="SUSPECTED_COPY")
+    assert pack.scan().json()["unusualActivity"] is False
+    pack.unit["status"] = "AT_PHARMACY"
+    assert [pack.redeem(WRONG), pack.redeem()] == ["WRONG_CODE", "NO_SALE"]
+    pack.unit["status"] = "SOLD"
+    assert unusual(pack) is True
+    assert pack.redeem() == "ALREADY_CHECKED"
+    assert pack.redeem(device=OTHER_DEVICE) == "ALREADY_USED"
+    pack.unit["recallStatus"] = "RECALLED"
+    assert pack.redeem() == "RECALLED"
+
+
+def raising(session, *args):
+    raise KeyError(UNIT)
+
+
+def running(statement):
+    return lambda session, *args: session.execute(text(statement))
+
+
+FAULTS = [
+    (raising, "KeyError (no SQLSTATE)"),
+    (running("SELECT 1 / 0"), "(22012)"),
+    (running("SELECT pg_sleep(20)"), "(57014)"),
+]
+
+
+@pytest.mark.parametrize("fault, ending", FAULTS)
+def test_a_remark_that_fails_changes_nothing_else(pack, monkeypatch, caplog, fault, ending):
+    wrong_codes_of_others(pack)
+    monkeypatch.setattr(alerts, "moment_of_use", fault)
+    same = key()
+    for _ in range(2):
+        caplog.clear()
+        assert unusual(pack, headers=same) is False
+        assert pack.last["reference"] == pack.scans()[-1].reference
+        (line,) = [each for each in caplog.records if each.levelno >= logging.ERROR]
+        assert line.getMessage().startswith("unusual activity was not looked for: ")
+        assert line.getMessage().endswith(ending) and line.exc_info is None
+        for secret in (UNIT, str(pack.unit_id), DEVICE):
+            assert secret not in caplog.text
+    assert pack.transactions() == [("COMMITTED", None)] and pack.writes() == 1
+    assert len(pack.rows(Redemption)) == len(pack.rows(AuditLog)) == 1
+    assert pack.state() == ("REDEEMED", False)
+    assert get_engine().pool.checkedout() == 0
+
+
+def test_a_connection_lost_before_the_code_is_sent_uses_nothing_up(pack, monkeypatch):
+    """As at any other statement there. Above all, nothing is sent without its record."""
+    with monkeypatch.context() as broken:
+        broken.setattr(
+            alerts, "moment_of_use", running("SELECT pg_terminate_backend(pg_backend_pid())")
+        )
+        with pytest.raises(SQLAlchemyError):
+            pack.post()
+    assert pack.writes() == 0 and pack.state() == ("SOLD", False)
+    assert pack.rows(Redemption) == pack.rows(AuditLog) == pack.transactions() == []
+    assert unusual(pack) is False
+
+
+def test_a_connection_lost_when_the_key_asks_again_costs_only_the_remark(pack, monkeypatch):
+    wrong_codes_of_others(pack)
+    same = key()
+    assert unusual(pack, headers=same) is True
+    with monkeypatch.context() as broken:
+        broken.setattr(
+            alerts, "moment_of_use", running("SELECT pg_terminate_backend(pg_backend_pid())")
+        )
+        assert unusual(pack, headers=same) is False and pack.last["reference"]
+    assert unusual(pack, headers=same) is True
+
+
+def test_a_rollback_that_fails_after_the_remark_costs_nothing(pack, monkeypatch):
+    real, same = alerts.unusual_activity, key()
+    pack.redeem(headers=same)
+
+    def lost(session):
+        monkeypatch.setattr(Session, "rollback", real_rollback)
+        raise OperationalError("ROLLBACK", {}, psycopg.OperationalError("lost"))
+
+    def then_lost(session, *args):
+        found = real(session, *args)
+        monkeypatch.setattr(Session, "rollback", lost)
+        return found
+
+    real_rollback = Session.rollback
+    monkeypatch.setattr(alerts, "unusual_activity", then_lost)
+    assert unusual(pack, headers=same) is False and pack.last["reference"]
+    assert Session.rollback is real_rollback  # so it did fail
+
+
+def test_the_remark_is_told_with_a_pass_only():
+    check = verification.LabelCheck("READY", unusual_activity=True)
+    said = {
+        result: verification.told(check, result, None).unusual_activity
+        for result in get_args(CheckResult)
+    }
+    assert [result for result, unusual in said.items() if unusual] == ["PASSED"]
+
+
+@pytest.mark.parametrize("timed_out", [False, True])
+def test_the_time_limit_ends_with_the_remark(pack, monkeypatch, caplog, timed_out):
+    limits, real = [], alerts.unusual_activity
+
+    def noting(session, *args):
+        found = real(session, *args)
+        limits.append(session.scalar(select(func.current_setting("statement_timeout"))))
+        return found
+
+    monkeypatch.setattr(alerts, "unusual_activity", noting)
+    if timed_out:
+        monkeypatch.setattr(alerts, "moment_of_use", running("SELECT pg_sleep(20)"))
+    same = key()
+    assert unusual(pack, headers=same) is unusual(pack, headers=same) is False
+    assert limits == ["0", "0"]
+    assert caplog.text.count("(57014)") == (2 if timed_out else 0)
 
 
 # --- Secrets ---

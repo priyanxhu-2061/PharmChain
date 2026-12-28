@@ -64,6 +64,9 @@ class CheckOut(Output):
     # When the scratch code was first used, with ALREADY_CHECKED and ALREADY_USED only. None with
     # ALREADY_USED if the ledger alone knows of the use.
     first_used_at: datetime | None
+    # With PASSED only: other checks before the use, or an earlier case, give reason to look at the
+    # pack. What exactly is never told, because it would teach somebody who copies packs.
+    unusual_activity: bool
 
 
 class LabelMaker(Output):

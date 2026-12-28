@@ -1,0 +1,101 @@
+# The assumptions of the simulation.
+#
+# These numbers are invented. No measured data on buyers, in Nepal or elsewhere, was used. The project
+# owner approved them on 28 December 2026, before any rule or model had been run on simulated packs.
+# They are not changed because of a result. The numbers marked "added while building, not in the
+# plan" were chosen before the simulator was written, but for one that says so.
+#
+# A share is a number from 0 to 1. "Evenly" means that every value in the range is equally likely.
+
+[simulation]
+packs = 2000
+# The packs are sold over these days, evenly. Each one is followed until its last check, also after
+# them.
+days = 90
+# Phase 7 also tries 0.01 and 0.10.
+copied_packs = 0.05
+
+# --- Buyers ---
+
+# Phase 7 also tries 0.10 and 0.60.
+buyers_who_check = 0.30
+# Of these, buyers who scan the label and never enter the code.
+buyers_who_only_scan = 0.20
+# One scan before the code, and one more with this chance each time.
+another_scan = 0.30
+# At each entry of the code. The buyer then types it again.
+typing_mistake = 0.08
+buyers_who_check_again = 0.25
+check_again_within_days = 30
+# Of these, buyers who are a new device by then: cleared storage or a new address.
+new_device_when_checking_again = 0.20
+# A family member of a buyer who checks scans the label with another phone, once.
+family_scans = 0.10
+
+# --- Sale ---
+
+# The sale is not recorded when the buyer checks.
+sale_not_recorded = 0.04
+# Of these, sales that are recorded later, and within how many hours.
+sale_recorded_later = 0.50
+sale_recorded_within_hours = 48
+# Somebody scans the pack before it is sold, once.
+scanned_before_sale = 0.03
+
+# --- Copies ---
+
+# Copies of one copied pack, evenly.
+fewest_copies = 2
+most_copies = 20
+# The copies are sold over these days, evenly.
+copies_spread_over_days = 60
+# The buyer of a copy with a wrong printed code enters it so many times, evenly.
+fewest_tries_of_a_wrong_code = 1
+most_tries_of_a_wrong_code = 3
+
+# --- Added while building, not in the plan ---
+
+# From the sale of a pack or of a copy to its buyer's first check, evenly from 0.
+first_check_within_days = 7
+# This share of all buyers who check does so later: evenly within the longer time instead. People keep
+# medicine for months. Buyers of copies and the first users of a copied code are among them.
+# Added after the simulator was written, in review, and from the numbers alone, not from a result:
+# without it, a first check long after the sale could only have been that of a copy.
+late_first_checks = 0.20
+late_first_check_within_days = 180
+# Between two steps of one check, a scan or an entry of the code, evenly from 0.
+minutes_between_steps = 5
+# From the buyer's first check to the scan by a family member, evenly from 0.
+family_scan_within_hours = 24
+# From the scan by somebody else to the sale, evenly from 0.
+scan_before_sale_within_days = 30
+
+# Shares of the attacks. Phase 7 also tries other shares of LABEL_ONLY; the other two then keep their
+# proportion.
+[simulation.attacks]
+# The label is copied. The code is not known, so the copies have a wrong one printed.
+LABEL_ONLY = 0.40
+# Label and code are copied from an opened pack that was used.
+CODE_COPIED_AFTER_USE = 0.40
+# Label and code are copied, and a copy is checked before the genuine pack.
+COPY_CHECKED_FIRST = 0.20
+
+# Also added while building, without a number:
+# - Every time of the day is equally likely.
+# - Buyers of copies check as often as other buyers, and in the same way.
+# - A buyer enters the right code until it is typed without a mistake, whatever the answers are. One
+#   who only scans does so again when checking again. That check has the same steps as the first.
+# - Checking again, the scan by a family member and the late record of a sale count from the end of
+#   the buyer's first check.
+# - The code of a pack in CODE_COPIED_AFTER_USE or COPY_CHECKED_FIRST is used, by definition. So its
+#   sale is always recorded at once, never late, and the first user always checks and enters the code.
+# - The copies are sold from the sale of the genuine pack on (LABEL_ONLY), or from the first use on
+#   (the other two). In COPY_CHECKED_FIRST, one of the copies is sold together with the genuine pack
+#   and used first. If the genuine buyer checks, the days to that check count from this use.
+# - So a copy with an unknown code is never checked before the genuine pack is sold.
+
+# The first and the last seed of each purpose. No run is used for two purposes.
+[seeds]
+training = [1000, 1099]
+tuning = [2000, 2099]
+test = [3000, 3099]

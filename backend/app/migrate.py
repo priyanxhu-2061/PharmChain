@@ -53,6 +53,12 @@ GRANTS = {
     "redemptions": "SELECT, INSERT, DELETE",
     # Checks are added and read, never changed or removed.
     "scan_records": "SELECT, INSERT",
+    # Neither an alert nor a case is ever removed. UPDATE: what later checks and the case change,
+    # never the pack, the rule or the first time.
+    "suspicious_activities": "SELECT, INSERT,"
+    " UPDATE (times, last_seen_at, evidence, anomaly_score, model_version, investigation_id)",
+    # UPDATE: only the closing, never who opened it or for which pack.
+    "investigations": "SELECT, INSERT, UPDATE (status, decision, notes, closed_by, closed_at)",
 }
 
 

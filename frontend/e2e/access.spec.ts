@@ -3,7 +3,7 @@
 import type { Page } from '@playwright/test';
 import { type Role, ROLES } from './support/accounts';
 import { faultsOf } from './support/checkPage';
-import { askForRecall, handOver, INVENTED, inventSuspendedPharmacy, inventUsers, makeBatch, ship } from './support/prepare';
+import { askForRecall, closeCase, handOver, INVENTED, inventSuspendedPharmacy, inventUsers, makeBatch, openCase, ship } from './support/prepare';
 import { showPackToSell } from './support/steps';
 import { mouse } from './support/hand';
 import { expect, test } from './support/test';
@@ -13,10 +13,13 @@ const ONLY: Record<string, Role[]> = {
     '/medicines': ['MANUFACTURER'],
     '/batches': ['MANUFACTURER', 'REGULATOR'],
     '/sales': ['PHARMACY'],
+    '/alerts': ['REGULATOR'],
+    '/cases': ['REGULATOR'],
 };
+// The page of one entry of these lists. No such batch or pack has to exist.
+const ENTRY: Record<string, string> = { '/batches': '00000000-0000-4000-8000-000000000000', '/alerts': 'A'.repeat(26) };
 const FOR_ALL = ['/stock', '/shipments', '/recalls', '/packs', '/organisations', '/users'];
 const FIRST_PAGE: Record<Role, string> = { MANUFACTURER: 'Medicines', DISTRIBUTOR: 'Stock', PHARMACY: 'Stock', REGULATOR: 'Batches' };
-const ANY_ID = '00000000-0000-4000-8000-000000000000';
 
 for (const role of ROLES) {
     test(`${role.toLowerCase()}: the menu has the pages of this role only, and the others send away`, async ({ office }) => {
@@ -26,7 +29,7 @@ for (const role of ROLES) {
         const paths = await links.evaluateAll(all => all.map(link => link.getAttribute('href')!));
         expect(paths.sort()).toEqual([...own, ...FOR_ALL].sort());
 
-        const others = Object.keys(ONLY).filter(path => !own.includes(path)).flatMap(path => path === '/batches' ? [path, `${path}/${ANY_ID}`] : [path]);
+        const others = Object.keys(ONLY).filter(path => !own.includes(path)).flatMap(path => ENTRY[path] ? [path, `${path}/${ENTRY[path]}`] : [path]);
         for (const path of others) {
             await page.goto(path);
             await expect(page.getByRole('heading', { name: 'This page is not for your account' }), path).toBeVisible();
@@ -125,18 +128,26 @@ test('every page passes axe and has no sideways scroll at 375, 768, 1024 and 144
             { path: '/batches', heading: 'Batches' }, { path: `/batches/${batchId}`, heading: batch },
             { path: stock, heading: 'Stock' }, { path: `/shipments/${shipment}`, heading: theShipment },
             { path: `/recalls/${recall}`, heading: theRecall, windows: ['Approve recall', 'Reject'] },
+            { path: '/alerts', heading: 'Alerts' }, { path: '/cases', heading: 'Cases' },
+            { path: `/alerts/${atSeller}`, heading: 'Checks of a pack', windows: ['Open a case'] },
+            { path: `/alerts/${atCarrier}`, heading: 'Checks of a pack', windows: ['Close the case'] },
             { path: `/packs/${atSeller}`, heading: 'Pack history' },
             { path: '/organisations', heading: 'Organisations', windows: ['Suspend distributor', 'Approve pharmacy'] },
         ]],
     ];
-    const faults = await Promise.all(visits.map(async ([page, role, own]) => {
-        const found: string[] = [];
-        for (const visit of [...shared, ...own]) {
-            found.push(...await look(page, role, visit));
-        }
-        return [...found, ...await lookAtMenu(page, role)];
-    }));
-    expect(faults.flat()).toEqual([]);
+    const examined = await openCase(regulator, atCarrier);
+    try {
+        const faults = await Promise.all(visits.map(async ([page, role, own]) => {
+            const found: string[] = [];
+            for (const visit of [...shared, ...own]) {
+                found.push(...await look(page, role, visit));
+            }
+            return [...found, ...await lookAtMenu(page, role)];
+        }));
+        expect(faults.flat()).toEqual([]);
+    } finally {
+        await closeCase(regulator, examined);
+    }
 });
 
 test('a window keeps the keyboard inside, closes with Escape and gives the focus back', async ({ office }) => {

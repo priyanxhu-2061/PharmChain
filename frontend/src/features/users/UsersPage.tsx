@@ -61,9 +61,9 @@ export function UsersPage() {
     useForgetting(secret, write);
     const [found, setFound] = useState<Found | null>(null);
     // Drops an attempt whose answer is lost, with the password that was sent.
-    const drop = ({ member, action }: { member: Member; action: Action }) => {
+    const drop = () => {
         dialog.close();
-        write.forget([member.id, action]);
+        write.forgetLatest();
     };
 
     const isOwn = ({ id }: Member) => id === user.id;
@@ -73,7 +73,7 @@ export function UsersPage() {
     useEffect(() => {
         if (write.state === 'unknown' && reading.fresh && target && target.action !== 'password') {
             setFound({ member: target.member, action: target.action, now });
-            drop(target);
+            drop();
         }
     });
     const words = target && { ...WORDS[target.action], ...(own && OWN_PASSWORD) };
@@ -99,7 +99,7 @@ export function UsersPage() {
                 <StepDialog title={words.title(target.member.email)} step={step} possible={!!now && actionsFor(now, isOwn(now)).includes(target.action)}
                     done={words.done(target.member.email)} about={write.state === 'committed' ? undefined : target.member.email}
                     unclear={target.action === 'password'
-                        ? <PasswordNotKnown email={target.member.email} own={own} write={write} onDiscard={() => drop(target)}/>
+                        ? <PasswordNotKnown email={target.member.email} own={own} write={write} onDiscard={drop}/>
                         : <FindingOut email={target.member.email} write={write} reading={reading}/>}>
                     <ChangeForm action={target.action} meaning={words.meaning} secret={secret} write={write} reading={reading} onSend={() => {
                         secret.sent.current = secret.field.current?.value ?? '';

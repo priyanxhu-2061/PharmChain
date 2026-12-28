@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useRef } from 'react';
+import { ApiError } from '../api/client';
 import { sentence } from '../api/errors';
 import { canSendAgain, operatorDecides, type Write } from '../api/useWrite';
 import { Notice } from './Notice';
@@ -21,6 +22,8 @@ interface Props {
     unclear?: ReactNode;
     // As last read, it cannot be done any more, so it is not offered again.
     impossible?: boolean;
+    // In place of the usual sentence for a code, where this write can say something more exact.
+    words?: Record<string, string>;
 }
 
 // What became of a write, for every form alike. "done" says what is now true.
@@ -34,7 +37,7 @@ export function WriteResult(props: Props) {
     return state === 'idle' || state === 'sending' ? null : <div ref={place}><Outcome {...props}/></div>;
 }
 
-function Outcome({ write: { state, error, perhapsDone, retry, reset }, done, inForm, onNoted = reset, about, unclear, impossible }: Props) {
+function Outcome({ write: { state, error, perhapsDone, retry, reset }, done, inForm, onNoted = reset, about, unclear, impossible, words = {} }: Props) {
     const named = about && <p className="font-medium wrap-anywhere">{about}</p>;
     switch (state) {
         case 'committed':
@@ -57,7 +60,7 @@ function Outcome({ write: { state, error, perhapsDone, retry, reset }, done, inF
             return (
                 <Notice tone="error" title="Not done" action={canSendAgain(error) && !inForm && !impossible ? { label: 'Send again', run: retry } : undefined}>
                     {named}
-                    {!canSendAgain(error) ? sentence(error)
+                    {!canSendAgain(error) ? (error instanceof ApiError && words[error.code]) || sentence(error)
                         : `${SIGNED_IN_ANEW} ${impossible ? 'This is not possible now.' : `Once you are signed in, ${inForm ? 'use the button again' : 'send this again'}.`}`}
                 </Notice>
             );

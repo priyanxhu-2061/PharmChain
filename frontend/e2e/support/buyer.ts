@@ -6,6 +6,9 @@ import type { Hand } from './hand';
 export const title = (page: Page, name: string) => page.getByRole('heading', { level: 1, name, exact: true });
 export const codeField = (page: Page) => page.getByLabel('Scratch code');
 
+// The part of a label that its address carries behind the "#".
+export const labelOf = ({ qrText }: { qrText: string }) => qrText.slice(qrText.indexOf('#') + 1);
+
 // Opens the address of a label, as the phone's own camera app does. The page is loaded anew each time:
 // where only what follows the "#" changes, a browser would not do that.
 export const openLabel = (page: Page, label: string) => quietly('open the address of a label', async () => {
@@ -23,6 +26,12 @@ export const enterCode = (page: Page, hand: Hand, code: string, result: string) 
     await hand.write(codeField(page), code);
     await hand.press(page.getByRole('button', { name: 'Check this pack' }));
     await expect(title(page, result)).toBeVisible();
+});
+
+// What a buyer can quote, as the result shows it: K7QM-2XPA.
+export const referenceOf = (page: Page) => quietly('read the reference of a check', async () => {
+    const text = await page.getByText(/^[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/).textContent();
+    return text!;
 });
 
 // Of the right form, so that the server has to compare it.

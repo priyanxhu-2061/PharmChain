@@ -1,0 +1,32 @@
+[project]
+name = "medishield-ml"
+version = "0.1.0"
+description = "MediShield: simulated checks of packs, and the training of the anomaly score"
+requires-python = ">=3.12,<3.13"
+# Exact versions are in uv.lock. Another version of scikit-learn can give another model.
+dependencies = ["scikit-learn==1.10.0"]
+
+[dependency-groups]
+dev = [
+    "pytest~=9.2.0",
+    "ruff>=0.14",
+]
+
+[tool.uv]
+# Scripts, not a library: nothing to build or install.
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# app.detection is read from the API's folder, so that the simulator and the API share one code.
+pythonpath = [".", "../backend"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint.isort]
+known-first-party = ["app"]
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "I", "UP", "W"]

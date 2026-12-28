@@ -13,7 +13,7 @@ function open(url: string, role = 'PHARMACY', more?: object) {
     const server = fakeApi({
         'GET /auth/me': person(role, more), 'GET /medicines': NOTHING, 'GET /batches': NOTHING, 'GET /batches/1': refusal(404, 'NOT_FOUND'),
         'GET /units': NOTHING, 'GET /shipments': NOTHING, 'GET /shipments/1': refusal(404, 'NOT_FOUND'), 'GET /organisations': NOTHING,
-        'GET /sales': NOTHING, 'GET /recalls': NOTHING, 'GET /recalls/1': refusal(404, 'NOT_FOUND'), 'GET /users': NOTHING,
+        'GET /alerts': NOTHING, 'GET /investigations': NOTHING, 'GET /sales': NOTHING, 'GET /recalls': NOTHING, 'GET /recalls/1': refusal(404, 'NOT_FOUND'), 'GET /users': NOTHING,
     });
     render(<App client={createQueryClient()}/>);
     return { server, user: userEvent.setup() };
@@ -25,7 +25,7 @@ const MENUS: [string, string[]][] = [
     ['MANUFACTURER', ['Medicines', 'Batches', 'Stock', 'Shipments', ...COMMON]],
     ['DISTRIBUTOR', ['Stock', 'Shipments', ...COMMON]],
     ['PHARMACY', ['Stock', 'Shipments', 'Sales', ...COMMON]],
-    ['REGULATOR', ['Batches', 'Stock', 'Shipments', ...COMMON]],
+    ['REGULATOR', ['Batches', 'Stock', 'Shipments', 'Recalls', 'Alerts', 'Cases', 'Pack history', 'Organisations']],
 ];
 
 test.each(MENUS)('%s sees exactly its menu and starts on its first entry', async (role, entries) => {
@@ -41,8 +41,8 @@ test.each(MENUS)('%s without admin rights has no Users entry and no Users page',
     await screen.findByText('This page is not for your account');
 });
 
-test('every menu entry opens its page', async () => {
-    const { user } = open('/', 'MANUFACTURER');
+test.each(['MANUFACTURER', 'REGULATOR'])('every menu entry of a %s opens its page', async role => {
+    const { user } = open('/', role);
     for (const label of await menu()) {
         await user.click(screen.getByRole('link', { name: label! }));
         await screen.findByRole('heading', { name: label! });

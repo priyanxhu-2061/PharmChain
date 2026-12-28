@@ -101,7 +101,7 @@ test('the waiting badge has the fixed words and an icon', () => {
 });
 
 const write = (more: Partial<Write<unknown>>): Write<unknown> =>
-    ({ state: 'idle', submit: vi.fn(), retry: vi.fn(), reset: vi.fn(), forget: vi.fn(), ...more });
+    ({ state: 'idle', submit: vi.fn(), retry: vi.fn(), reset: vi.fn(), forget: vi.fn(), forgetLatest: vi.fn(), ...more });
 
 test('a write shows its outcome in words', async () => {
     const retry = vi.fn();

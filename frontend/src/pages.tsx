@@ -1,10 +1,13 @@
 // Every page of the signed-in application, in the order of the menu. The menu, the check of the
 // role and the first page of each role (its first entry) are all read from this one table.
 // It hides what a role may not do, for convenience only: the API and the contract decide.
-import { Box, Building2, Clock, type LucideIcon, ShoppingCart, TriangleAlert, Truck, User } from 'lucide-react';
+import { Bell, Box, Building2, Clock, FolderOpen, type LucideIcon, ShoppingCart, TriangleAlert, Truck, User } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { AlertsPage } from './features/alerts/AlertsPage';
+import { ExaminedPackPage } from './features/alerts/ExaminedPackPage';
 import { BatchesPage } from './features/batches/BatchesPage';
 import { BatchPage } from './features/batches/BatchPage';
+import { CasesPage } from './features/cases/CasesPage';
 import { MedicinesPage } from './features/medicines/MedicinesPage';
 import { OrganisationsPage } from './features/organisations/OrganisationsPage';
 import { FindPackPage } from './features/packs/FindPackPage';
@@ -47,6 +50,11 @@ export const PAGES: Page[] = [
         path: '/recalls', label: 'Recalls', icon: TriangleAlert, roles: ALL, view: <RecallsPage/>,
         detail: { path: ':id', view: <RecallPage/> },
     },
+    {
+        path: '/alerts', label: 'Alerts', icon: Bell, roles: ['REGULATOR'], view: <AlertsPage/>,
+        detail: { path: ':code', view: <ExaminedPackPage/> },
+    },
+    { path: '/cases', label: 'Cases', icon: FolderOpen, roles: ['REGULATOR'], view: <CasesPage/> },
     {
         path: '/packs', label: 'Pack history', icon: Clock, roles: ALL, view: <FindPackPage/>,
         detail: { path: ':code', view: <PackPage/> },

@@ -2,8 +2,8 @@
 # Checks the running application. Run it after "bash app.sh up" and "bash app.sh seed".
 # Nothing is skipped: every check below either passes or stops the script with FAIL.
 # It replaces the API container three times. It leaves behind four deactivated users and one medicine
-# with four batches, ten units, their shipments, sales and buyers' checks, one rejected and one
-# approved recall.
+# with four batches, ten units, their shipments, sales and buyers' checks, four closed cases that
+# settle the alerts of these checks, one rejected and one approved recall.
 # It opens port 5174 to the network for about half a minute, and closes it again. For that time the
 # three phone-* files in secrets/ are others, for an address of Docker's. Yours are then put back, so a
 # phone that trusts your authority still does.
@@ -754,6 +754,10 @@ with get_engine().connect() as connection:
         "UPDATE audit_logs SET action = action",
         "DELETE FROM audit_logs",
         "TRUNCATE audit_logs",
+        "DELETE FROM suspicious_activities",
+        "UPDATE suspicious_activities SET rule_code = rule_code",
+        "DELETE FROM investigations",
+        "UPDATE investigations SET opened_by = opened_by",
     ]:
         # A savepoint for each, and nothing is kept, even if one is allowed.
         savepoint = connection.begin_nested()
@@ -768,7 +772,7 @@ with get_engine().connect() as connection:
 if wrong:
     sys.exit("\n".join(wrong))
 EOF
-echo "ok: its database role creates, alters and drops nothing, and only adds to and reads audit_logs"
+echo "ok: its database role creates, alters and drops nothing, only adds to and reads audit_logs, and removes no alert or case"
 
 [[ $(sql "SELECT count(*) FROM organisations WHERE msp_id IN ('RegulatorMSP','ManufacturerMSP','DistributorMSP','PharmacyMSP')") == 4 ]] ||
   fail "the four organisations are missing: run app.sh seed first"
@@ -1641,6 +1645,104 @@ docker logs "$web" >"$tmp/web-log" 2>&1
 grep -qF 'POST /api/v1/verify/redeem 200' "$tmp/web-log" || fail "the web server's log does not hold the checks"
 echo "ok: two devices at the same moment make one use on the ledger, and only one passes"
 
+# What the regulator is told of these checks, through the web server. Every answer is kept, to search
+# them all for a device at the end.
+reviewed() { API="$WEB/api/v1" "$@"; cat "$body" >>"$tmp/review"; }
+# listed UNIT : the rules for which the regulator's list holds this pack, or nothing.
+listed() {
+  local offset status
+  for ((offset = 0; ; offset += 100)); do
+    status=0
+    reviewed expect 200 "the list of alerts" reg GET "/alerts?limit=100&offset=$offset"
+    python3 -c 'import json, sys
+packs = json.load(open(sys.argv[1]))
+print(*(" ".join(pack["rules"]) for pack in packs if pack["unitCode"] == sys.argv[2]), sep="\n", end="")
+sys.exit(3 if len(packs) == 100 else 0)' "$body" "$1" || status=$?
+    [[ $status == 3 ]] || return "$status"
+  done
+}
+# evidence RULE NAME : that number of an open alert of the pack just read.
+evidence() {
+  python3 -c 'import json, sys
+print(next((each["evidence"][sys.argv[3]] for each in json.load(open(sys.argv[1]))["openAlerts"] if each["rule"] == sys.argv[2]), None))' \
+    "$body" "$1" "$2"
+}
+reviewed expect 200 "the checks of a used pack" reg GET "/alerts/${a[0]}"
+[[ $(evidence R1 already_used) == 1 ]] || fail "the use by a second device raised no alert"
+[[ $(field checks.0.result) == ALREADY_USED && $(field checks.0.device) == "Device B" && $(field checks.1.device) == "Device A" ]] ||
+  fail "the pack does not show the two devices as Device A and Device B"
+reference=$(field checks.0.reference)
+rules=$(listed "${a[0]}")
+[[ " $rules " == *" R1 "* ]] || fail "the list of alerts does not hold the pack that was used twice"
+# As a buyer reads it out.
+reviewed expect 200 "a check by its reference" reg GET "/checks/$(sed 's/./\L&/g; s/^..../&-/' <<<"$reference")"
+[[ $(field unitCode) == "${a[0]}" && $(field result) == ALREADY_USED ]] || fail "the reference leads to another check"
+reviewed expect 200 "the checks of a pack that was not sold" reg GET "/alerts/${a[2]}"
+[[ $(evidence R2 no_sale) == 1 ]] || fail "a code without a sale raised no alert"
+echo "ok: a second device and a missing sale raise alerts, and a reference leads to its check"
+
+reviewed expect 201 "opening a case" reg POST /investigations "{\"unitCode\":\"${a[0]}\"}"
+case_id=$(field id)
+API="$WEB/api/v1" refuse CASE_OPEN "opening a second case" reg POST /investigations "{\"unitCode\":\"${a[0]}\"}"
+closing='{"decision":"INCONCLUSIVE","notes":"test: case notes '$run'"}'
+# Only the regulator, for each path and with a case that exists.
+for path in "GET /alerts" "GET /alerts/${a[0]}" "GET /checks/$reference" "GET /investigations" \
+  "POST /investigations {\"unitCode\":\"${a[2]}\"}" "POST /investigations/$case_id/close $closing"; do
+  read -r method path sent <<<"$path"
+  for who in mfr dst pha; do
+    API="$WEB/api/v1" expect 403 "$method $path as $who" "$who" "$method" "$path" "$sent"
+    [[ $(field code) == FORBIDDEN ]] || fail "$method $path refused $who with $(field code)"
+  done
+  answer 401 no-store "$WEB/api/v1$path" -X "$method"
+done
+[[ $(sql "SELECT count(*) FROM investigations i JOIN medicine_units m ON m.id = i.unit_id WHERE m.unit_code IN ('${a[0]}', '${a[2]}')") == 1 ]] ||
+  fail "a refused request opened a case"
+echo "ok: alerts, checks and cases are for the regulator only"
+
+# Two closings at the same moment, with different decisions: one of them counts.
+close_with() {
+  API="$WEB/api/v1" call reg POST "/investigations/$case_id/close" "${closing/INCONCLUSIVE/$1}" >"$tmp/close-$1"
+  cp "$body" "$tmp/closed-$1"
+}
+together "close_with INCONCLUSIVE" "close_with NO_COPY_FOUND"
+for decision in INCONCLUSIVE NO_COPY_FOUND; do
+  if [[ $(<"$tmp/close-$decision") == 200 ]]; then
+    [[ -z ${decided-} ]] || fail "both closings were accepted"
+    decided=$decision
+  else
+    [[ $(<"$tmp/close-$decision") == 409 ]] && grep -q '"code":"CASE_CLOSED"' "$tmp/closed-$decision" ||
+      fail "the second closing gave $(<"$tmp/close-$decision")"
+  fi
+done
+[[ -n ${decided-} ]] || fail "no closing was accepted"
+API="$WEB/api/v1" refuse CASE_CLOSED "closing a closed case" reg POST "/investigations/$case_id/close" "$closing"
+reviewed expect 200 "the pack after its case" reg GET "/alerts/${a[0]}"
+[[ $(field openAlerts) == "[]" && $(field settledAlerts.0.caseId) == "$case_id" ]] || fail "the case did not settle the alerts"
+[[ $(field cases.0.status) == CLOSED && $(field cases.0.decision) == "$decided" ]] || fail "the case does not hold the first decision"
+rules=$(listed "${a[0]}")
+[[ -z $rules ]] || fail "the list still holds a pack whose case is closed"
+reviewed expect 200 "the closed cases" reg GET "/investigations?status=CLOSED&limit=100"
+grep -qF "$case_id" "$body" || fail "the closed case is not in the list of cases"
+[[ $(sql "SELECT string_agg(l.action, ' ' ORDER BY l.created_at) FROM audit_logs l JOIN users u ON u.id = l.user_id
+  WHERE l.entity_id = '$case_id' AND u.email = '$reg_email'") == "case.open case.close" ]] || fail "the audit log does not hold the case once"
+# Counted anew: this is one use, not two.
+told "200 ALREADY_USED" "the same code after the case" redeem "$tmp/units-a" "${a[0]}" two
+rules=$(listed "${a[0]}")
+[[ " $rules " == *" R1 "* ]] || fail "a use after the case did not list the pack again"
+reviewed expect 200 "the pack after another use" reg GET "/alerts/${a[0]}"
+[[ $(evidence R1 already_used) == 1 ]] || fail "the counts did not start again after the case"
+echo "ok: a case is closed once and settles the alerts, and a later use raises a new one"
+
+# No answer above holds a device, by its secret or by the hash that the database keeps.
+sql "SELECT DISTINCT 'device-hash ' || r.device_hash FROM scan_records r JOIN medicine_units m ON m.id = r.unit_id
+  WHERE m.unit_code IN ('${a[0]}', '${a[1]}', '${a[2]}')" >"$tmp/device-hashes"
+[[ $(grep -cE '^device-hash [0-9a-f]{64}$' "$tmp/device-hashes") == 2 ]] || fail "the database does not hold the hashes of the two devices"
+cat "$tmp/device-hashes" >>"$tmp/session-secrets"
+printf 'case-notes %s\n' "case notes $run" >>"$tmp/session-secrets"
+grep -qF '"Device B"' "$tmp/review" || fail "the answers kept do not even name the devices"
+absent -qiF -f <(sed -n 's/^device\(-hash\)\? //p' "$tmp/session-secrets") "$tmp/review" || fail "an answer for the regulator holds a device"
+echo "ok: no answer for the regulator holds a device's secret or its hash"
+
 # Phones. The address is one that this computer has on a network of Docker's.
 web_hash=$(sha256sum secrets/web-cert.pem secrets/web-private.pem)
 keep_phone_files
@@ -1937,6 +2039,15 @@ stopped_gateway=""
 expect 201 "the refused batch number, after the gateway is back" mfr POST /batches "$(batch_body B)"
 echo "ok: with a gateway stopped a batch gives 503, login and reading work, and it recovers"
 
+# So that no pack of this run stays in the regulator's list.
+for code in "${a[0]}" "${a[2]}" "$new_unit"; do
+  expect 201 "opening a case for a listed pack" reg POST /investigations "{\"unitCode\":\"$code\"}"
+  expect 200 "closing it" reg POST "/investigations/$(field id)/close" "$closing"
+done
+[[ $(sql "SELECT count(*) FROM suspicious_activities s JOIN medicine_units m ON m.id = s.unit_id JOIN medicine_batches b ON b.id = m.batch_id
+  WHERE b.batch_no LIKE '%$run%' AND s.investigation_id IS NULL AND s.rule_code <> 'SCORE'") == 0 ]] || fail "this run leaves a pack in the list of alerts"
+echo "ok: the alerts of this run are settled"
+
 # Five wrong passwords, then even a new X-Forwarded-For does not help.
 wrong_password=$(openssl rand -hex 16)
 printf '{"email":"nobody-%s@medishield.example","password":"%s"}' "$run" "$wrong_password" >"$tmp/login.json"
@@ -1966,7 +2077,7 @@ echo "ok: the database holds no scratch code, no device secret, no pepper, no pa
 # Four from the temporary client and six logins; nine labels, each code in its two forms.
 [[ $(grep -c '^token ' "$tmp/secrets") == 10 ]] || fail "not every token is in the list to search for"
 [[ $(grep -c '^code ' "$tmp/secrets") == 18 ]] || fail "not every scratch code is in the list to search for"
-[[ $(grep -c '^device ' "$tmp/secrets") == 2 && $(grep -c '^wrong-code ' "$tmp/secrets") == 1 ]] ||
+[[ $(grep -c '^device ' "$tmp/secrets") == 2 && $(grep -c '^device-hash ' "$tmp/secrets") == 2 && $(grep -c '^wrong-code ' "$tmp/secrets") == 1 ]] ||
   fail "a device secret or the wrong code is not in the list to search for"
 for project in medishield medishield-app; do
   docker ps -aq --filter "label=com.docker.compose.project=$project"
@@ -1989,7 +2100,7 @@ absent -qE 'eyJ[A-Za-z0-9_-]+\.eyJ' "$tmp/logs" || fail "a token is in the logs"
 # The first passwords are not known here, so their line as app.sh seed prints it is searched.
 absent -qE 'admin@[a-z]+\.medishield\.example +[A-Za-z0-9_-]{24}' "$tmp/logs" ||
   fail "a password printed by seed is in the logs"
-echo "ok: the logs of $(wc -l <"$tmp/containers") containers hold no password, no key, no pepper, no scratch code, no device secret and no token"
+echo "ok: the logs of $(wc -l <"$tmp/containers") containers hold no password, no key, no pepper, no scratch code, no device's secret or hash, no notes of a case and no token"
 
 passed=yes
 echo "PASS: ${#ORGS[@]} gateways, one organisation each, and the complete system behind them"

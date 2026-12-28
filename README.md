@@ -5,9 +5,9 @@ Design: `docs/superpowers/specs/2026-12-23-medishield-design.md`.
 
 | | |
 |---|---|
-| **Implemented** | The Fabric network and contract (Phase 2). Four gateways, the HTTP API with login and users, PostgreSQL, organisation approval and suspension, medicines and batches (Phase 3). The services that follow a pack (Phase 4a): units with signed labels and scratch codes, shipments that are accepted, rejected or cancelled, sales, recalls, stock, and the ledger history of a unit. The web application (Phase 4b): pages for the four organisations, printable label sheets, and browser tests. The buyer's check (Phase 5): a page without sign-in that scans a label, takes its scratch code once and shows a result, also for phones on the same network, and a limited check without a connection. |
+| **Implemented** | The Fabric network and contract (Phase 2). Four gateways, the HTTP API with login and users, PostgreSQL, organisation approval and suspension, medicines and batches (Phase 3). The services that follow a pack (Phase 4a): units with signed labels and scratch codes, shipments that are accepted, rejected or cancelled, sales, recalls, stock, and the ledger history of a unit. The web application (Phase 4b): pages for the four organisations, printable label sheets, and browser tests. The buyer's check (Phase 5): a page without sign-in that scans a label, takes its scratch code once and shows a result, also for phones on the same network, and a limited check without a connection. Clone detection (Phase 6): seven rules and an anomaly score judge each pack after every check, the regulator examines the alerts and closes cases, and a buyer can be told of unusual activity. |
 | **Built, not tested** | The buyer's check on a real phone and with a printed label. "Test with a real phone" below is the open test of Phase 5. |
-| **Proposed, not implemented** | Clone detection (Phase 6): rules, alerts, an anomaly score and investigations. Its evaluation (Phase 7). The check only reports that a scratch code was used before. |
+| **Proposed, not implemented** | The evaluation of clone detection (Phase 7). **How well the rules and the score find copies has not been measured**, so this file gives no figure for it. |
 | **Future** | Outside the current plan, for example one API and database for each organisation, TLS between all services and more than one orderer. |
 
 What the ledger can show is whether a record still matches what was written,
@@ -108,6 +108,8 @@ bash app.sh up --phone 192.168.1.20  # also lets phones check packs; with your o
 bash app.sh seed        # once: the four organisations and their admins
 bash app.sh reconcile   # settle writes whose outcome nobody learned
 bash app.sh test        # backend tests, on a throwaway database
+bash app.sh test-ml     # tests of the simulator and the training; needs no Docker
+bash app.sh train       # trains the anomaly score again; see "The anomaly score" first
 bash test/app.test.sh   # checks the running system; needs up and seed
 bash app.sh test-ui     # browser tests on the running system; needs up and seed
 bash app.sh down        # stop and remove the containers; the database is kept
@@ -143,24 +145,72 @@ downloads nothing, and fails with the name of any image that is missing. It star
 the images as they are, so later changes to the code are not in them. It has not
 been tried on a computer that was disconnected.
 
-**Going back to a version without the buyer's check.** That version cannot start with the newer
-database. **The second command deletes the records of all checks and of who used which code, and
-nothing brings them back.** The ledger still knows the used packs, so after a later update their
-buyers read "Code already used", also on the device that used the code. Run this in Ubuntu while the
-project folder still has this version. Then check out the older one and run `bash app.sh up`:
+**Before an update of a system whose data matter**, keep a copy of the database. `up` changes its
+tables where a new version needs it, and nothing makes a copy by itself. Run this in Ubuntu while the
+application is running. It writes a file with the date and time in its name into your home folder,
+which only you can read, and checks that PostgreSQL can list what is in it:
 
 ```bash
-bash app.sh up   # closes port 5174, which the older version does not know
+(
+  umask 077
+  file=~/medishield-$(date +%Y%m%d-%H%M%S).dump
+  if docker exec medishield-app-db-1 pg_dump -U medishield -Fc medishield > "$file.part" &&
+    [ -s "$file.part" ] &&
+    docker exec -i medishield-app-db-1 pg_restore --list < "$file.part" > /dev/null &&
+    mv "$file.part" "$file"
+  then
+    echo "Backup: $file"
+  else
+    rm -f "$file.part"
+    echo "NO BACKUP WAS MADE"
+    exit 1
+  fi
+)
+```
+
+Go on only if the last line begins with `Backup:`. **Keep a copy of the folder `secrets/` with it.** The
+pepper is there, and without it no scratch code can be checked. Both are secret: the file holds every
+user and check. Putting such a copy back was not tried in this project.
+
+**Going back to an older version.** It cannot start with the newer database, so the newer tables must
+go first, while the project folder still has this version. Make a backup as above. Then run this in
+Ubuntu, in the project folder. It deletes nothing, and closes port 5174, which versions before Phase 5
+do not know:
+
+```bash
+bash app.sh up
+```
+
+Then run **one** of the next two commands, not both.
+
+To Phase 5, run only this. **It deletes for good all alerts, and all cases with their decisions.** The
+checks and the used codes stay:
+
+```bash
+APP_UID=$(id -u) APP_GID=$(id -g) docker compose run --rm migrate alembic downgrade 0007
+```
+
+To the end of Phase 4, run only this instead (versions before that were not looked at). **It deletes for good all alerts and cases, the
+records of all checks, and who used which code:**
+
+```bash
 APP_UID=$(id -u) APP_GID=$(id -g) docker compose run --rm migrate alembic downgrade 0006
 ```
 
-`test/app.test.sh` stops the manufacturer's gateway for a short time, and suspends
-the distributor and approves it again. It opens port 5174 to the network for about half a
-minute, with a certificate of its own, and then puts your `phone-*` files back. It leaves
-behind four deactivated users and one medicine in the database, and in the database and on
-the ledger four batches with ten units, their shipments, sales and checks, one rejected recall
-and one approved one. It approves a recall of its own batch only. Run nothing else beside it,
-and do not run it while phones are using port 5174.
+The ledger still knows the used packs then. So after a later update their buyers read "Code already
+used", also on the device that used the code.
+
+After the one command, check out the older version and run `bash app.sh up`. The way back from Phase 6
+was run only on the test database (`backend/tests/test_schema.py`), not on a running system.
+
+`test/app.test.sh` stops the manufacturer's gateway for a short time, and suspends the distributor
+and approves it again. It opens port 5174 to the network for about half a minute, with a
+certificate of its own, and then puts your `phone-*` files back. It leaves behind four deactivated
+users and one medicine in the database, and in the database and on the ledger four batches with ten
+units, their shipments, sales and checks, one rejected recall and one approved one. In the database
+alone it leaves four closed cases, which settle the alerts of its packs. If it stops with FAIL, some
+packs can stay in the regulator's list. So can a pack whose anomaly score alone was above the limit. It approves a recall of its own batch only. Run nothing else
+beside it, and do not run it while phones are using port 5174.
 
 On a network that inspects HTTPS, the image build cannot verify the download
 servers. Give it that network's certificate file, without turning verification
@@ -241,6 +291,8 @@ Add only `web-cert.pem`, and never copy a file with `private` in its name out of
 | Shipments | its own: cancels | its own: accepts, rejects, cancels | its own: accepts, rejects | reads all |
 | Sales | - | - | sells a pack, sees its sales | - |
 | Recalls | those of its batches: asks for one | approved ones | approved ones | all: asks, approves, rejects |
+| Alerts | - | - | - | packs whose checks gave a reason to look; one pack with its checks; opens and closes a case |
+| Cases | - | - | - | all, open and closed |
 | Pack history | packs it holds | packs it holds | packs it holds | every pack |
 | Organisations | names and status | names and status | names and status | also approves and suspends |
 | Users (admins only) | its own | its own | its own | its own |
@@ -286,7 +338,7 @@ organisation that each step names, for example each in its own browser profile.
 10. **Pharmacy.** The packs that are left say "Recalled" in the stock and have no "Sell"
     any more. The ledger refuses to sell them.
 
-The same path with `curl` is at the end of this file.
+The same path with `curl` is at the end of this file. To follow an alert, see "Examine an alert".
 
 ### Print labels
 
@@ -336,8 +388,21 @@ sold:
 | Not confirmed yet | The outcome is not known: neither a pass nor a failure | Keep the page open and press "Ask again" after a few minutes |
 
 "Expired", or "A recall of this batch is being examined", stands beside any of these, and above a
-result that is otherwise good. **Every result is about the label. None can show what is inside the
-pack.**
+result that is otherwise good.
+
+**"Unusual activity was seen for this pack"** can stand above "checks passed", and above no other
+result. It appears if, before this use of the code and since the pack's last closed case,
+
+- others entered three wrong codes in the last 24 hours, or the right code while no sale was
+  recorded, or
+- the pack was checked from four or more devices;
+
+or if the last closed case of the pack ended with "Suspected copy". The buyer's own mistakes, on the
+same device, do not count for the first point. It is a remark and no refusal. It is shown once: who
+checks the pack again reads "You already checked this pack", without it.
+
+Each result has a reference such as `K7QM-2XPA`. The regulator can find the check by it. **Every
+result is about the label. None can show what is inside the pack.**
 
 The browser keeps one random secret, by which the server knows this device again; the server
 stores only its hash. The scratch code is stored nowhere. The same person counts as a new device,
@@ -353,6 +418,89 @@ current". It compares the manufacturer's signature, the expiry date and a list o
 batches from the last visit. It does not ask for the scratch code, and it cannot notice a copy or
 say whether a pack was sold or used. This works only where the browser **trusts** the certificate:
 with an accepted warning Chromium does not store the page.
+
+### Examine an alert
+
+After each check the API judges the pack by all its checks, or by those since its last closed case. If
+a rule applies, the regulator finds the pack under "Alerts":
+
+| Rule | It is raised when | Severity |
+|---|---|---|
+| R1 | the right code is used again, by a device that did not use it first | High |
+| R2 | the right code is entered while no sale is recorded | High |
+| R3 | 3 or more wrong codes were entered in 24 hours | Medium |
+| R4 | 4 or more devices checked the pack | Medium |
+| R5 | the label was scanned 6 or more times in 10 minutes | Low |
+| R6 | another device scans the label after the code was used | Low |
+| R7 | our record of the pack differs from the ledger or the label | High |
+| SCORE | the anomaly score was above its limit (see "The anomaly score") | Low |
+
+**An alert is a reason to look, and no proof of a copy.** A "device" is one browser at one address, so
+one person can be several devices, and two people with one phone are one.
+
+To try it, take a pack that the pharmacy has sold:
+
+1. **Buyer.** Check the pack with its scratch code (see "Check a pack"): "checks passed".
+2. Open `https://localhost:5173/verify` in a private window and check the same pack again: "Code
+   already used: possible copy". Note the reference.
+3. **Regulator.** Alerts. Type the reference, in capitals or not, and press "Find the check"; or
+   choose the pack in the list. The most severe packs come first. The page says why the pack is
+   listed and shows its newest 100 checks: when, by "Device A" or "Device B", what was done and what
+   the buyer was told. The letters hold for this pack only.
+4. "Open a case". It shows the other users of the regulator that somebody examines the pack. For the
+   pack and its buyers nothing changes. A pack without alerts can have a case too, for example after
+   a telephone call.
+5. "Close the case". Choose "No copy found", "Suspected copy" or "Inconclusive", and give a reason
+   of 1 to 2,000 characters. **A closed case cannot be changed.** All open alerts of the pack are
+   settled with it, and the pack leaves the list. The counts start again: a later check is judged
+   without the earlier ones. If the pack is listed again, the page says "Counted since the last case
+   was closed", while the table of checks still shows the older ones too.
+6. After "Suspected copy" the page has a link to ask for a recall of the batch. Nothing is asked for
+   by itself, and no case stops a sale.
+
+If two people close a case, the first decision counts, and the other is shown it. If the answer to a
+closing is lost, the page reads the pack again and says whether the case is closed.
+
+### The anomaly score
+
+The score is a number from 0 to 1. It says how much the checks of a pack differ from those of
+**simulated** packs, by eight numbers such as the count of scans, wrong codes and devices, the time
+between checks and the hours since the sale. A higher score is more unusual. It orders packs of
+equal severity in the list, and above a limit it raises the alert `SCORE`. It never changes what a
+buyer reads, never gives a severity above Low and never decides a case.
+
+**The simulated behaviour is invented.** The project chose every number of it itself, and they are
+in `ml/assumptions.toml`: no measured data on buyers were used. Whether the score adds anything to the
+rules is a question for Phase 7.
+
+What the stored model is, as `backend/app/detection/model.json` says: 3,510 simulated packs from the
+seeds 1000 to 1004, scikit-learn 1.10.0, limit 0.609. The limit is the 99th percentile of the scores
+of the honest packs among them, **each at its last check**. The API gives a score at every check,
+also at the first, so this does not mean that 1 % of the checks of honest buyers are above it.
+
+```bash
+bash app.sh test-ml   # the first time, uv downloads the packages: about 260 MB on disk
+bash app.sh train     # writes the model again and prints its version and the number of rows
+```
+
+Both run in Ubuntu without Docker and need `uv` (step 5 of the setup). `train` replaces two files that
+belong together, `backend/app/detection/model.json` and `docs/score-vectors.json`. With unchanged code
+and assumptions it wrote equal files again; this was tried on one computer only.
+
+**Train again after a change** in `ml/assumptions.toml`, `ml/simulate.py`, `ml/train.py`,
+`backend/app/detection/features.py`, or a count in `rules.py` that the features use. `test-ml` fails
+until then. After it:
+
+1. Run `bash app.sh test` and `bash app.sh test-ml`, and commit both files together. `git checkout` of
+   the two brings the earlier model back.
+2. Run `bash app.sh up`. The model is part of the API's image, so `up --no-build` keeps the old one.
+3. The version changes with the trees. Each alert has the version of its score. **Open alerts keep
+   the old score until their pack is checked again**, so for some time the list compares scores of
+   two models. An alert `SCORE` that the old model raised stays until its case is closed. Settled
+   alerts are never changed.
+
+Do not train because of a result on the seeds 2000 to 2099 or 3000 to 3099: these are kept for tuning
+and for the test in Phase 7, and `train.py` refuses them.
 
 ### Check a pack with a phone
 
@@ -465,8 +613,8 @@ Clean up:
 
 `bash app.sh test-ui` opens the running application in Chromium and follows packs on the
 real ledger: the whole path with the mouse and again with the keyboard alone, the printed
-sheet, a recall, the buyer's check, the pages of each role, and every page at 375, 768, 1024 and
-1440 px. For the check, a simulated camera sees the QR code of the printed sheet. The
+sheet, a recall, the buyer's check, an alert from the second use of a code to a closed case, the
+pages of each role, and every page at 375, 768, 1024 and 1440 px. For the check, a simulated camera sees the QR code of the printed sheet. The
 tool axe checks the pages, and the windows of their buttons, for the faults of accessibility
 that it can find by itself. Install once, in
 Ubuntu; the second command asks for your Linux password:
@@ -486,8 +634,11 @@ showing them. Other settings come from the environment:
 | `CHROMIUM_PATH` | a Chromium that is already on the computer |
 
 - Most tests make their own medicine and batch, named `UI-...`, with packs, shipments, sales,
-  recalls, checks and used codes. They **stay** in the database and on the ledger. No
-  organisation is suspended and no user is changed.
+  recalls, checks and used codes, and with them alerts and closed cases. They **stay** in the database
+  and, but for checks, alerts and cases, on the ledger. At its end each test closes a case for the packs
+  that it made suspicious, so a whole run leaves none of them in the regulator's list. A test that
+  fails before its end leaves its packs there. So can an anomaly score above its limit, for a pack
+  with ordinary checks. No organisation is suspended and no user is changed.
 - The tests accept the self-signed certificate. This holds only for the browsers that they
   start.
 - The pictures for the simulated camera show QR codes only. They are in a temporary folder that
@@ -533,6 +684,11 @@ for the messages under "Likely errors". Only `/verify/redeem` has a shorter one,
 | `POST /recalls` with `{"batchId": "...", "reason": "1 to 500 characters"}` | the batch's manufacturer; the regulator |
 | `POST /recalls/{id}/approve` (no body); `/reject` with `{"reason": "..."}` | the regulator |
 | `GET /recalls`, `GET /recalls/{id}` | the regulator all; a manufacturer those of its batches; a distributor or pharmacy approved ones |
+| `GET /alerts`: the packs with open alerts, the most urgent first | the regulator |
+| `GET /alerts/{unit_code}`: one pack with its alerts, checks and cases, also without alerts | the regulator |
+| `GET /checks/{reference}`: the pack, time and result of one check | the regulator |
+| `GET /investigations?status=OPEN\|CLOSED`, `POST /investigations` with `{"unitCode": "..."}` | the regulator |
+| `POST /investigations/{id}/close` with `{"decision": "...", "notes": "1 to 2,000 characters"}` | the regulator |
 | `POST /verify/scan` with `{"label": "...", "device": "..."}` | anyone |
 | `POST /verify/redeem` with `label`, `device` and `code` | anyone |
 | `GET /verify/offline-bundle` | anyone |
@@ -564,14 +720,23 @@ token. `label` is the text behind the `#`, `device` 32 random bytes in Base64url
   `result` is one of those under "Check a pack". After 202 with `WAITING`, or no answer at all (also
   an error answer without a `code`), the outcome is not known: send the same key again. After any
   other answer a new key is right, because the server knows the device.
-- Each stored check has a `reference` of eight characters. The page asks the buyer to quote it; no
-  page or path of the staff looks one up yet.
+- `unusualActivity` is `true` only beside `PASSED`. It is worked out for the moment of the use, so the
+  same key gives the same answer later.
+- Each stored check has a `reference` of eight characters. The page asks the buyer to quote it, and
+  the regulator looks it up with `GET /checks/{reference}`; capitals and the hyphen do not matter.
 - A label that no manufacturer signed is answered but not stored.
 - `/verify/offline-bundle` has the public label keys and the approved recalls, for the check
   without a connection.
 - The web server allows each address 5 requests a second to these paths, with 20 more at once, and
   20 open at a time. A caller who hangs up counts until the API is done. Above that it answers 429
   `TOO_MANY_REQUESTS`.
+
+Alerts and cases are in PostgreSQL only and are never written to the ledger. So opening and closing
+take no `Idempotency-Key`: a pack has one open case at most, a second one gets 409 `CASE_OPEN`, and
+a second closing 409 `CASE_CLOSED`. After a lost answer read `GET /alerts/{unit_code}`. `decision`
+is `NO_COPY_FOUND`, `SUSPECTED_COPY` or `INCONCLUSIVE`. Every other role gets 403 `FORBIDDEN`.
+`evidence` holds numbers only, and no answer holds a device or its hash: `Device A` and so on are
+letters for one pack in one answer.
 
 A shipment is `OPEN` until it is `ACCEPTED`, `REJECTED` or `CANCELLED`. The
 contract decides who may receive it and whether it may still be answered. The units
@@ -655,22 +820,23 @@ PostgreSQL as its `postgres` user.
 | Container | Files and secrets it gets | Networks |
 |---|---|---|
 | `gateway-<organisation>` (4) | that organisation's TLS CA certificate, gateway certificate and private key; the token's public key. The manufacturer's alone also gets the private key that signs labels | `medishield` (Fabric), `medishield-app` |
-| `api` | the token's private key; the pepper, which no other container gets; the password of the database role `medishield_app`. No Fabric identity and no label key | `medishield-app`, `medishield-web` |
+| `api` | the token's private key; the pepper, which no other container gets; the password of the database role `medishield_app`. No Fabric identity and no label key. The model of the anomaly score is in its image and is no secret | `medishield-app`, `medishield-web` |
 | `web` | the web server's certificate and private key | `medishield-web` |
 | `web-phone` (only after `up --phone`) | the certificate for phones, its private key and the authority's certificate. The key of the authority does not exist any more. Of the pages, only the buyer's | `medishield-web` |
 | `migrate` (runs during `up`, then removed) | both database passwords | `medishield-app` |
 | `db` | the database volume; the owner's password only on its very first start | `medishield-app` |
 | `db-test` (only for `app.sh test`) | nothing secret: data in memory, no password | its own; port 5433 on `127.0.0.1` |
 
-The role `medishield_app`, used by the API, `seed` and `reconcile`, reads and
-writes rows. It cannot create, alter or drop tables, and can only add to and read
-the audit log. `medishield-app` has no way in or out of the computer.
-`medishield-web` exists so that ports 8000 (the API) and 5173 (the web server) can
-be published on `127.0.0.1`; the web server reaches the API over it. After `up --phone`, port
-5174 is published on every address of this computer, and is the only one that is.
-Address translation and outside name lookups are off there. That stops
-connections to other computers, not every outgoing packet: a packet can still
-leave, with a private address that no reply finds.
+The role `medishield_app`, used by the API, `seed` and `reconcile`, reads and writes rows. It
+cannot create, alter or drop tables, and can only add to and read the audit log. It cannot remove
+an alert or a case, nor change which pack or rule an alert is about or who opened a case. It can
+change the rest of them, also a decision that was made: only the code of the API refuses that.
+Phase 6 gives no container a new file or network. `medishield-app` has no way in or out of the
+computer. `medishield-web` exists so that ports 8000 (the API) and 5173 (the web server) can be
+published on `127.0.0.1`; the web server reaches the API over it. After `up --phone`, port 5174 is
+published on every address of this computer, and is the only one that is. Address translation and
+outside name lookups are off there. That stops connections to other computers, not every outgoing
+packet: a packet can still leave, with a private address that no reply finds.
 
 `docker inspect` shows a container's environment. The application passes
 passwords as files, with one exception: on the first start of an empty database,
@@ -870,13 +1036,56 @@ been in use for hours and without the server for phones:
 
 The test database used another 260 MiB.
 
+### From an alert to a closed case (Phase 6)
+
+One run of the exit test on 2026-12-28, on the same kind of machine and, as in Phase 5, on an
+existing installation: the network was running, the ledger and the database were kept, and images and
+package caches were already there. The gateway, frontend, backend and `ml/` tests ran at the same time.
+Not measured on Windows, WSL2 or a phone. These are times of tests, and say nothing about how well
+copies are found.
+
+| Step | Time |
+|---|---|
+| `network.sh up` (already running) | 2 s |
+| gateway `npm ci` and tests (56) | 21 s |
+| frontend `npm ci`, `npm run check` and tests (823) | 46 s |
+| `app.sh test` (1575 backend tests) | 210 s |
+| `app.sh test-ml` (57 tests, with new trainings) | 13 s |
+| `app.sh up` (images already built) | 6 s |
+| `test/app.test.sh` | 250 s |
+| `app.sh test-ui` (21 browser tests, four at a time) | 108 s |
+
+In a run before it, three browser tests failed. The causes were in the tests: one looked through the
+list of alerts a second time without loading it again, and the watch on the browser's console did
+not know a second wording of the refused service worker, which Chromium used on a busy computer.
+
+On the same day an installation of Phase 5 (database schema 0007, 290 stored checks) was brought to
+this version with one `bash app.sh up` in 18 s. The number of rows in every table and the contents
+of the checks were unchanged.
+
+One `docker stats --no-stream` reading at 11:40 UTC, just after that run, without the server for phones:
+
+| Containers | Memory |
+|---|---|
+| 4 peers | 85 to 96 MiB each |
+| 4 contract services | 32 to 36 MiB each |
+| orderer | 47 MiB |
+| 5 certificate authorities | 7 to 10 MiB each |
+| 4 gateways | 38, 61, 72 and 274 MiB (the regulator's, as in Phase 4b) |
+| API | 83 MiB |
+| web server | 60 MiB |
+| PostgreSQL | 72 MiB |
+| total, 21 containers | about 1240 MiB |
+
+The test database used another 325 MiB.
+
 ## Limitations
 
 The buyer's check:
 
 - **It is about the label and its history.** Nobody can tell from it what is inside a pack.
-- If a copy is checked before the pack it was copied from, the honest buyer reads "Code already
-  used". A copy that nobody checks is not noticed.
+- If a copy is checked before the pack it was copied from, the copy passes, and the honest buyer reads
+  "Code already used". Only a later check, such as the genuine buyer's, raises the alert.
 - A forged label can lead to another website that looks the same and shows any result. Compare the
   address, or open the page yourself and use its scanner. The scanner never opens an address.
 - Whoever has the QR code of a pack can block its codes for an hour with ten wrong ones, and keep it
@@ -905,6 +1114,61 @@ The buyer's check:
 - Behind Docker all phones can appear as one address, and then share one limit of requests.
 - The server for phones is open to everyone in the network. Close it when you are done.
 - The page is in English only.
+
+Clone detection:
+
+- **How well it works is not known.** No figure exists before Phase 7, and even that will be about
+  simulated packs.
+- **A copy that nobody checks is not seen.** Nor is one whose first check comes before that of the
+  genuine pack, until somebody checks the genuine one.
+- **The model learned from simulated behaviour whose assumptions are the project's own**
+  (`ml/assumptions.toml`). Recalled packs, records that do not match and outcomes that are not
+  known were not simulated. In the simulation a sale older than about 210 days occurs only with
+  copies, which gives the score an advantage there that real packs need not give (180 + 30 days in
+  that file).
+- A copied pack whose code is unknown is, in the simulation, never checked before the genuine pack is
+  sold, and the sale of a pack whose code was copied is never recorded late.
+- The limit of the score comes from packs at their last check, not from single checks. An
+  honest pack can be above it for a time. `SCORE` then stays, although the score has gone down again.
+- After a case, the score sees only the later checks, as if the pack were new, but it still knows
+  the sale and the use of the code.
+- **Addresses and browsers are not persons.** An honest buyer with a second phone, cleared browser
+  data or another address of the page can raise R1, R4 and R6. Somebody who clears the browser each
+  time can look like many.
+- **A buyer's own second phone can cause the remark "unusual activity"**: three wrong codes, or a
+  check before the sale was recorded, on one phone and the right code on the other.
+- Anyone with a photo of a label can raise alerts for that pack, and the remark for its buyer.
+- The remark is shown once, with the pass, and not at a later check. It is left out if working it out
+  fails or takes too long (100 ms for a question to the database); the API logs that.
+- **Alerts and cases are in PostgreSQL only. The ledger does not protect them.** Who controls the
+  database can change or remove them, also a decision, and nothing would show it. The audit log
+  records who opened and closed a case, not the decision, and is in the same database.
+- **Judging can be left out.** At most four packs are judged at a time, and a check waits at most
+  half a second for a place and two for the judging. Under a burst of checks, also of other packs,
+  a pack may stay unjudged until its **next** check. Nothing repeats it.
+- **These time limits begin once the database has answered.** They cover neither the wait for a free
+  connection to it nor a connection that has gone silent. The final review of Phase 6 measured an
+  answer after 8.1 s with all connections taken for 8 s, and after 7.1 s with a connection silent for
+  7 s. The check is stored and its result is right by then; the buyer only waits for it.
+- Checks made before Phase 6 are judged only when the pack is checked again.
+- A check that began before a case was closed and is stored just after raises nothing: a gap of
+  milliseconds. A check that is stored just before is settled with the case, although nobody has
+  seen it.
+- At most the newest 500 checks of a pack are judged, and the newest 100 are shown. So 500 later
+  checks push older ones out, for the rules and also for the buyer's remark. A check that was found by
+  its reference is not marked on the page, and is not in the table if it is older.
+- "Last seen" can move, and a count can fall, without a new event of that kind: the rules with a time
+  window no longer count old checks, and any later check of the pack works the numbers out again.
+- Closing a case can be answered with 503 although the case was closed, if the database's own answer
+  was lost. The page then reads the pack again and says what it finds. With `curl`, read
+  `GET /alerts/{unit_code}` before you close it again.
+- A fourth device whose own scan could not be stored is not counted, so its buyer does not get the
+  remark for four devices.
+- Each check is judged after it is stored, so its buyer waits a little longer for the answer.
+- Only the regulator sees alerts. No e-mail or message is sent. Packs that were checked by the same
+  device are not linked.
+- Another computer may train a slightly different model. Then the last digits of its scores differ,
+  and a test of `test-ml` can fail there.
 
 Application:
 
@@ -1000,9 +1264,8 @@ Web application:
 
 - The certificate is self-signed. Browsers warn until you trust it. The staff pages open on
   this computer only.
-- Nothing on a page says that a medicine is genuine. The QR code can be photocopied. Apart from
-  the message to the buyer whose code was used before, nothing looks for copies or tells the
-  regulator (Phase 6).
+- Nothing on a page says that a medicine is genuine. The QR code can be photocopied. An alert or
+  "Suspected copy" is about the checks of a pack and is no proof either.
 - Whoever sees the label sheet, or a PDF of it, sees the scratch codes. They are kept only in the
   memory of the open page, but the browser and its extensions can read that.
 - Signing out in one tab does not clear the others. They may still show data, also a label
@@ -1180,6 +1443,24 @@ wait five minutes and run `bash app.sh reconcile`.
 the batch, is not settled: another request is still waiting for the ledger, or an
 answer was lost. Nothing was recorded, so the same key can be used again. Wait, and
 if it stays, run `bash app.sh reconcile` after five minutes.
+
+**409 `CASE_OPEN`** or **`CASE_CLOSED`**. Another user of the regulator, or an earlier request of
+yours, was first. The page shows the case as it is; with `curl`, read `GET /alerts/{unit_code}`.
+
+**409 `UNIT_NOT_READY`** when opening a case. The ledger has not confirmed the pack yet, and may still
+refuse it. Wait five minutes and run `bash app.sh reconcile`.
+
+**409 `CONFLICT`** when closing a case. The pack was busy for too long, for example because it was
+being checked many times. Nothing was changed. Send it again.
+
+**`a pack was not judged`** in the API's log (`docker logs medishield-app-api-1 2>&1 | grep 'not
+judged'`). The database was too slow or too many packs were checked at once. The buyer's result is
+not affected. The pack is judged at its next check.
+
+**`no anomaly score, the model cannot be used`** in the API's log.
+`backend/app/detection/model.json` is damaged or does not fit the code. The rules go on without the
+score. Restore the file with `git checkout backend/app/detection/model.json
+docs/score-vectors.json`, or run `bash app.sh train`, then `bash app.sh up`.
 
 **409 `INVALID_STATE`** for a recall. A request: the batch already has an open or
 approved recall (`GET /recalls`). A decision: the recall is already decided.

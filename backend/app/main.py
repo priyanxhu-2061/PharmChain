@@ -13,8 +13,10 @@ from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api import (
+    alerts,
     auth,
     batches,
+    investigations,
     medicines,
     organisations,
     recalls,
@@ -66,6 +68,7 @@ def new_app() -> FastAPI:
     app = FastAPI(title="MediShield API")
     routers = [
         auth, users, organisations, medicines, batches, units, shipments, sales, recalls, verify,
+        alerts, investigations,
     ]  # fmt: skip
     for each in [router, *(module.router for module in routers)]:
         app.include_router(each)
