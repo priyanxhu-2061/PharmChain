@@ -134,7 +134,7 @@ export const TEXTS = {
         recall: 'It is not decided yet. Ask the pharmacy before you use this medicine.',
         // Never what exactly was seen: that would teach somebody who copies packs.
         unusualTitle: 'Unusual activity was seen for this pack',
-        unusual: 'This does not prove that anything is wrong with it. Look whether the pack or its label was opened or changed, and ask the pharmacy before you use this medicine.',
+        unusual: 'This does not prove that anything is wrong with it. Check if the pack or its label was opened or changed, and ask the pharmacy before you use this medicine.',
         lost: 'We did not get an answer. Check your internet connection.',
         askAgain: 'Ask again',
         asking: 'Asking',

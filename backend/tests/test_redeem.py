@@ -1131,7 +1131,8 @@ def test_the_remark_is_told_with_a_pass_only():
     assert [result for result, unusual in said.items() if unusual] == ["PASSED"]
 
 
-def test_the_time_limit_ends_with_the_remark(pack, monkeypatch):
+@pytest.mark.parametrize("timed_out", [False, True])
+def test_the_time_limit_ends_with_the_remark(pack, monkeypatch, caplog, timed_out):
     limits, real = [], alerts.unusual_activity
 
     def noting(session, *args):
@@ -1140,9 +1141,12 @@ def test_the_time_limit_ends_with_the_remark(pack, monkeypatch):
         return found
 
     monkeypatch.setattr(alerts, "unusual_activity", noting)
+    if timed_out:
+        monkeypatch.setattr(alerts, "moment_of_use", running("SELECT pg_sleep(20)"))
     same = key()
     assert unusual(pack, headers=same) is unusual(pack, headers=same) is False
     assert limits == ["0", "0"]
+    assert caplog.text.count("(57014)") == (2 if timed_out else 0)
 
 
 # --- Secrets ---

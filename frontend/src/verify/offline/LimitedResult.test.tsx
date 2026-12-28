@@ -36,7 +36,7 @@ const words = () => document.querySelector('main')!.textContent!;
 test('a label that got no answer is compared with the stored list, and the page says how little that is', async () => {
     open();
     const title = await heading(LIMITED);
-    expect(document.activeElement).toBe(title);
+    await waitFor(() => expect(document.activeElement).toBe(title));
     expect(words()).toMatch(/list is from 20 Dec 2026/);
     const facts = within(screen.getByRole('list')).getAllByRole('listitem');
     expect(facts.map(fact => fact.querySelector('p')!.textContent)).toEqual([
@@ -61,7 +61,7 @@ test('a recalled batch is read first, before that the check is limited', async (
     vi.setSystemTime(new Date('2029-01-01T00:00:00Z'));
     open(recalling(ascii.fields));
     const title = await heading('Recalled: do not use');
-    expect(document.activeElement).toBe(title);
+    await waitFor(() => expect(document.activeElement).toBe(title));
     expect(document.title).toMatch(/^Recalled: do not use/);
     expect(words().replace(/^MediShield/, '')).toMatch(/^Recalled: do not use/);
     expect(screen.getByRole('heading', { level: 2, name: LIMITED })).toBeDefined();
@@ -82,7 +82,7 @@ test.each([['a wrong signature', bundle, ascii.forged], ['a manufacturer that is
     '%s: not confirmed, ask the pharmacy, and nothing that the label says', async (_, list, label) => {
         open(list, {}, label);
         const title = await heading('Label not confirmed');
-        expect(document.activeElement).toBe(title);
+        await waitFor(() => expect(document.activeElement).toBe(title));
         const lead = title.parentElement!;
         expect(lead.textContent).toMatch(/Ask the pharmacy before you use the medicine.*could not be confirmed.*newer than the list/);
         expect(lead.className).toMatch(/bg-warn/);
