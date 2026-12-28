@@ -7,7 +7,7 @@ import uuid
 from dataclasses import replace
 from datetime import datetime
 from functools import lru_cache
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 
 from sqlalchemy import Select, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -32,13 +32,22 @@ MOST_CHECKS = 500
 # In milliseconds, the longest wait for a lock, for one statement, and for all of them together.
 # PostgreSQL ends the connection when the last one is over.
 LOCK_MS, STATEMENT_MS, TRANSACTION_MS = 500, 1000, 2000
+# So many packs are judged at once in this process, and so long is waited for a place. Each one
+# holds a connection, also while it waits for a lock, and the other requests need theirs.
+PLACES, PLACE_MS = 4, 500
+
+places = BoundedSemaphore(PLACES)
 
 reading_the_model = Lock()
 
 
 def after_check(session: Session, unit_id: uuid.UUID) -> None:
     """For a check that is committed. In a transaction of its own, which it ends. Never raises,
-    and leaves the session usable."""
+    and leaves the session usable. Without a free place the pack is judged at its next check."""
+    # Before the session is touched: from its first statement on it has a connection.
+    if not places.acquire(timeout=PLACE_MS / 1000):
+        log.error("a pack was not judged: too many at once")
+        return
     try:
         limit_the_time(session)
         lock_pack(session, unit_id)
@@ -46,6 +55,8 @@ def after_check(session: Session, unit_id: uuid.UUID) -> None:
         session.commit()
     except Exception as error:
         let_go(session, error, "a pack was not judged")
+    finally:
+        places.release()
 
 
 def limit_the_time(session: Session) -> None:
@@ -75,6 +86,8 @@ def judge_pack(session: Session, unit_id: uuid.UUID) -> None:
     since = last_closed(session, unit_id)
     if since is not None:
         # The rules could leave them out themselves, but the score has no "since".
+        # Known limit: a check that began before the case was closed and was committed after it
+        # has an earlier time, so it is left out although nobody saw it.
         pack = replace(pack, checks=[check for check in pack.checks if check.at > since])
     if not pack.checks:
         return
@@ -83,7 +96,8 @@ def judge_pack(session: Session, unit_id: uuid.UUID) -> None:
     found = judge(pack, now)
     score, version = score_of(pack, now)
     if score is not None and score > model().limit:
-        found.append(Finding("SCORE", "LOW", {"checks": len(pack.checks)}))
+        # Without evidence: a number of checks would be new at every harmless check.
+        found.append(Finding("SCORE", "LOW", {}))
     raise_alerts(session, unit_id, found, now)
     keep_score(session, unit_id, score, version)
 

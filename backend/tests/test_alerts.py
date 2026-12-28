@@ -6,6 +6,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from copy import copy
 from datetime import timedelta
 
 import psycopg
@@ -71,13 +72,32 @@ class JudgedPack(SoldPack):
         self.db.execute(text("ANALYZE scan_records"))
         self.db.commit()
 
+    def another(self) -> "JudgedPack":
+        """A second pack of the same group."""
+        self.db.rollback()
+        first = self.db.get_one(MedicineUnit, self.unit_id)
+        unit = MedicineUnit(
+            id=uuid.uuid4(), unit_code="ANOTHER", batch_id=first.batch_id, group_id=first.group_id,
+            data_hash="0" * 64, owner_id_cache=first.owner_id_cache, status_cache="SOLD",
+        )  # fmt: skip
+        self.db.add(unit)
+        self.db.flush()
+        other = copy(self)
+        other.unit_id = unit.id
+        self.db.commit()
+        return other
+
     def judge(self) -> None:
         alerts.after_check(self.db, self.unit_id)
         assert not self.db.in_transaction()
 
     def alerts(self) -> dict[str, SuspiciousActivity]:
         """The open ones, by rule."""
-        rows = [row for row in self.rows(SuspiciousActivity) if row.investigation_id is None]
+        rows = [
+            row
+            for row in self.rows(SuspiciousActivity)
+            if row.unit_id == self.unit_id and row.investigation_id is None
+        ]
         found = {row.rule_code: row for row in rows}
         assert len(found) == len(rows)
         return found
@@ -95,7 +115,10 @@ class JudgedPack(SoldPack):
         self.db.flush()
         self.db.execute(
             update(SuspiciousActivity)
-            .where(SuspiciousActivity.investigation_id.is_(None))
+            .where(
+                SuspiciousActivity.unit_id == self.unit_id,
+                SuspiciousActivity.investigation_id.is_(None),
+            )
             .values(investigation_id=case.id)
         )
         self.db.commit()
@@ -345,6 +368,16 @@ def test_a_check_at_the_moment_of_closing_is_settled(pack):
     assert pack.alerts() == {}
 
 
+def test_a_case_settles_nothing_of_another_pack(pack):
+    other = pack.another()
+    for each in (pack, other):
+        each.add(1, B, "REDEEM", "RIGHT", "ALREADY_USED")
+    other.close_case()
+    for each in (pack, other):
+        each.judge()
+    assert (set(pack.alerts()), set(other.alerts())) == ({"R1"}, set())
+
+
 def test_an_open_case_hides_nothing(pack):
     person = pack.db.scalar(select(User.id).limit(1))
     pack.db.add(Investigation(unit_id=pack.unit_id, opened_by=person, status="OPEN"))
@@ -372,9 +405,23 @@ def test_above_the_limit_the_score_raises_an_alert(pack, monkeypatch):
     pack.add(0)
     pack.judge()
     (alert,) = pack.alerts().values()
-    assert (alert.rule_code, alert.severity, alert.evidence) == ("SCORE", "LOW", {"checks": 2})
+    assert (alert.rule_code, alert.severity, alert.evidence) == ("SCORE", "LOW", {})
     assert alert.anomaly_score == expected_score(pack, 2)
     assert alert.model_version == MODEL.version
+
+
+def test_a_harmless_check_changes_only_the_score_of_that_alert(pack, monkeypatch):
+    use_limit(monkeypatch, 0.01)
+    pack.add(9)
+    pack.judge()
+    first = pack.alerts()["SCORE"]
+    kept = (first.id, first.times, first.last_seen_at)
+    before = first.anomaly_score
+    pack.add(0)
+    pack.judge()
+    again = pack.alerts()["SCORE"]
+    assert (again.id, again.times, again.last_seen_at) == kept
+    assert again.anomaly_score == expected_score(pack, 2) != before
 
 
 def test_a_score_at_the_limit_raises_nothing(pack, monkeypatch):
@@ -396,6 +443,18 @@ def test_every_open_alert_has_the_latest_score(pack):
     assert set(now) == {"R1", "R2"}
     # The score alone is no new evidence.
     assert now["R1"].times == 1 and now["R1"].last_seen_at < now["R2"].last_seen_at
+
+
+def test_the_score_goes_to_the_alerts_of_its_own_pack(pack):
+    other = pack.another()
+    for each in (pack, other):
+        each.add(9, B, "REDEEM", "RIGHT", "ALREADY_USED")
+        each.judge()
+    before = pack.alerts()["R1"].anomaly_score
+    other.add(1, C)
+    other.judge()
+    assert other.alerts()["R1"].anomaly_score == expected_score(other, 2) != before
+    assert pack.alerts()["R1"].anomaly_score == before
 
 
 def test_a_settled_alert_keeps_its_score_and_the_score_starts_again(pack):
@@ -618,7 +677,8 @@ def test_a_wrong_code_is_still_told_and_counted(pack, monkeypatch, caplog):
 
 
 def test_the_limits_stay_under_three_seconds():
-    assert max(alerts.STATEMENT_MS, alerts.LOCK_MS) <= alerts.TRANSACTION_MS < 3000
+    assert max(alerts.STATEMENT_MS, alerts.LOCK_MS) <= alerts.TRANSACTION_MS
+    assert alerts.PLACE_MS + alerts.TRANSACTION_MS < 3000
 
 
 @pytest.fixture
@@ -674,3 +734,73 @@ def test_the_limits_end_with_the_judging(pack, engine, caplog):
         alerts.after_check(session, pack.unit_id)
         assert limits(session) == ["0", "0", "0"]
     assert caplog.records == []
+
+
+def test_a_later_statement_may_take_longer_than_all_the_judging(pack, engine, short_limits, caplog):
+    pack.add()
+    with engine.connect() as connection, Session(connection) as session:
+        alerts.after_check(session, pack.unit_id)
+        slow = text("SELECT pg_backend_pid(), pg_sleep(0.7)")
+        used = session.scalar(text("SELECT pg_backend_pid()"))
+        assert session.scalar(slow) == used
+    assert caplog.records == []
+
+
+# --- Many at once ---
+
+
+@pytest.fixture
+def places(monkeypatch):
+    """New ones for the test, so that a fault in it takes none from the others."""
+    fresh = threading.BoundedSemaphore(alerts.PLACES)
+    monkeypatch.setattr(alerts, "places", fresh)
+    return fresh
+
+
+def free(places) -> int:
+    count = 0
+    while places.acquire(blocking=False):
+        count += 1
+    for _ in range(count):
+        places.release()
+    return count
+
+
+def test_most_connections_stay_free_for_other_requests():
+    assert alerts.PLACES == 4 < get_engine().pool.size()
+
+
+def test_without_a_free_place_the_pack_is_not_judged(pack, places, monkeypatch, caplog):
+    monkeypatch.setattr(alerts, "PLACE_MS", 100)
+    for _ in range(alerts.PLACES):
+        places.acquire()
+
+    class Untouched:
+        def __getattr__(self, name):
+            pytest.fail(f"the session was used: {name}")
+
+    began = time.monotonic()
+    alerts.after_check(Untouched(), pack.unit_id)
+    # Far less than without a limit, but nothing that a slow computer could miss.
+    assert 0.09 < time.monotonic() - began < 5
+    answers_as_before(pack, caplog, "too many at once")
+    # None that it did not take was given back.
+    assert free(places) == 0
+    places.release()
+    assert pack.redeem(device=OTHER_DEVICE) == "ALREADY_USED"
+    assert set(pack.alerts()) == {"R1"}
+
+
+def test_a_place_is_given_back_also_after_an_error(pack, places, monkeypatch):
+    pack.add()
+    pack.judge()
+    assert free(places) == alerts.PLACES
+
+    def fault(*args):
+        assert free(places) == alerts.PLACES - 1
+        raise KeyError(UNIT)
+
+    monkeypatch.setattr(alerts, "load_pack", fault)
+    for _ in range(alerts.PLACES + 1):
+        pack.judge()
+    assert free(places) == alerts.PLACES

@@ -55,7 +55,7 @@ class SuspiciousActivity(UuidKey, CreatedAt, Base):
     # The pack's latest score while the alert is open. Empty if no model could be used.
     anomaly_score: Mapped[float | None] = mapped_column(Double)
     model_version: Mapped[str | None] = mapped_column(String(32))
-    # Counts only, never a device.
+    # Counts only, never a device. Empty for SCORE.
     evidence: Mapped[dict[str, int]] = mapped_column(JSONB)
     # How often the evidence was new. created_at and last_seen_at are the times of the checks
     # with the first and the latest evidence.
