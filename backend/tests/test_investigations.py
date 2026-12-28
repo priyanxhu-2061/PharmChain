@@ -1,6 +1,7 @@
 """Cases: opening and closing one, and what happens when two people or a check come at once."""
 
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
@@ -8,7 +9,7 @@ from functools import partial
 import psycopg
 import pytest
 from conftest import make_user
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from test_alerts import quiet_model as quiet_model  # a fixture
@@ -17,10 +18,18 @@ from test_redeem import A, B
 from test_verify import UNIT, code_of
 
 from app.core.db import get_engine
-from app.models import AuditLog, Investigation, MedicineUnit, SuspiciousActivity, User
+from app.models import (
+    AuditLog,
+    Investigation,
+    MedicineUnit,
+    ScanRecord,
+    SuspiciousActivity,
+    User,
+)
 from app.services import alerts
 
 NOTES = "The pharmacy scanned it twice."
+TOO_LONG = "this took too long; nothing was changed"
 CLOSING = {"decision": "NO_COPY_FOUND", "notes": NOTES}
 
 
@@ -303,6 +312,53 @@ def test_a_check_stored_while_the_case_is_closed_is_not_lost(pack, engine, monke
     assert pack.alerts()["R1"].evidence == {"already_used": 1}
 
 
+def test_a_check_judged_while_the_closing_waits_is_settled_once(pack, engine, monkeypatch):
+    """The end of the case is a time after the lock. The start of the transaction would be older
+    than this check, which the case settles, and the check would raise the same alert again."""
+    # Long enough for a slow computer. What is tested is the order.
+    for limit in ("LOCK_MS", "STATEMENT_MS", "TRANSACTION_MS"):
+        monkeypatch.setattr(alerts, limit, 20_000)
+    case_id = pack.opened()
+    waiting = text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")
+    with ThreadPoolExecutor(1) as thread, Session(engine) as holder:
+        alerts.lock_pack(holder, pack.unit_id)
+        closing = thread.submit(pack.close, case_id)
+        give_up = time.monotonic() + 10
+        while holder.scalar(waiting) == 0:
+            assert time.monotonic() < give_up, "the closing never waited"
+            time.sleep(0.01)
+        holder.add(
+            ScanRecord(
+                unit_id=pack.unit_id, submitted_code=UNIT, device_hash=B, stage="REDEEM",
+                code_result="RIGHT", result="ALREADY_USED", reference="WXYZ2345",
+                scanned_at=func.clock_timestamp(),
+            )
+        )  # fmt: skip
+        holder.flush()
+        alerts.judge_pack(holder, pack.unit_id)
+        holder.commit()
+        assert closing.result(15).status_code == 200
+    # Whatever is checked next judges the old checks too.
+    pack.judge()
+    assert pack.alerts() == {}
+    (alert,) = pack.rows(SuspiciousActivity)
+    assert (alert.rule_code, alert.investigation_id) == ("R1", uuid.UUID(case_id))
+
+
+def test_a_second_case_leaves_the_alerts_of_the_first(pack):
+    pack.second_use(1)
+    pack.judge()
+    first = pack.opened()
+    pack.close(first)
+    pack.second_use()
+    pack.judge()
+    second = pack.opened()
+    assert pack.close(second, decision="INCONCLUSIVE").status_code == 200
+    settled = pack.seen()["settledAlerts"]
+    # The alerts of the last case first.
+    assert [(each["rule"], each["caseId"]) for each in settled] == [("R1", second), ("R1", first)]
+
+
 # --- When it fails ---
 
 
@@ -340,7 +396,8 @@ def test_a_pack_that_is_busy_is_not_waited_for_long(pack, engine, monkeypatch):
     case_id = pack.opened()
     with Session(engine) as other:
         alerts.lock_pack(other, pack.unit_id)
-        assert code_of(pack.close(case_id)) == (409, "CONFLICT")
+        answer = pack.close(case_id)
+    assert code_of(answer) == (409, "CONFLICT") and answer.json()["message"] == TOO_LONG
     assert pack.case().status == "OPEN" and len(pack.audit()) == 1
     assert pack.close(case_id).status_code == 200
 
@@ -352,8 +409,27 @@ def test_a_slow_judgement_is_stopped(pack, monkeypatch):
         slow.setattr(
             alerts, "judge_pack", lambda session, *_, **__: session.execute(func.pg_sleep(5))
         )
-        assert code_of(pack.close(case_id)) == (409, "CONFLICT")
+        answer = pack.close(case_id)
+    assert code_of(answer) == (409, "CONFLICT") and answer.json()["message"] == TOO_LONG
     assert pack.case().status == "OPEN"
+
+
+def test_a_closing_that_takes_too_long_in_all_leaves_the_case_open(pack, monkeypatch):
+    """No single statement is too slow here. PostgreSQL then ends the connection."""
+    monkeypatch.setattr(alerts, "TRANSACTION_MS", 300)
+    pack.second_use()
+    case_id = pack.opened()
+
+    def slow(session, *_, **__):
+        for _ in range(50):
+            session.execute(func.pg_sleep(0.1))
+
+    with monkeypatch.context() as slowed:
+        slowed.setattr(alerts, "judge_pack", slow)
+        assert code_of(pack.close(case_id)) == (503, "DATABASE_UNAVAILABLE")
+    assert pack.case().status == "OPEN" and len(pack.audit()) == 1
+    assert pack.rows(SuspiciousActivity) == []
+    assert pack.close(case_id).status_code == 200
 
 
 def test_the_time_limits_end_with_the_closing(pack):

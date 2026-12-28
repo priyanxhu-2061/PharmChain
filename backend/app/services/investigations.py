@@ -231,9 +231,7 @@ def close_case(
     except DBAPIError as error:
         if getattr(error.orig, "sqlstate", None) not in TOO_LONG:
             raise
-        raise ApiError(
-            409, "CONFLICT", "the unit is being checked at this moment; nothing was changed"
-        ) from None
+        raise ApiError(409, "CONFLICT", "this took too long; nothing was changed") from None
 
 
 def settle(session: Session, actor: CurrentUser, case_id: uuid.UUID, closing: CaseClose) -> CaseOut:

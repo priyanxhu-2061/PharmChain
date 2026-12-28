@@ -186,8 +186,9 @@ def test_the_order_is_severity_then_score_then_the_last_time(pack):
         "MEDIUM": ("R3", "MEDIUM", 0.8, 9),
         "HIGH-NO-SCORE": ("R1", "HIGH", None, 9),
         "HIGH-LATER": ("R1", "HIGH", 0.5, 3),
-        "HIGH-EARLIER": ("R1", "HIGH", 0.5, 2),
+        # Alike in all but the code, and not stored in its order.
         "HIGH-SAME-TIME": ("R1", "HIGH", 0.5, 2),
+        "HIGH-EARLIER": ("R1", "HIGH", 0.5, 2),
         "HIGH-SCORE": ("R1", "HIGH", 0.6, 1),
     }
     ids = pack.more(*alerts)
@@ -348,10 +349,11 @@ def test_the_newest_100_checks_are_shown_with_letters_from_the_newest_500(pack):
     assert times == sorted(times, reverse=True)
 
 
-def test_exactly_100_checks_are_all(pack):
-    pack.add_many(100)
+@pytest.mark.parametrize("stored, more", [(100, False), (101, True)])
+def test_a_hundred_checks_are_shown_and_one_more_is_mentioned(pack, stored, more):
+    pack.add_many(stored)
     seen = pack.seen()
-    assert len(seen["checks"]) == 100 and seen["moreChecks"] is False
+    assert len(seen["checks"]) == 100 and seen["moreChecks"] is more
 
 
 def test_after_z_comes_aa():
@@ -406,8 +408,12 @@ def test_a_check_of_a_pack_that_we_do_not_have_is_found(pack):
 
 
 @pytest.mark.parametrize(
-    "typed", ["K7QM2XPB", "K7QM2XP", "K7QM2XPAA", "K7QM2XP0", "%00", "--------", "x" * 3000, "क"]
-)
+    "typed",
+    [
+        "K7QM2XPB", "K7QM2XP", "K7QM2XPAA", "K7QM2XP0", "%00", "K7QM%002XP", "--------",
+        "x" * 3000, "क",
+    ],
+)  # fmt: skip
 def test_any_other_reference_is_not_found(pack, typed):
     stored(pack)
     assert code_of(pack.regulator.get(f"{CHECKS}/{typed}")) == (404, "NOT_FOUND")
