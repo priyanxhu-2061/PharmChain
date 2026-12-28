@@ -28,7 +28,6 @@ export function useClosing(code: string) {
     return {
         ...step, caseId, form, setForm, clear,
         send: () => step.write.submit({ caseId, ...body }),
-        forget: () => step.write.forget({ caseId, ...body }),
         show(id: string) {
             if (id !== caseId) {
                 clear();

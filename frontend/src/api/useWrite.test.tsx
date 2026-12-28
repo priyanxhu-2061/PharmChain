@@ -244,6 +244,21 @@ test('a forgotten write is gone with its key, and nothing can repeat it', async 
     expect(second).not.toBe(first);
 });
 
+test.each<[string, () => Answer]>([['a lost answer', noConnection as () => Answer], ['a refusal', () => refusal(409, 'CONFLICT')]])(
+    'after %s the latest write can be forgotten without its content', async (_, reply) => {
+        const form = start(reply);
+        await form.send();
+        act(() => form.result.current.forgetLatest());
+        expect(form.result.current.state).toBe('idle');
+        expect(form.result.current.error).toBeUndefined();
+        await form.retry();
+        expect(form.keys()).toHaveLength(1);
+        form.next(DONE);
+        await form.send();
+        const [first, second] = form.keys();
+        expect(second).not.toBe(first);
+    });
+
 test('forgetting one write leaves the result of a later one', async () => {
     const form = start({ status: 202, json: { id: 1 } });
     await form.send('A');

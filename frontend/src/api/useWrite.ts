@@ -16,6 +16,7 @@ export interface Write<T> {
     retry(): void;
     reset(): void;
     forget(content: unknown): void;
+    forgetLatest(): void;
 }
 
 // The API records these two as failures under the key. Nothing was written, and the same key would
@@ -138,6 +139,14 @@ export function useWrite<T>(send: (key: string) => Promise<Answer<T>>, { spentWh
             }
             unsettled.current.delete(text);
             if (isLatest) {
+                latest.current = null;
+                setResult({ state: 'idle' });
+            }
+        },
+        // The same for what was sent last, whatever the form holds by now.
+        forgetLatest() {
+            if (!sending.current) {
+                unsettled.current.delete(latest.current ?? '');
                 latest.current = null;
                 setResult({ state: 'idle' });
             }

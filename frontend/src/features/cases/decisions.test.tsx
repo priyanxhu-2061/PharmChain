@@ -170,6 +170,52 @@ test.each<[string, Answer, string]>([['done', closed(), 'This case is closed'], 
         expect(document.activeElement!.textContent).toContain(title);
     });
 
+// --- Stopped by the time limit, and the window stays ---
+
+async function stoppedWhileOpen() {
+    const client = createQueryClient();
+    const { server, user } = await open(withCase(), { [CLOSE]: refusal(409, 'CONFLICT') }, client);
+    await fill(user);
+    await send(user);
+    await dialog().findByText(/this request changed nothing.*still here/i);
+    return { server, user, readAgain: () => act(() => client.invalidateQueries()) };
+}
+const typeMore = () => fireEvent.change(dialog().getByLabelText('Reason'), { target: { value: 'Both phones are theirs. More.' } });
+
+test.each<[string, (user: User) => unknown]>([
+    ['the reason', typeMore],
+    ['the decision', user => user.click(dialog().getByRole('radio', { name: 'Suspected copy' }))],
+])('a case that shows as closed after %s was changed in the window is reported once', async (_, change) => {
+    const { server, user, readAgain } = await stoppedWhileOpen();
+    await change(user);
+    server.answers[GET] = closed({ closedBy: 'other@regulator.example' });
+    await readAgain();
+    const notice = (await screen.findByText('This case is closed')).closest('[role=status]')!;
+    expect(notice.textContent).toMatch(/other@regulator\.example.*took too long and was stopped/);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(page()).not.toMatch(/changed nothing|Not done|still here/);
+    // What was found stays, also after further readings.
+    await readAgain();
+    expect(screen.getAllByText('This case is closed')).toHaveLength(1);
+    expect(server.to(CLOSE)).toHaveLength(1);
+});
+
+test('if the pack cannot be read after a closing that took too long, the window keeps the notes and claims nothing', async () => {
+    const { server, user } = await open(withCase(), { [CLOSE]: refusal(409, 'CONFLICT') });
+    await fill(user);
+    server.answers[GET] = noConnection;
+    await send(user);
+    const again = await dialog().findByRole('button', { name: 'Read again' });
+    expect(reason()).toBe('Both phones are theirs.');
+    expect(dialog().getByRole<HTMLInputElement>('radio', { name: 'No copy found' }).checked).toBe(true);
+    expect(page()).not.toMatch(/This case is closed|You have closed|still shows this case|Another one closed/);
+    await send(user);
+    expect(server.to(CLOSE)).toHaveLength(1);
+    server.answers[GET] = closed();
+    await user.click(again);
+    await screen.findByText('This case is closed');
+});
+
 // --- Another pack, and one that is gone ---
 
 function goTo(number: number) {

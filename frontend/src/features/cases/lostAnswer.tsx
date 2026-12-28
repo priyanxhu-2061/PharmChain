@@ -43,20 +43,25 @@ export function useFindingOut(opening: ReturnType<typeof useOpening>, closing: R
     // Stopped by the time limit. If the case is still open, the window stays and says so.
     const stopped = isStopped(closing.write) && reading.fresh && !!closed;
     const unclear = { opening: asUnclear(opening), closing: asUnclear(closing, stopped) };
+    // The answers that are settled, each by its error, which is a new object every time. One answer is
+    // settled once: a second time would draw the page again, and so on without end.
+    const settled = useRef<{ open?: unknown; close?: unknown }>({});
     // The pack was read after the answer, so it settles what became of the request.
     useEffect(() => {
         if (!pack || !reading.fresh) {
             return;
         }
-        if (unclear.opening.write.state === 'unknown') {
+        if (unclear.opening.write.state === 'unknown' && settled.current.open !== opening.write.error) {
+            settled.current.open = opening.write.error;
             setFound({ action: 'open', why: whyFor(opening.write.state), stored: pack.cases.find(({ status }) => status === 'OPEN') });
             opening.dialog.close();
-            opening.write.forget(undefined);
+            opening.write.forgetLatest();
         }
-        if (unclear.closing.write.state === 'unknown') {
+        if (unclear.closing.write.state === 'unknown' && settled.current.close !== closing.write.error) {
+            settled.current.close = closing.write.error;
             setFound({ action: 'close', why: stopped ? 'stopped' : whyFor(closing.write.state), stored: closed });
             closing.dialog.close();
-            closing.forget();
+            closing.write.forgetLatest();
             // If the case is still open, what was typed stays for another attempt.
             if (closed) {
                 closing.clear();
