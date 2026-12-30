@@ -4,7 +4,7 @@ Blockchain-Based Medicine Traceability System with Clone Detection
 
 | | |
 |---|---|
-| Status | Approved 2026-12-23. **Implemented:** Phase 2, the Fabric network and the contract; Phase 3, the gateways, the FastAPI service and PostgreSQL for login, users, organisation status, medicines and batches; Phase 4a, units with signed labels and scratch codes, shipments, sales, recalls, stock and unit history, through the API; Phase 4b, the web application of the four organisations with printable label sheets; Phase 5, the buyer's check of a pack with its one-time scratch code, from the computer or from a phone on the same network, and a limited check without a connection; and Phase 6, clone detection: rules and an anomaly score that raise alerts, the regulator's cases, and the simulator and training behind the score. Each has its tests. **Phase 5: built and tested here; the test with a real phone is open.** **Proposed, not implemented:** the evaluation (Phase 7). How well the detection works has not been measured, and this document gives no figure for it. |
+| Status | Approved 2026-12-23. **Implemented:** Phase 2, the Fabric network and the contract; Phase 3, the gateways, the FastAPI service and PostgreSQL for login, users, organisation status, medicines and batches; Phase 4a, units with signed labels and scratch codes, shipments, sales, recalls, stock and unit history, through the API; Phase 4b, the web application of the four organisations with printable label sheets; Phase 5, the buyer's check of a pack with its one-time scratch code, from the computer or from a phone on the same network, and a limited check without a connection; Phase 6, clone detection: rules and an anomaly score that raise alerts, the regulator's cases, and the simulator and training behind the score; and Phase 7, the evaluation (section 12). Each has its tests. **Phase 5: built and tested here; the test with a real phone is open.** **Proposed, not done:** Phase 8, the reports and the demonstration. **Not known:** how well the detection works with real packs. It was measured on simulated packs only. |
 | Source | The project master prompt. The two project reports were not available, so this document must be reconciled with them (section 16). |
 | Versions checked | 2026-12-23, against npm, PyPI and the Hyperledger repositories |
 
@@ -112,6 +112,7 @@ Fabric **2.5.17** is chosen over 3.1.6. MediShield needs none of the version 3 a
 | Python | 3.12 | scikit-learn 1.10 needs 3.12 or later |
 | FastAPI / SQLAlchemy / Alembic | 0.168 / 2.1 / 1.20 | |
 | scikit-learn | 1.10.0 | Only in `ml/`, for the training. The API does not have it |
+| matplotlib | 3.11.2 | Only in `ml/`, for the charts of the evaluation |
 | React / Vite / Tailwind CSS | 19.3.1 / 8.4.6 / 4.3.5 | |
 | react-router / TanStack Query | 8.5.5 / 5.108.9 | |
 | qrcode-generator / lucide-react / Fira Sans (`@fontsource/fira-sans`) | 2.0.4 / 1.96.0 / 5.3.1 | |
@@ -450,7 +451,7 @@ The score never causes it. The remark is no refusal, and is not repeated at a la
 | R7 | The stored record differs from the ledger or the label | High |
 | `SCORE` | The anomaly score is above the limit stored with the model | Low |
 
-The values are those fixed on 2026-12-23, before any result was seen. They may be tuned only on the tuning dataset, in Phase 7.
+The values are those fixed on 2026-12-23, before any result was seen. In Phase 7 other values were chosen on the tuning seeds and compared with these on the test seeds. The application keeps the values above until the project owner decides (`results/decision.md`).
 
 A device is represented by a random identifier in browser storage, hashed by the server. It resets when storage is cleared, so it is weak evidence. Location is not collected.
 
@@ -465,7 +466,7 @@ A device is represented by a random identifier in browser storage, hashed by the
 - **Model file:** JSON, read by `backend/app/detection/forest.py`. A test compares its scores with those of scikit-learn (`docs/score-vectors.json`). The version is the beginning of the SHA-256 of the trees.
 - **Limit:** 0.609, the 99th percentile of the scores of the simulated honest packs, each at its last check. This is not "1 % of checks": the API gives a score at every check, and an honest pack can be above the limit early and below it later.
 - **Use:** the score orders packs of equal severity in the regulator's list, and may add the alert `SCORE`. It never sets a consumer result or closes a case by itself.
-- **Why both methods:** rules explain known patterns; the model may surface unusual combinations that no rule describes. Whether it adds value here is a question for the evaluation, not an assumption.
+- **Why both methods:** rules explain known patterns; the model may surface unusual combinations that no rule describes. In the evaluation it did not add to F1 but lowered it, on simulated packs (section 12). It is still used as described here; what to do with it is an open decision (section 16).
 
 **The simulated behaviour is the project's own invention.** `ml/assumptions.toml` holds every number, and none comes from measured data on buyers. The project owner approved the main ones with the Phase 6 plan; those added while building are marked in the file.
 
@@ -505,23 +506,45 @@ The offline result is always "Limited check, not current", with the date of the 
 | Integration on real Fabric | Full path from registration to redemption; rejection; recall |
 | Security | Wrong organisation's token at a gateway; bypassing the API with another organisation's certificate; edited PostgreSQL row; duplicate sale; two redemptions at once; code replay; rate limits |
 
-### Clone detection experiment (proposed, Phase 7)
+### Clone detection experiment (done in Phase 7)
 
-The simulator, the assumptions (step 1) and the separate seeds (step 3) exist since Phase 6. The labels of step 2 are in the simulator. Steps 4 to 7 have not been done, and only training seeds have been used. R7 stays out of the comparison, because it shows changed data and not a copy.
+The steps below were done, with the changes of section 16. For the first step this holds only in part: the present rule values are older than the assumptions, and only the chosen values came after them. R7 stays out of the comparison, because it shows changed data and not a copy.
 
 1. Write and commit the simulation assumptions **before** choosing rule thresholds.
 2. Label each simulated unit as cloned or not. Include awkward normal behaviour: repeat scans, family members, typing errors, cleared browser storage and unrecorded sales.
 3. Generate separate tuning and test data from different seeds.
-4. Compare: (a) serial lookup, (b) rules on scan behaviour, (c) those rules plus Isolation Forest, (d) the full system with scratch and redemption evidence.
-5. For (b) and (c), remove scratch-dependent rules and features. Otherwise the comparison with (d) would be unfair.
+4. Compare: (A) serial lookup, (B) rules on scan behaviour, (C) those rules plus Isolation Forest, (D) all rules, with scratch and redemption evidence, (E) all rules plus Isolation Forest, the application as it is.
+5. For (B) and (C), remove scratch-dependent rules and features. Otherwise the comparison with (D) and (E) would be unfair.
 6. Report TP, FP, TN, FN, precision, recall (which is the detection rate), F1 and false alarm rate, as mean and spread over at least 30 seeds, and separately for each attack type.
 7. Repeat with different clone rates, scan rates and probabilities that the attacker knows the code.
 
 Serial lookup cannot detect a copied valid serial by construction, so its low result on that attack is expected and is not a finding. All results describe simulated behaviour and must not be presented as real-world accuracy.
 
+**Results** (simulated packs, seeds 3000 to 3029, means of 30 runs with 2000 packs each, about 99.0 of them copied; present values):
+
+| System | Copied packs found | Honest packs warned about | Precision | Recall | F1 |
+|---|---|---|---|---|---|
+| A: Serial lookup | 0.0 | 0.0 | none | 0.000 | 0.000 |
+| B: Scan rules | 60.9 | 0.6 | 0.990 | 0.615 | 0.757 |
+| C: Scan rules and score | 61.1 | 6.5 | 0.903 | 0.617 | 0.732 |
+| D: All rules | 84.6 | 79.9 | 0.515 | 0.855 | 0.642 |
+| E: All rules and score | 85.6 | 94.1 | 0.477 | 0.865 | 0.614 |
+
+- **The score lowers F1.** The mean difference is −0.028 for E minus D (95 % interval −0.032 to −0.024) and −0.025 for C minus B (−0.029 to −0.021).
+- All rules found more copied packs than the scan rules alone and warned about many more honest ones. Which has the higher F1 depends on the assumptions.
+- The chosen values gave a higher F1 than the present ones for B, C, D and E. For E it was 0.641 against 0.614.
+
+Method, all limits and the way to repeat this are in `results/README.md`, and every table is in `results/detection/`.
+
 ### Performance
 
-Measure registration latency by group size, transfer latency, verification response time, committed transactions per second and detection time, at several concurrency levels. Report median, 95th percentile, sample size, hardware and network configuration.
+This was the plan: measure registration latency by group size, transfer latency, verification response time, committed transactions per second and detection time, at several concurrency levels. Report median, 95th percentile, sample size, hardware and network configuration.
+
+It was done with `test/measure.py` on one cloud computer with 4 processors, which runs all four organisations. A single sale took 2069 ms (median): the ledger closes a block after 2 s or with 10 writes, and a single write waits for that. With 16 sales at the same time the median was 496 ms, because they fill blocks. A single check of a label took 43.5 ms, and 617 ms with 32 at the same time. Then some checks are answered without the pack being judged, 13 of 2307 in this run. Judging a pack took 6.7 ms with one check and 11.4 ms with 500, in a nearly empty test database. All tables are in `results/performance/tables.md`. Times between real organisations were not measured.
+
+### Requirements and their tests
+
+`bash app.sh evidence` runs all tests and links them to the requirements of section 2 and to the security cases above. The result, with what nobody tested, is in `results/tests/tables.md`.
 
 ## 13. User interface
 
@@ -546,8 +569,6 @@ Users is for admins, and shows their own organisation. The consumer page is open
 
 ## 14. Folder structure
 
-The folder marked "proposed" does not exist yet.
-
 ```text
 medishield/
   network/            Fabric configuration and start/stop scripts
@@ -571,12 +592,16 @@ medishield/
     alembic/          database migrations
     tests/
   e2e/                contract tests on the running network
-  test/               checks of the running system
+  test/               checks and times of the running system; which test covers which requirement
+  results/            stored output of the evaluation; README.md explains it, decision.md is for the owner
+    detection/        simulated packs: results, tables and charts
+    performance/      times of the running system
+    tests/            requirements and their tests
   docs/               design, plans, test vectors for hashes, labels and scores
-  ml/                 simulator and training; uses detection/ of the backend
+  ml/                 simulator, training and evaluation; uses detection/ of the backend
     assumptions.toml  every number of the simulated behaviour, and the seeds
+    evaluation.toml   what is compared, the values that are tried and the variations
     tests/
-    results/          proposed, Phase 7: output of the evaluation
   frontend/           React applications for staff and consumers, served by nginx
     public/           manifest and icons of the consumer page
     src/
@@ -606,8 +631,8 @@ No dates are given, because the deadline, team size and available hours are not 
 | 4b. Dashboards (implemented) | React application and the printable label sheet | The same path on screen |
 | 5. Consumer (built and tested here; the test with a real phone is open) | Consumer page, scanning, redemption, access from a phone, offline check | A phone redeems a printed label once; the second attempt is flagged |
 | 6. Detection (implemented) | Simulator, rules, model, review dashboard | An alert can be investigated and closed |
-| 7. Evaluation (next) | Functional, security, detection and performance runs | Results regenerate from the recorded seeds |
-| 8. Finalisation | Report, diagrams, demonstration, viva preparation | Full rehearsal on the demonstration machine |
+| 7. Evaluation (implemented) | Functional, security, detection and performance runs | Results regenerate from the recorded seeds |
+| 8. Finalisation (next) | Report, diagrams, demonstration, viva preparation | Full rehearsal on the demonstration machine |
 
 Phase 2 carries the most technical risk. **If time runs short, cut in this order:** offline check, dashboard charts, distributor-specific screens. Do not cut chaincode authorisation, one-time redemption or the evaluation.
 
@@ -618,7 +643,7 @@ Phase 2 carries the most technical risk. **If time runs short, cut in this order
 | Fabric setup on Windows consumes time | Use WSL2; start from the official test network, then extend it |
 | Demonstration laptop lacks memory | Test all containers together at the end of Phase 2 |
 | Venue has no internet | Run everything locally; pre-download images |
-| Isolation Forest adds little | Report it honestly; this is a valid finding |
+| Isolation Forest adds little | It lowered F1 in the simulation (section 12). Report it honestly; this is a valid finding |
 
 ## 16. Open points and author's decisions
 
@@ -747,8 +772,8 @@ Further points were settled during the implementation:
 **Known limits of Phase 6**
 
 - Copies that nobody checks are not found. If a copy is checked before the genuine pack, the copy passes, and only a later check, such as the genuine buyer's, raises the alert.
-- The model learned from simulated behaviour whose assumptions are the project's own. Whether it adds anything to the rules is open until Phase 7, and "little" is a valid result.
-- Not simulated: recalled packs, records that do not match, labels that are not registered, and outcomes that are not known. In the simulation a sale older than about 210 days occurs only with copies (180 days to a first check and 30 to a second), which favours the model there. The sale of a pack whose code was copied is never recorded late, and a copy with an unknown code is never checked before the genuine sale. Phase 7 must name these.
+- The model learned from simulated behaviour whose assumptions are the project's own. Whether it adds anything to the rules was open until Phase 7. There it lowered F1 on simulated packs (section 12).
+- Not simulated: recalled packs, records that do not match, labels that are not registered, and outcomes that are not known. In the simulation, checks more than about 210 days after the sale are nearly always those of copies (180 days to a first check and 30 to a second), which could favour the model there. In the evaluation the score alone warned about no pack at such an age. The sale of a pack whose code was copied is never recorded late, and a copy with an unknown code is never checked before the genuine sale. `results/README.md` names these.
 - Alerts and cases are in PostgreSQL only. Whoever controls the database can change them, and the ledger would not show it.
 - Under a burst of checks a pack may not be judged until its next check. Nothing repeats the judging. The limit of four is for each API process and for all packs together.
 - The time limits of judging begin once the database has answered. The final review measured an answer after 8.1 s with all connections taken for 8 s, and after 7.1 s with a connection silent for 7 s. The check is stored and its result is right by then.
@@ -762,5 +787,27 @@ Further points were settled during the implementation:
 - The training was repeated on one computer only. Another may give slightly different trees.
 
 The exit test ran on an existing installation, on Linux. Its times are in the README. Proposed for later, without a plan: alerts for the other organisations, messages to the regulator, and links between packs that the same device checked.
+
+**Changes made in Phase 7 (evaluation).** They differ from the approved design. The project owner approved them on 2026-12-30, with the Phase 7 plan that lists them.
+
+1. A fifth system was added: all rules without the score (D). The full system became E. Otherwise nobody could see what the score adds to all rules.
+2. A pack is judged after every check, and a warning stays. The application does this. Judging only at the last check would hide false alarms that end by themselves.
+3. Results are given for each severity, and for the first 10, 20 and 50 packs of the list. The regulator works from the top of a list, and the score orders only packs of equal severity.
+4. Values are chosen by one rule that was fixed beforehand, and shown beside the present ones. The application stays as it is. The present values were fixed before any result, and a change is the owner's decision.
+5. One folder `results/` holds all output, in place of `ml/results/`. Times and the evidence of tests do not belong to `ml/`.
+6. matplotlib is used in `ml/`, for charts made from the stored results. The API, the pages, the gateways and the contract got no new package.
+
+The measurement of times added packs named `PERF-` to the ledger of the project's cloud computer, and they stay there. The project owner agreed to this beforehand.
+
+**Open decision after Phase 7.** The project owner decides whether the anomaly score is kept as it is, used in another way or removed, and whether the rules get the chosen values. `results/decision.md` has the figures and a recommendation. A change that is made because of these results cannot be proved with the test seeds 3000 to 3029, because they are used up.
+
+**Known limits of Phase 7**
+
+- All figures on detection are about simulated packs. The assumptions, the rules and the evaluation come from the same project. Values and seeds that were fixed beforehand reduce this problem and do not remove it.
+- 30 runs show the spread by chance and not whether the assumptions are right.
+- Some chosen values lie at an edge of the values that were tried, and the list was not widened.
+- A copied pack counts as found even if a buyer's own second phone caused the warning. Checks without judging and closed cases were not simulated.
+- The times are from one computer that runs all four organisations and the measuring program.
+- Equal bytes of the results were tried on one computer only.
 
 **Contribution statement.** MediShield combines established techniques: permissioned ledgers, serialisation, scratch-code authentication and anomaly detection. Its contribution is their integration and a measured comparison of the detection layers. No claim of being first is made.

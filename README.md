@@ -5,9 +5,10 @@ Design: `docs/superpowers/specs/2026-12-23-medishield-design.md`.
 
 | | |
 |---|---|
-| **Implemented** | The Fabric network and contract (Phase 2). Four gateways, the HTTP API with login and users, PostgreSQL, organisation approval and suspension, medicines and batches (Phase 3). The services that follow a pack (Phase 4a): units with signed labels and scratch codes, shipments that are accepted, rejected or cancelled, sales, recalls, stock, and the ledger history of a unit. The web application (Phase 4b): pages for the four organisations, printable label sheets, and browser tests. The buyer's check (Phase 5): a page without sign-in that scans a label, takes its scratch code once and shows a result, also for phones on the same network, and a limited check without a connection. Clone detection (Phase 6): seven rules and an anomaly score judge each pack after every check, the regulator examines the alerts and closes cases, and a buyer can be told of unusual activity. |
+| **Implemented** | The Fabric network and contract (Phase 2). Four gateways, the HTTP API with login and users, PostgreSQL, organisation approval and suspension, medicines and batches (Phase 3). The services that follow a pack (Phase 4a): units with signed labels and scratch codes, shipments that are accepted, rejected or cancelled, sales, recalls, stock, and the ledger history of a unit. The web application (Phase 4b): pages for the four organisations, printable label sheets, and browser tests. The buyer's check (Phase 5): a page without sign-in that scans a label, takes its scratch code once and shows a result, also for phones on the same network, and a limited check without a connection. Clone detection (Phase 6): seven rules and an anomaly score judge each pack after every check, the regulator examines the alerts and closes cases, and a buyer can be told of unusual activity. The evaluation (Phase 7): how many copied packs each part of the detection finds **in a simulation**, how fast the system answers on one computer, and which test covers which requirement. |
 | **Built, not tested** | The buyer's check on a real phone and with a printed label. "Test with a real phone" below is the open test of Phase 5. |
-| **Proposed, not implemented** | The evaluation of clone detection (Phase 7). **How well the rules and the score find copies has not been measured**, so this file gives no figure for it. |
+| **Not known** | How well the detection works with real buyers, medicines and copies. It was measured on simulated packs only, whose behaviour the project invented. See "What the evaluation shows". |
+| **Open decision** | In the simulation the anomaly score made the result worse. What to do with it, and with the values of the rules, is for the project owner to decide ([`results/decision.md`](results/decision.md)). The application is unchanged. |
 | **Future** | Outside the current plan, for example one API and database for each organisation, TLS between all services and more than one orderer. |
 
 What the ledger can show is whether a record still matches what was written,
@@ -110,7 +111,7 @@ bash app.sh reconcile   # settle writes whose outcome nobody learned
 bash app.sh test        # backend tests, on a throwaway database
 bash app.sh test-ml     # tests of the simulator and the training; needs no Docker
 bash app.sh train       # trains the anomaly score again; see "The anomaly score" first
-bash app.sh evaluate tune   # measures the detection on simulated packs; see there too
+bash app.sh evaluate tables --check  # do the tables of the detection belong to its results? see "The evaluation"
 bash app.sh measure --short  # measures times; ADDS PACKS FOR EVER, see "Times of the running system"
 bash test/app.test.sh   # checks the running system; needs up and seed
 bash app.sh test-ui     # browser tests on the running system; needs up and seed
@@ -476,8 +477,8 @@ equal severity in the list, and above a limit it raises the alert `SCORE`. It ne
 buyer reads, never gives a severity above Low and never decides a case.
 
 **The simulated behaviour is invented.** The project chose every number of it itself, and they are
-in `ml/assumptions.toml`: no measured data on buyers were used. Whether the score adds anything to the
-rules is a question for Phase 7.
+in `ml/assumptions.toml`: no measured data on buyers were used. **In the simulation the score made the
+result worse** (see "What the evaluation shows"): it found few more copies and gave many more false alarms.
 
 What the stored model is, as `backend/app/detection/model.json` says: 3,510 simulated packs from the
 seeds 1000 to 1004, scikit-learn 1.10.0, limit 0.609. The limit is the 99th percentile of the scores
@@ -491,7 +492,7 @@ bash app.sh train     # writes both models again and prints their versions and t
 
 Both run in Ubuntu without Docker and need `uv` (step 5 of the setup). `train` replaces two files that
 belong together, `backend/app/detection/model.json` and `docs/score-vectors.json`, and a second model,
-`ml/scan-only-model.json`, which is for the comparison in Phase 7 only: the API never reads it. With
+`ml/scan-only-model.json`, which is for the evaluation only: the API never reads it. With
 unchanged code and assumptions it wrote equal files again; this was tried on one computer only.
 
 **Train again after a change** in `ml/assumptions.toml`, `ml/simulate.py`, `ml/train.py`,
@@ -509,16 +510,25 @@ until then. After it:
    alerts are never changed.
 
 Do not train because of a result on the seeds 2000 to 2099 or 3000 to 3099: these are kept for tuning
-and for the test in Phase 7, and `train.py` refuses them.
+and for the test, and `train.py` refuses them. The stored results belong to the stored model: after a new
+training, `evaluate test` refuses the stored choice.
+The test seeds 3000 to 3029 were used on 30 December 2026. **A change that is made because of their results
+cannot be proved with them**: it needs a new plan and seeds that nobody has looked at.
 
-**The evaluation** compares five systems, from a serial lookup to the application as it is, on
-simulated packs only (`ml/evaluation.toml`). It needs no Docker and changes nothing in the application:
+### The evaluation
+
+It compares five systems, from a serial lookup to the application as it is, on
+simulated packs only (`ml/evaluation.toml`). It needs no Docker and changes nothing in the application.
+[`results/README.md`](results/README.md) explains the method, the results and their limits:
 
 ```bash
 bash app.sh evaluate tune     # chooses values on the seeds 2000 to 2029: results/detection/tuning.json
 bash app.sh evaluate test     # the results on the seeds 3000 to 3029: results/detection/test.json
 bash app.sh evaluate tables   # tables and charts from these two files
 ```
+
+The results are stored already, so use `--check`, for example `bash app.sh evaluate test --check`. Without it,
+`tune` and `test` write their file again.
 
 `test` refuses to run while anything is not committed, and if the choice was made with other code,
 settings or versions. It works the choice out again on the tuning seeds before it uses its own, and
@@ -531,6 +541,10 @@ as SVG and as PNG for a page in A4. Run it again after either of the two files h
 changed; `--check` finds tables or charts that do not belong to them. The bytes were compared on one
 computer only. On another one, both texts should be the same, but the bytes of a chart can differ
 although it looks the same.
+
+The figures in the texts, in `results/README.md`, `results/decision.md`, here and in the design, are compared
+with the stored results by `ml/tests/test_documents.py`, a part of `test-ml`. A new figure needs its source
+there.
 
 ### Check a pack with a phone
 
@@ -1109,6 +1123,34 @@ One `docker stats --no-stream` reading at 11:40 UTC, just after that run, withou
 
 The test database used another 325 MiB.
 
+### What the evaluation shows (Phase 7)
+
+The complete text is [`results/README.md`](results/README.md): method, results, limits and how to repeat them.
+**The figures on detection are about simulated packs, whose behaviour the project invented. They are not the
+accuracy of MediShield in the real world.** Means of 30 runs with 2000 packs each, about 99.0 of them copied, with
+the values that the application uses. F1 joins precision and recall in one number, and higher is better:
+
+| System | Copied packs found | Honest packs warned about | Precision | Recall | F1 |
+|---|---|---|---|---|---|
+| A: Serial lookup | 0.0 | 0.0 | none | 0.000 | 0.000 |
+| B: Scan rules | 60.9 | 0.6 | 0.990 | 0.615 | 0.757 |
+| C: Scan rules and score | 61.1 | 6.5 | 0.903 | 0.617 | 0.732 |
+| D: All rules | 84.6 | 79.9 | 0.515 | 0.855 | 0.642 |
+| E: All rules and score, the application as it is | 85.6 | 94.1 | 0.477 | 0.865 | 0.614 |
+
+- All rules found more copied packs than the scan rules alone, with many more false alarms. In the application
+  as it is, more than half of the warned packs were honest.
+- **The anomaly score lowered F1**, in E against D and in C against B.
+- Which system has the higher F1 depends on the assumptions, such as how many buyers check.
+
+Times on one cloud computer with 4 processors, which runs all four organisations: a single sale took 2069 ms
+(median), because a block closes only after 2 s or with 10 writes, and a single check of a label 43.5 ms. With
+32 checks at the same time the median was 617 ms. In that run, 13 of 2307 checks were answered without the
+pack being judged.
+
+Which test covers which requirement, how many there are and when they ran is in
+[`results/tests/tables.md`](results/tests/tables.md) only.
+
 ### Times of the running system
 
 `bash app.sh measure` measures how fast the running system on this computer answers: the registration,
@@ -1237,15 +1279,18 @@ The buyer's check:
 
 Clone detection:
 
-- **How well it works is not known.** No figure exists before Phase 7, and even that will be about
-  simulated packs.
+- **How well it works with real packs is not known.** The evaluation used simulated packs only. There, 94.1 of
+  1901.0 honest packs got a warning, and 13.4 of 99.0 copied packs got none.
+- **The anomaly score lowered F1 in the simulation.** The application still uses it, for the alert `SCORE` and
+  for the order of packs of equal severity.
 - **A copy that nobody checks is not seen.** Nor is one whose first check comes before that of the
   genuine pack, until somebody checks the genuine one.
 - **The model learned from simulated behaviour whose assumptions are the project's own**
   (`ml/assumptions.toml`). Recalled packs, records that do not match and outcomes that are not
-  known were not simulated. In the simulation a sale older than about 210 days occurs only with
-  copies, which gives the score an advantage there that real packs need not give (180 + 30 days in
-  that file).
+  known were not simulated, nor were closed cases or checks that are answered without judging. In the
+  simulation, checks more than about 210 days after the sale are nearly always those of copies (180 + 30 days
+  in that file). This could favour the score, but in the evaluation it alone warned about no pack at such an
+  age.
 - A copied pack whose code is unknown is, in the simulation, never checked before the genuine pack is
   sold, and the sale of a pack whose code was copied is never recorded late.
 - The limit of the score comes from packs at their last check, not from single checks. An
