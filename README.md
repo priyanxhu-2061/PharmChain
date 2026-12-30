@@ -520,10 +520,11 @@ settings or versions. It works the choice out again on the tuning seeds before i
 stops if the committed file is another. With `--check`, each command works its files out again, compares every byte and
 changes nothing.
 
-`tables` simulates nothing. It writes `results/detection/tables.md`, which explains itself, and four
-charts, each as SVG and as PNG for a page in A4. Run it again after either of the two files has
+`tables` simulates nothing. It writes `results/detection/tables.md`, which explains itself,
+`details.md` beside it with the smallest and the largest run of every figure, and four charts, each
+as SVG and as PNG for a page in A4. Run it again after either of the two files has
 changed; `--check` finds tables or charts that do not belong to them. The bytes were compared on one
-computer only. On another one, `tables.md` should be the same, but the bytes of a chart can differ
+computer only. On another one, both texts should be the same, but the bytes of a chart can differ
 although it looks the same.
 
 ### Check a pack with a phone

@@ -3,16 +3,22 @@ numbers are. The numbers here come from training seeds or are made up, and are n
 
 import json
 import re
-from dataclasses import asdict
+from dataclasses import asdict, replace
+from statistics import fmean, stdev
 
 import pytest
 
 import charts
 import evaluate
 import measures
+import simulate
 import tables
 from charts import Chart
 from tables import Results
+
+LABEL = "Label copied, code not known"
+USED = "Label and code copied after use"
+FIRST = "Label and code copied, a copy checked first"
 
 
 @pytest.fixture
@@ -44,12 +50,14 @@ def section(text, start):
     return found
 
 
+def cells(line):
+    return [cell.strip() for cell in line.strip("|").split("|")]
+
+
 def rows(body, number=0):
     """The cells of a table, without its head."""
     found = re.findall(r"(?:^\|.*\n?)+", body, flags=re.M)[number]
-    return [
-        [cell.strip() for cell in line.strip("|").split("|")] for line in found.splitlines()[2:]
-    ]
+    return [cells(line) for line in found.splitlines()[2:]]
 
 
 def put(part, name, values):
@@ -123,44 +131,112 @@ def test_the_main_table_has_the_numbers_of_the_file(files):
                 assert cell.split(" ± ")[0] == f"{spread['mean']:.{digits}f}"
 
 
-# A number that stands nowhere else, in the figure, its place in the file and its section.
+# A number that stands nowhere else: the section, the system, the figure and its place in the file,
+# and the head of its column.
 MARKS = [
-    ("Main results, with", "D", "all", "recall", 0.4321, "0.432"),
-    ("Main results: smallest", "D", "all", "tp", 4321, "4321 to 4321"),
-    ("Recall by kind", "E", "all", "recall_by_attack.CODE_COPIED_AFTER_USE", 0.4321, "0.432"),
-    ("Checked packs only", "C", "all", "recall_if_a_copy_was_checked", 0.4321, "0.432"),
-    ("Checked packs only", "C", "all", "false_alarm_rate_if_checked", 0.4321, "0.432"),
-    ("By severity", "D", "high", "precision", 0.4321, "0.432"),
-    ("By severity", "E", "medium_or_above", "fp", 432.1, "432.1"),
-    ("By rule", "D", "all", "packs_by_rule.R6.honest", 432.1, "432.1"),
-    ("By rule", "E", "all", "only_this_rule.SCORE.copied", 432.1, "432.1"),
-    ("Warnings that were right by luck", "D", "all", "by_luck", 432.1, "432.1"),
-    ("Delay", "D", "all", "days", 432.1, "432.1"),
-    ("Delay", "D", "all", "days_median", 432.1, "432.1"),
-    ("Delay", "D", "all", "checks_of_copies", 432.1, "432.1"),
-    ("Delay", "D", "all", "fn", 432.1, "432.1"),
-    ("Copied packs at the top", "E", "all", "first_in_list.20.copied", 432.1, "432.1"),
+    ("Main results, with", "D", "all", "recall", 0.4321, "0.432", "Recall"),
+    ("Main results, with", "D", "all", "tn", 432.1, "432.1", "TN"),
+    ("Main results: smallest", "D", "all", "tp", 4321, "4321 to 4321", "TP"),
+    ("Recall by kind", "E", "all", "recall_by_attack.LABEL_ONLY", 0.4321, "0.432", LABEL),
+    ("Recall by kind", "E", "all", "recall_by_attack.CODE_COPIED_AFTER_USE", 0.4321, "0.432", USED),
+    ("Recall by kind", "E", "all", "recall_by_attack.COPY_CHECKED_FIRST", 0.4321, "0.432", FIRST),
+    ("Checked packs only", "C", "all", "recall_if_a_copy_was_checked", 0.4321, "0.432", "Recall"),
     (
-        "Copied packs at the top",
-        "E",
+        *("Checked packs only", "C", "all", "false_alarm_rate_if_checked"),
+        *(0.4321, "0.432", "False alarm rate"),
+    ),
+    ("By severity", "D", "high", "precision", 0.4321, "0.432", "Precision"),
+    ("By severity", "E", "medium_or_above", "fp", 432.1, "432.1", "FP"),
+    ("By rule", "D", "all", "packs_by_rule.R6.honest", 432.1, "432.1", "Honest packs"),
+    ("By rule", "D", "all", "packs_by_rule.R6.copied", 432.1, "432.1", "Copied packs"),
+    (
+        *("By rule", "E", "all", "only_this_rule.SCORE.honest"),
+        *(432.1, "432.1", "Only this rule: honest packs"),
+    ),
+    (
+        "Warnings that were right by luck",
+        "D",
         "all",
-        "first_in_list_without_score.50.copied",
+        "by_luck",
         432.1,
         "432.1",
+        "Of these, by luck",
     ),
+    ("Delay", "D", "all", "days", 432.1, "432.1", "Days, mean"),
+    ("Delay", "D", "all", "days_median", 432.1, "432.1", "Days, median"),
+    ("Delay", "D", "all", "checks_of_copies", 432.1, "432.1", "Checks of copies, mean"),
+    ("Delay", "D", "all", "fn", 432.1, "432.1", "Left out: never found (FN)"),
+    ("Copied packs at the top", "E", "all", "first_in_list.20.copied", 432.1, "432.1", "First 20"),
+    (
+        *("Copied packs at the top", "E", "all", "first_in_list_without_score.50.copied"),
+        *(432.1, "432.1", "First 50"),
+    ),
+    (
+        "Packs that only",
+        "C",
+        "all",
+        "only_score.copied.up_to_210_days",
+        432.1,
+        "432.1",
+        "Up to 210",
+    ),
+    (
+        "Packs that only",
+        "E",
+        "all",
+        "only_score.honest.above_210_days",
+        432.1,
+        "432.1",
+        "Above 210",
+    ),
+    (
+        "Packs that only",
+        "E",
+        "all",
+        "only_score.honest.no_recorded_sale",
+        432.1,
+        "432.1",
+        "No sale",
+    ),
+    (
+        "Packs that only",
+        "E",
+        "all",
+        "only_score.copied.by_luck",
+        432.1,
+        "432.1",
+        "Of these, by luck",
+    ),
+    ("Packs that only", "E", "all", "only_this_rule.SCORE.copied", 432.1, "432.1", "All"),
 ]
 
 
-@pytest.mark.parametrize(("start", "system", "severity", "name", "value", "shown"), MARKS)
-def test_each_figure_stands_in_its_table_and_its_row(
-    files, start, system, severity, name, value, shown
+@pytest.mark.parametrize(("start", "system", "severity", "name", "value", "shown", "column"), MARKS)
+def test_each_figure_stands_in_its_table_its_row_and_its_column(
+    files, start, system, severity, name, value, shown, column
 ):
     tuned, tested = files
     assert shown not in section(text_of(*files), start)
     put(tested["results"]["present"][system][severity], name, [value] * 3)
     body = section(text_of(tuned, tested), start)
     lines = [line for line in body.splitlines() if shown in line]
-    assert len(lines) == 1 and lines[0].startswith(f"| {system}")
+    assert len(lines) == 1 and lines[0].startswith(f"| {system}: ")
+    place = next(n for n, cell in enumerate(cells(lines[0])) if shown in cell)
+    [head] = [line for line in body.splitlines() if line.startswith("| System") and column in line]
+    assert cells(head)[place].startswith(column)
+    if start == "Packs that only":
+        assert cells(lines[0])[1] == ("Copied" if ".copied" in name else "Honest")
+
+
+def test_severity_and_order_of_a_row(files):
+    tuned, tested = files
+    put(tested["results"]["present"]["E"]["high"], "tp", [432.1] * 3)
+    put(tested["results"]["present"]["E"]["all"], "first_in_list.20.copied", [543.2] * 3)
+    text = text_of(tuned, tested)
+    [line] = [each for each in rows(section(text, "By severity")) if "432.1" in each[2]]
+    assert line[1] == "High"
+    [line] = [each for each in rows(section(text, "Copied packs at")) if "543.2" in each[3]]
+    assert line[1] == "Severity, score, last time"
 
 
 def test_the_smallest_and_largest_run(files):
@@ -223,10 +299,16 @@ def test_runs_without_a_value_are_named_and_never_0(files):
         (0.00042, 3, "0.0004"),
         (0.00002, 3, "0.00002"),
         (0.04, 1, "0.04"),
+        (1, 3, "1.000"),
+        (1.0, 3, "1.000"),
+        (0.9994, 3, "0.999"),
+        (0.9997, 3, "0.9997"),
+        (0.99998, 3, "0.99998"),
+        (0.97, 1, "1.0"),
         (1899.33, 1, "1899.3"),
     ],
 )
-def test_a_number_that_is_not_0_never_reads_as_0(value, digits, text):
+def test_no_share_reads_as_0_or_1_that_is_not(value, digits, text):
     assert tables.number(value, digits) == text
 
 
@@ -398,7 +480,7 @@ def test_the_answer_for_each_variation(files):
 @pytest.mark.parametrize(
     "said",
     [
-        "C knows the time of the sale through its score",
+        "C and E know the time of the sale through their score",
         "always recorded at once",
         "New evidence for a warning that was already open counts as well",
         "no other rule of the same system",
@@ -406,6 +488,298 @@ def test_the_answer_for_each_variation(files):
 )
 def test_what_a_reader_must_know_stands_there(files, said):
     assert said in text_of(*files)
+
+
+# --- Each table alone ---
+
+
+def test_the_words_of_the_reader_belong_to_the_names_in_the_files():
+    assert tables.ATTACKS == {
+        "LABEL_ONLY": LABEL,
+        "CODE_COPIED_AFTER_USE": USED,
+        "COPY_CHECKED_FIRST": FIRST,
+    }
+    for name, (kind, warned) in {
+        "tp": ("copied packs", "with a warning"),
+        "fp": ("honest packs", "with a warning, which are false alarms"),
+        "tn": ("honest packs", "without a warning"),
+        "fn": ("copied packs", "without a warning"),
+    }.items():
+        text = tables.COUNTED[name]
+        assert text.startswith(f"{name.upper()}: {kind}") and text.endswith(f"{warned}.")
+    signs = {
+        "R1": ("again", "again"),
+        "R2": ("no sale is recorded", "without a recorded sale"),
+        "R3": ("wrong codes", "wrong codes"),
+        "R4": ("devices", "devices"),
+        "R5": ("scans in 10 minutes", "scans"),
+        "R6": ("after the code was used", "after the use"),
+    }
+    for rule, (long, short) in signs.items():
+        assert long in tables.RULES[rule] and short in tables.SHORT[rule]
+
+
+def test_the_introduction_has_the_right_counts(files):
+    tuned, tested = files
+    names = ("copied", "honest", "copied_with_a_checked_copy", "honest_and_checked")
+    for number, name in enumerate(names, 1):
+        put(tested["packs"], name, [number * 111.1] * 3)
+    for number, attack in enumerate(tables.ATTACKS, 5):
+        put(tested["packs"], f"copied_by_attack.{attack}", [number * 111.1] * 3)
+    text = text_of(tuned, tested)
+    body = section(text, "What was measured")
+    assert "111.1 of them were copied" in body and "a copy of 333.3 of these" in body
+    assert "Of the 222.2 packs without copies" in body and "444.4 were checked" in body
+    body = section(text, "Recall by kind")
+    for shown, title in (("555.5", LABEL), ("666.6", USED), ("777.7", FIRST)):
+        assert f"{shown} packs for “{title}”" in body
+    assert [row[2] for row in rows(section(text, "What was measured"))] == ["no"] * 3 + ["yes"] * 2
+
+
+def test_the_limits_of_the_rules_are_the_present_ones(files):
+    tuned, tested = files
+    tested["values"]["present"]["E"] |= {"wrong_codes": 11, "devices": 12, "scans": 13}
+    tested["values"]["chosen"]["E"] |= {"wrong_codes": 21, "devices": 22, "scans": 23}
+    found = dict(rows(section(text_of(tuned, tested), "By rule")))
+    assert found["R3"].startswith("11 or more") and found["R4"].startswith("12 or more")
+    assert found["R5"].startswith("13 or more")
+
+
+def test_the_severities_from_the_highest_on_with_the_names_of_the_rules(files):
+    body = section(text_of(*files), "By severity")
+    places = [body.index(part) for part in ("High: R1 (", "R2 (", "Medium: R3 (", "Low: R5 (")]
+    assert places == sorted(places)
+
+
+def test_each_row_of_the_tuning_table_has_its_own_numbers(files):
+    tuned, tested = files
+    system = tuned["systems"]["D"]
+    system["present"] |= {"mean_f1": 0.1234}
+    system["present"]["values"] |= {"wrong_codes": 3, "devices": 4, "scans": 6}
+    system["chosen"] |= {"mean_f1": 0.5678}
+    system["chosen"]["values"] |= {"wrong_codes": 5, "devices": 2, "scans": 3}
+    found = rows(section(text_of(tuned, tested), "How the values were chosen"))
+    assert [row[1:] for row in found if row[0].startswith("D")] == [
+        ["Present", "3", "4", "6", "–", "0.123"],
+        ["Chosen", "5", "2", "3", "–", "0.568"],
+    ]
+
+
+def both_pages(files):
+    results = Results(*as_files(*files))
+    return ["\n\n".join(page(results)) for page in (tables.page, tables.details)]
+
+
+def test_every_table_explains_its_signs_and_what_is_better(files):
+    for text in both_pages(files):
+        for title, body in sections(text).items():
+            if "±" in "".join(line for line in body.splitlines() if line.startswith("|")):
+                assert "standard deviation" in body, title
+            for word in ("Precision", "Recall", "F1", "False alarm rate"):
+                heads = [line for line in body.splitlines() if line.startswith("| System")]
+                if any(f"| {word} |" in head for head in heads) or f": {word} under" in title:
+                    better = "Lower is better" if "False" in word else "Higher is better"
+                    assert better in body, title
+            for name in ("TP", "FP", "TN", "FN"):
+                if f"| {name} |" in body:
+                    assert re.search(rf"{name}: |{name} and FN: ", body), (title, name)
+
+
+def test_no_place_for_a_number_is_left_open(files):
+    for text in both_pages(files):
+        assert not re.search(r"[{}]|\bNone\b(?!”)", text)
+    versions = files[1]["made_with"]["versions"]
+    assert f"python {versions['python']}, numpy {versions['numpy']}" in both_pages(files)[0]
+
+
+def test_rounded_sums_and_many_intervals_are_explained(files):
+    text = text_of(*files)
+    assert "Means are rounded, so" in section(text, "What was measured")
+    assert "one in twenty" in section(text, "Does the score add to F1 under")
+
+
+# --- What favours a system ---
+
+
+def test_the_text_on_the_score_is_the_same_whatever_it_found(files):
+    tuned, tested = files
+
+    def words():
+        body = section(text_of(tuned, tested), "Packs that only the score")
+        return [line for line in body.splitlines() if not line.startswith("|")]
+
+    for value in (0, 7):
+        for system in "CE":
+            part = tested["results"]["present"][system]["all"]
+            for name in part["each_run"]:
+                if name.startswith(("only_score", "only_this_rule.SCORE")):
+                    put(part, name, [value] * 3)
+        if not value:
+            before = words()
+    assert words() == before
+    assert "favours the score" in " ".join(before)
+    assert "real buyers need not behave so" in " ".join(before)
+
+
+def certain(**more):
+    """Honest packs only, on which everything that can happen does."""
+    return replace(
+        simulate.load(),
+        **{
+            "packs": 300,
+            "copied_packs": 0,
+            "buyers_who_check": 1,
+            "buyers_who_only_scan": 0,
+            "buyers_who_check_again": 1,
+            "new_device_when_checking_again": 1,
+            "family_scans": 1,
+            "scanned_before_sale": 1,
+        }
+        | more,
+    )
+
+
+def test_the_text_on_devices_is_true_of_the_simulation(files):
+    """At most four, and only if all of it happens to one pack."""
+    body = section(text_of(*files), "What this does not show")
+    assert "at most four devices" in body
+    assert "favours R4" in body and "B and C" in body and "The same people" in body
+    packs = simulate.run(certain(), 1010)
+    assert {len({check.device for check in each.pack.checks}) for each in packs} == {4}
+    usual = simulate.load()
+    together = usual.buyers_who_check_again * usual.new_device_when_checking_again
+    assert together * usual.family_scans * usual.scanned_before_sale < 0.001
+
+
+def test_the_text_on_late_checks_is_true_of_the_simulation(files):
+    body = section(text_of(*files), "Packs that only the score")
+    assert "about 210 days" in body
+    usual = simulate.load()
+    longest = usual.late_first_check_within_days + usual.check_again_within_days
+    assert longest == evaluate.SALE_AGE_DAYS == 210
+    packs = simulate.run(certain(late_first_checks=1, sale_not_recorded=0), 1010)
+    ages = [(each.pack.checks[-1].at - each.pack.sale_at).days for each in packs]
+    assert 150 < max(ages) <= 210
+    # Copies are sold until 60 days after the sale or the first use, and checked as late.
+    copied = certain(late_first_checks=1, sale_not_recorded=0, copied_packs=1)
+    packs = simulate.run(copied, 1010)
+    assert max((each.pack.checks[-1].at - each.pack.sale_at).days for each in packs) > 210
+
+
+# --- details.md ---
+
+
+def whole(part, name):
+    """The cell, worked out here from the runs alone."""
+    values = [each for each in part["each_run"][name] if each is not None]
+    if not values:
+        return "none"
+    share = name in tables.RATES or name.startswith(("recall", "false_alarm"))
+
+    def shown(value):
+        return tables.number(value, 3 if share else 1)
+
+    runs = f" ({len(values)} runs)" * (len(values) < len(part["each_run"][name]))
+    ends = [str(end) if isinstance(end, int) else shown(end) for end in (min(values), max(values))]
+    return f"{shown(fmean(values))} ± {shown(stdev(values))} [{ends[0]} to {ends[1]}]{runs}"
+
+
+def test_details_have_the_whole_spread_of_every_point(files):
+    tuned, tested = files
+    put(tested["results"]["present"]["B"]["all"], "tp", [31, 77, 50])
+    text = both_pages(files)[1]
+    present = {name: each["all"] for name, each in tested["results"]["present"].items()}
+    main = (*evaluate.COUNTS, "precision", "recall", "f1", "false_alarm_rate")
+    attacks = [f"recall_by_attack.{attack}" for attack in tables.ATTACKS]
+    checked = ["recall_if_a_copy_was_checked", "false_alarm_rate_if_checked"]
+    delay = ["days", "days_median", "checks_of_copies", "found_at_the_first_check_of_a_copy"]
+    for start, names in {
+        "Main results": main,
+        "Recall by kind of attack, with": attacks,
+        "Checked packs only": checked,
+        "Warnings that were right by luck": ["tp", "by_luck"],
+        "Delay": [*delay, "followed", "fn"],
+    }.items():
+        found = rows(section(text, start))
+        assert [row[0][0] for row in found] == list("ABCDE")
+        for row in found:
+            part = present[row[0][0]]
+            assert row[1 : 1 + len(names)] == [whole(part, name) for name in names]
+    found = rows(section(text, "Main results"))
+    assert found[1][1] == "52.7 ± 23.1 [31 to 77]"
+
+    severities = {"All": "all", "Medium or High": "medium_or_above", "High": "high"}
+    for start, names in {
+        "By severity": main,
+        "Recall by kind of attack and checked packs, by severity": [*attacks, *checked],
+    }.items():
+        found = rows(section(text, start))
+        assert len(found) == 9
+        for row in found:
+            part = tested["results"]["present"][row[0][0]][severities[row[1]]]
+            assert row[2:] == [whole(part, name) for name in names]
+
+    found = rows(section(text, "By rule"))
+    assert len(found) == 18
+    for system, rule, *numbers in found:
+        rule = {"Score": "SCORE"}.get(rule, rule.split(" ")[0])
+        names = [f"{of}.{rule}.{kind}" for of in tables.PARTS for kind in ("copied", "honest")]
+        assert numbers == [whole(present[system[0]], name) for name in names]
+
+    for system, order, *numbers in rows(section(text, "Copied packs at the top")):
+        name = "first_in_list" + "_without_score" * ("score" not in order)
+        for number, place in zip(numbers, (10, 20, 50), strict=True):
+            assert number.startswith(whole(present[system[0]], f"{name}.{place}.copied"))
+
+    found = rows(section(text, "Packs that only the score"))
+    assert [(row[0][0], row[1]) for row in found] == [
+        (system, kind) for system in "CE" for kind in ("Copied", "Honest")
+    ]
+    for system, kind, *numbers in found:
+        kind = kind.lower()
+        names = [f"only_this_rule.SCORE.{kind}"]
+        names += [f"only_score.{kind}.{age}" for age in evaluate.SALE_AGES]
+        assert numbers[:4] == [whole(present[system[0]], name) for name in names]
+        luck = whole(present[system[0]], "only_score.copied.by_luck")
+        assert numbers[4] == (luck if kind == "copied" else "–")
+
+    for system, kind, *numbers in rows(section(text, "Present and chosen")):
+        part = tested["results"][kind.lower()][system[0]]["all"]
+        assert numbers == [whole(part, name) for name in main]
+
+
+def test_details_of_the_variations(files):
+    tested = files[1]
+    text = both_pages(files)[1]
+    keys = {
+        "Packs that are copied": "copied_packs",
+        "Buyers who check": "buyers_who_check",
+        "Attacks without a known code": "LABEL_ONLY",
+    }
+    titles = ("TP", "FP", "TN", "FN", "Precision", "Recall", "F1", "False alarm rate")
+    for title, name in zip(titles, tables.MAIN, strict=True):
+        found = rows(section(text, f"{title} under other assumptions"))
+        assert len(found) == 9
+        for assumption, value, *numbers in found:
+            if "present" in value:
+                of_case = tested["results"]["present"]
+            else:
+                [of_case] = [
+                    each["results"]
+                    for each in tested["variations"]
+                    if each["assumption"] == keys[assumption]
+                    and f"{each['value'] * 100:g} %" == value
+                ]
+            assert numbers == [whole(of_case[system]["all"], name) for system in "ABCDE"]
+
+
+def test_details_say_what_they_are_about_in_each_heading(files):
+    text = both_pages(files)[1]
+    for title in sections(text):
+        assert title.startswith("TRIAL, no result: ") and "simulated" in title
+        assert "seeds 1010 to 1012, 3 runs" in title
+    assert "not the accuracy of MediShield in the real world" in text
+    assert "](details.md)" in text_of(*files) and "](tables.md)" in text
 
 
 # --- The command ---
@@ -434,7 +808,7 @@ def contents(folder):
 def test_the_files_are_written_and_the_check_finds_them_equal(folder, capsys):
     evaluate.main(["tables"])
     made = contents(folder)
-    assert set(made) == {"tuning.json", "test.json", "tables.md"} | {
+    assert set(made) == {"tuning.json", "test.json", "tables.md", "details.md"} | {
         f"{name}{end}"
         for name in (
             "precision-and-recall",
@@ -444,13 +818,17 @@ def test_the_files_are_written_and_the_check_finds_them_equal(folder, capsys):
         )
         for end in (".svg", ".png")
     }
+    assert "The whole spread of every figure" in made["details.md"].decode().splitlines()[0]
+    assert "Which copied packs" in made["tables.md"].decode().splitlines()[0]
     evaluate.main(["tables", "--check"])
     assert "same, byte for byte" in capsys.readouterr().out and contents(folder) == made
     for name in re.findall(r"\]\((.*?)\)", made["tables.md"].decode()):
         assert name in made
 
 
-@pytest.mark.parametrize("name", ["tables.md", "recall-by-attack.png", "f1-by-assumption.svg"])
+@pytest.mark.parametrize(
+    "name", ["tables.md", "details.md", "recall-by-attack.png", "f1-by-assumption.svg"]
+)
 @pytest.mark.parametrize("change", ["changed", "missing"])
 def test_the_check_names_a_file_that_differs(folder, name, change):
     evaluate.main(["tables"])
@@ -499,3 +877,22 @@ def test_without_the_two_files_it_says_what_to_run(folder, name, command):
 def test_git_keeps_the_bytes_of_the_results():
     text = (evaluate.ROOT / ".gitattributes").read_text()
     assert "results/detection/* -text" in text.splitlines()
+
+
+def test_details_of_the_packs_in_a_run(files):
+    text = "\n\n".join(tables.details(Results(*as_files(*files))))
+    names = [
+        "copied",
+        *(f"copied_by_attack.{attack}" for attack in tables.ATTACKS),
+        "copied_with_a_checked_copy",
+        "honest",
+        "honest_and_checked",
+    ]
+    assert [row[1] for row in rows(section(text, "Packs in a run"))] == [
+        whole(files[1]["packs"], name) for name in names
+    ]
+
+
+def test_a_share_that_the_file_has_as_a_whole_number_keeps_its_digits():
+    figure = tables.Figure("recall of A", 0.0, 0.0, 0, 1, 2, 2, 3)
+    assert figure.between() == "0.000 to 1.000"

@@ -31,7 +31,7 @@ STRONG, LIGHT = "#2370cd", "#84b9f3"
 EDGE = 0.1
 NAMES = 1.15
 BAR_NAMES = 0.42
-VALUES = 0.45
+VALUES = 0.52
 BETWEEN = 0.12
 LINE = 0.165
 ROW = 0.4
@@ -180,7 +180,7 @@ def draw_panel(axes: Axes, panel: Panel, row: float, top: float) -> None:
     axes.set_xlim(0, top)
     axes.set_ylim(row * len(panel.rows), 0)
     axes.set_yticks([])
-    axes.set_xticks([0, top / 2, top], [f"{each:g}" for each in (0, top / 2, top)])
+    axes.set_xticks([0, top / 2, top], [plain(each) for each in (0, top / 2, top)])
     axes.tick_params(axis="x", length=0, colors=GREY)
     axes.grid(axis="x", color=GRID, linewidth=0.6, clip_on=False)
     axes.set_axisbelow(True)
@@ -199,24 +199,30 @@ def draw_panel(axes: Axes, panel: Panel, row: float, top: float) -> None:
                 beside(axes, 0, -4, y, bar.name, ha="right", color=GREY)
 
 
+def plain(value: float) -> str:
+    """0.00001 and not 1e-05."""
+    return f"{value:.10f}".rstrip("0").rstrip(".")
+
+
 def spread(axes: Axes, bar: Bar, y: float) -> None:
-    """From the smallest to the largest run. The white below it is wider, so that the line is seen
-    on the bar too."""
+    """From the smallest to the largest run. The white along it makes it visible on the bar. It has
+    no ends, and is much lower than the bar, because it would hide a short one."""
     if bar.smallest == bar.largest:
         return
-    for color, width, zorder in (("white", 2.8, 3), (INK, 1.1, 4)):
-        axes.plot(
-            [bar.smallest, bar.largest],
-            [y, y],
-            color=color,
-            linewidth=width,
-            marker="|",
-            markersize=6,
-            markeredgewidth=width,
-            solid_capstyle="butt",
-            clip_on=False,
-            zorder=zorder,
-        )
+    ends = [bar.smallest, bar.largest]
+    more = {"solid_capstyle": "butt", "clip_on": False}
+    axes.plot(ends, [y, y], color="white", linewidth=2.6, zorder=3, **more)
+    axes.plot(
+        ends,
+        [y, y],
+        color=INK,
+        linewidth=1.1,
+        marker="|",
+        markersize=6,
+        markeredgewidth=1.1,
+        zorder=4,
+        **more,
+    )
 
 
 def beside(axes: Axes, side: float, points: float, y: float, text: str, **how) -> None:

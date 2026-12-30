@@ -1,6 +1,8 @@
 """The charts: the same numbers as the tables, readable in grey, and the same bytes each time."""
 
 import json
+from copy import copy
+from dataclasses import replace
 from itertools import combinations
 
 import matplotlib
@@ -29,9 +31,9 @@ def bars(chart):
 
 
 def example(**more):
-    """A made-up chart with the longest texts that can come: the smallest mean of 30 runs, and
+    """A made-up chart with the longest texts that can come: a mean of 30 runs close to 1, and
     figures that some runs do not have."""
-    small = Bar(0.00002, 0, 0.0005, "0.00002")
+    small = Bar(0.99998, 0.9, 1, "0.99998")
     row = (small,)
     some = dict(
         file="example",
@@ -95,9 +97,83 @@ def test_what_is_drawn_is_what_was_given():
     assert all(bar.get_x() == 0 for bar in axes.patches)
     assert {tuple(line.get_xdata()) for line in axes.lines} == {(0.1, 0.4)}
     assert [text.get_text() for text in axes.texts] == ["0.200", "none", "0.000"]
-    # From the top to the bottom, in the order of the rows.
+    # From the top to the bottom, in the order of the rows, each beside its name.
     ends = [text.get_window_extent().y0 for text in axes.texts]
     assert ends == sorted(ends, reverse=True)
+    names = {each.get_text(): each.get_window_extent() for each in figure.texts}
+    for name, end in zip("abc", ends, strict=True):
+        assert names[name].y0 == pytest.approx(end, abs=5)
+
+
+def colours(figure):
+    return [bar.get_facecolor()[:3] for axes in figure.axes for bar in axes.patches]
+
+
+def test_dark_is_the_present_assumption(made):
+    chart = made[-1]
+    assert "Dark: the present assumption" in chart.note
+    given = [to_rgb(charts.STRONG if bar.strong else charts.LIGHT) for bar in bars(chart)]
+    assert grey(charts.STRONG) < grey(charts.LIGHT)
+    assert colours(charts.draw(chart)) == given and len(set(given)) == 2
+
+
+@pytest.mark.parametrize(
+    ("top", "ends"),
+    [(1, ["0", "0.5", "1"]), (0.2, ["0", "0.1", "0.2"]), (0.00005, ["0", "0.000025", "0.00005"])],
+)
+def test_the_axis_has_its_name_and_its_numbers(top, ends):
+    figure, texts = drawn(example(top=top, axis="Name of the axis"))
+    for axes in figure.axes:
+        assert axes.get_xlim() == (0, top)
+        assert [each.get_text() for each in axes.get_xticklabels()] == ends
+        assert list(axes.get_xticks()) == [0, top / 2, top]
+    assert "Name of the axis" in [each.get_text() for each in texts]
+
+
+def test_the_axes_are_named_by_what_they_measure_and_hold_every_line(made, results):
+    names = {chart.file: chart.axis for chart in made}
+    assert "honest packs with a warning" in names["false-alarm-rate"]
+    assert "copied packs that were found" in names["recall-by-attack"]
+    assert "F1" in names["f1-by-assumption"] and "Share" in names["precision-and-recall"]
+    for chart in made:
+        assert all(bar.largest <= chart.top for bar in bars(chart) if bar.mean is not None)
+    [chart] = [chart for chart in made if chart.file == "false-alarm-rate"]
+    assert chart.top == tables.round_up(max(bar.largest for bar in bars(chart)))
+    # Made up so that the mean and the largest run need other ends.
+    part = json.loads(json.dumps(results.test))
+    spread = part["results"]["present"]["E"]["all"]["spread"]["false_alarm_rate_if_checked"]
+    spread |= {"mean": 0.45, "largest": 0.9}
+    other = copy(results)
+    other.test = part
+    assert tables.false_alarms(other).top == 1
+
+
+def test_a_short_bar_is_not_hidden_by_the_white_below_its_line():
+    """The white is a stripe along the line only, lower than the bar, and has no ends."""
+    chart = example(top=0.02, panels=(Panel("One", ((Bar(0.0003, 0, 0.002, "0.0003"),),) * 5),))
+    figure = charts.draw(chart)
+    white = [line for axes in figure.axes for line in axes.lines if line.get_color() == "white"]
+    assert white and all(line.get_marker() in (None, "None", "") for line in white)
+    [axes] = figure.axes
+    height = axes.patches[0].get_height() * 72
+    assert max(line.get_linewidth() for line in white) < height / 3
+
+
+def test_a_note_names_a_few_figures_and_never_very_many(trial_files):
+    tuned, tested = trial_files
+    content = json.loads(tested)
+
+    def note():
+        results = tables.Results(tuned, tables.evaluate.as_bytes(content))
+        return tables.f1_by_variation(results).note
+
+    assert "left out" not in note()
+    content["variations"][0]["results"]["D"]["all"]["spread"]["f1"]["runs"] = 2
+    assert "F1 of D for “Packs that are copied” 1 %: 2 of 3" in note()
+    for each in content["variations"]:
+        for system in each["results"].values():
+            system["all"]["spread"]["f1"]["runs"] = 2
+    assert "30 figures" in note() and "tables.md" in note() and len(note()) < 400
 
 
 def drawn(chart):
@@ -109,7 +185,21 @@ def drawn(chart):
 
 
 def test_all_texts_are_large_enough_and_cover_neither_each_other_nor_the_edge(made):
-    for chart in [*made, example()]:
+    long = {"text": "0.00002"}
+    small = [
+        replace(
+            chart,
+            panels=tuple(
+                Panel(
+                    each.title,
+                    tuple(tuple(replace(bar, **long) for bar in row) for row in each.rows),
+                )
+                for each in chart.panels
+            ),
+        )
+        for chart in made
+    ]
+    for chart in [*made, *small, example()]:
         figure, texts = drawn(chart)
         assert figure.get_figwidth() * 25.4 == pytest.approx(160)
         assert min(text.get_fontsize() for text in texts) >= 9

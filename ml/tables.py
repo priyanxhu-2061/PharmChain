@@ -7,7 +7,7 @@ No sentence may assume how the results are. Where a text depends on them, the co
 
 import json
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import floor, log10
 
 import charts
@@ -16,7 +16,7 @@ import measures
 from charts import Bar, Chart, Panel
 from replay import SCORE, SEVERITY
 
-TABLES = "tables.md"
+TABLES, DETAILS = "tables.md", "details.md"
 PICTURES = (".svg", ".png")
 
 SYSTEMS = ("A", "B", "C", "D", "E")
@@ -52,6 +52,15 @@ RULES = {
     "R6": "Another device scans the label after the code was used",
     SCORE: "The anomaly score is above its limit",
 }
+# Beside the code of a rule, where the table of their meanings is not near.
+SHORT = {
+    "R1": "code used again",
+    "R2": "code without a recorded sale",
+    "R3": "wrong codes",
+    "R4": "devices",
+    "R5": "scans",
+    "R6": "scan after the use",
+}
 VALUES = {
     "wrong_codes": "R3: wrong codes",
     "devices": "R4: devices",
@@ -86,7 +95,8 @@ def compare(made: dict[str, bytes]) -> None:
             wrong.append(f"{name} (missing)")
         elif file.read_bytes() != made[name]:
             wrong.append(
-                name + (first_difference(file.read_bytes(), made[name]) * (name == TABLES))
+                name
+                + (first_difference(file.read_bytes(), made[name]) * (name in (TABLES, DETAILS)))
             )
     if wrong:
         raise SystemExit(
@@ -106,7 +116,10 @@ def first_difference(stored: bytes, made: bytes) -> str:
 def make(tuned: bytes, tested: bytes) -> dict[str, bytes]:
     """Every file by its name."""
     results = Results(tuned, tested)
-    made = {TABLES: "\n\n".join(page(results)).encode() + b"\n"}
+    made = {
+        name: "\n\n".join(content(results)).encode() + b"\n"
+        for name, content in ((TABLES, page), (DETAILS, details))
+    }
     for chart in all_charts(results):
         made |= charts.files(chart)
     return made
@@ -129,23 +142,38 @@ class Figure:
     runs: int
     of: int
     digits: int
+    # Stands behind the numbers.
+    after: str = ""
 
     def text(self) -> str:
         return number(self.mean, self.digits)
 
     def with_deviation(self) -> str:
-        if self.deviation is None:
-            return self.text() + self.fewer()
-        return f"{self.text()} ± {number(self.deviation, self.digits)}{self.fewer()}"
+        return self.mean_and_deviation() + self.fewer() + self.after
 
     def between(self) -> str:
+        return self.ends() + self.fewer() + self.after
+
+    def whole(self) -> str:
+        """All four numbers of the spread."""
         if self.mean is None:
             return self.text()
-        ends = [
-            str(each) if isinstance(each, int) else number(each, self.digits)
+        return f"{self.mean_and_deviation()} [{self.ends()}]{self.fewer()}{self.after}"
+
+    def mean_and_deviation(self) -> str:
+        if self.deviation is None:
+            return self.text()
+        return f"{self.text()} ± {number(self.deviation, self.digits)}"
+
+    def ends(self) -> str:
+        if self.mean is None:
+            return self.text()
+        return " to ".join(
+            str(each)
+            if isinstance(each, int) and self.digits < SHARE
+            else number(each, self.digits)
             for each in (self.smallest, self.largest)
-        ]
-        return f"{' to '.join(ends)}{self.fewer()}"
+        )
 
     def fewer(self) -> str:
         """How many runs have a value, if some have none."""
@@ -220,7 +248,7 @@ def figure(part: dict, name: str, label: str) -> Figure:
 def digits_of(name: str) -> int:
     """Shares from 0 to 1 have three, all others one."""
     share = name in RATES or name.startswith("recall") or name.startswith("false_alarm_rate")
-    return 3 if share else 1
+    return SHARE if share else 1
 
 
 def label(name: str) -> str:
@@ -252,12 +280,18 @@ def plain(values: dict) -> dict[str, float]:
 
 # --- Numbers as text ---
 
+# The digits of a share from 0 to 1.
+SHARE = 3
+
 
 def number(value: float | None, digits: int) -> str:
-    """A number that is not 0 never reads as 0: it gets more digits if it needs them."""
+    """No number reads as 0 that is not, and no share reads as 1 that is not: they get more digits
+    if they need them."""
     if value is None:
         return "none"
     while value and round(value, digits) == 0:
+        digits += 1
+    while digits >= SHARE and value < 1 and round(value, digits) == 1:
         digits += 1
     return f"{value:.{digits}f}"
 
@@ -299,20 +333,52 @@ def trial(results: Results) -> str:
 
 
 Cell = str | Figure
+Show = Callable[[Figure], str]
+SIGNS = {
+    Figure.with_deviation: "Mean ± standard deviation of the runs.",
+    Figure.between: "Smallest to largest run.",
+    Figure.whole: "Mean ± standard deviation of the runs [smallest to largest run].",
+}
+COUNTED = {
+    "tp": "TP: copied packs with a warning.",
+    "fp": "FP: honest packs (without copies) with a warning, which are false alarms.",
+    "tn": "TN: honest packs without a warning.",
+    "fn": "FN: copied packs without a warning.",
+}
+HIGHER, LOWER = "Higher is better", "Lower is better"
 
 
 def table(
     head: Sequence[str],
     rows: Iterable[Sequence[Cell]],
-    show: Callable[[Figure], str] = Figure.with_deviation,
+    show: Show = Figure.with_deviation,
+    say: str = "",
 ) -> str:
-    """With a note below it if a figure has no value in some of the runs."""
+    """With what a reader needs below it, because somebody may read one table alone: the signs, the
+    names at the head, what is better, `say`, and whether a figure has no value in some runs."""
     rows = [list(row) for row in rows]
     lines = [head, ["---"] * len(head)]
     lines += [[show(cell) if isinstance(cell, Figure) else cell for cell in row] for row in rows]
     text = "\n".join(f"| {' | '.join(line)} |" for line in lines)
-    note = fewer_runs([cell for row in rows for cell in row if isinstance(cell, Figure)], False)
+    figures = [cell for row in rows for cell in row if isinstance(cell, Figure)]
+    better = [NAMES[name] for name in RATES if NAMES[name] in head]
+    lower = NAMES["false_alarm_rate"]
+    higher = [name[0].lower() + name[1:] if name != "F1" else name for name in better]
+    higher = [name for name in higher if name != lower.lower()]
+    below = [
+        SIGNS[show] if figures else "",
+        *(COUNTED[name] for name in COUNTED if NAMES[name] in head),
+        f"{HIGHER} for {listed(higher)}." if higher else "",
+        f"{LOWER} for the {lower.lower()}." if lower in better else "",
+        say,
+        fewer_runs(figures, False),
+    ]
+    note = " ".join(filter(None, below))
     return f"{text}\n\n{note}" if note else text
+
+
+# In the note of a chart, which would grow without an end.
+MOST_NAMED = 5
 
 
 def fewer_runs(figures: Iterable[Figure], name_them: bool) -> str:
@@ -326,12 +392,16 @@ def fewer_runs(figures: Iterable[Figure], name_them: bool) -> str:
     if not fewer:
         return ""
     if name_them:
+        if len(fewer) > MOST_NAMED:
+            return (
+                f"In some runs there was nothing to measure for {len(fewer)} figures. Such runs "
+                f"are left out. {TABLES} has the number of runs for each."
+            )
         named = "; ".join(fewer.values())
         return f"Runs with nothing to measure are left out. Runs with a value: {named}."
     return (
-        "“None” means that there was nothing to divide by or to measure in any run, such as the "
-        "precision without any warning. If this was so in some of the runs, these are left out, "
-        "and the number of the others stands in brackets."
+        "“None” means that there was nothing to measure in any run, such as the precision without "
+        "a warning. “(5 runs)” means that only 5 runs have a value, and the others are left out."
     )
 
 
@@ -354,6 +424,7 @@ def page(results: Results) -> list[str]:
         delays,
         first_in_list,
         what_the_score_adds,
+        found_by_the_score_alone,
         chosen_values,
         variations,
         how_it_was_made,
@@ -361,12 +432,59 @@ def page(results: Results) -> list[str]:
     return [paragraph for part in parts for paragraph in part(results)]
 
 
+def details(results: Results) -> list[str]:
+    """The same tables with the whole spread, and those that would make the page too long."""
+    show = Figure.whole
+    every = [
+        ("Main results, with the present values", main_table),
+        ("Recall by kind of attack, with the present values", attack_table),
+        ("Checked packs only, with the present values", checked_table),
+        ("By severity of the warning, with the present values", full_severity_table),
+        (
+            "Recall by kind of attack and checked packs, by severity, with the present values",
+            severity_and_attack_table,
+        ),
+        ("By rule, with the present values", rule_table),
+        ("Warnings that were right by luck, with the present values", luck_table),
+        ("Delay of the warning, with the present values", delay_table),
+        ("Copied packs at the top of the regulator's list, with the present values", list_table),
+        ("Packs that only the score warned about, with the present values", score_table),
+        ("Present and chosen values", full_values_table),
+    ]
+    text = [
+        heading(results, "The whole spread of every figure", 1),
+        "This file has the smallest and the largest run beside the mean and the standard "
+        f"deviation. [{TABLES}]({TABLES}) explains the systems and the figures, and is the file to "
+        "read first. All packs were simulated, with buyers and copies that behave as the project "
+        "itself assumed. The figures are not the accuracy of MediShield in the real world.",
+        heading(results, "Packs in a run"),
+        table(
+            ["Packs", "Number"],
+            [
+                ["Copied", results.packs("copied")],
+                *(
+                    [f"Copied: {title}", results.packs(f"copied_by_attack.{attack}")]
+                    for attack, title in ATTACKS.items()
+                ),
+                ["Copied, and a copy was checked", results.packs("copied_with_a_checked_copy")],
+                ["Honest", results.packs("honest")],
+                ["Honest and checked", results.packs("honest_and_checked")],
+            ],
+            show,
+        ),
+    ]
+    for title, made in every:
+        text += [heading(results, title), made(results, show)]
+    for name in MAIN:
+        text += [
+            heading(results, f"{NAMES[name]} under other assumptions, with the present values"),
+            variation_table(results, name, show),
+        ]
+    return text
+
+
 def introduction(results: Results) -> list[str]:
     packs = results.packs
-    c_sees_sale = (
-        "C knows the time of the sale through its score. In the simulation, the sale of a pack "
-        "whose code was copied is always recorded at once, which real sales need not be."
-    )
     rows = [
         [
             results.title(name),
@@ -382,46 +500,75 @@ def introduction(results: Results) -> list[str]:
         "Some packs were copied. Five systems judged the same packs after every check. E is the "
         "application as it is. A only looks up whether a code is registered, so by construction it "
         "never warns about a copy of a registered code.",
-        table(["System", "Rules", "Sees scratch codes and use"], rows),
-        c_sees_sale,
+        table(
+            ["System", "Rules", "Sees scratch codes and use"],
+            rows,
+            say="; ".join(f"{rule}: {name}" for rule, name in SHORT.items()) + ".",
+        ),
+        "C and E know the time of the sale through their score. In the simulation, the sale of a "
+        "pack whose code was copied is always recorded at once, which real sales need not be.",
         f"Each run has {results.test['packs_per_run']} packs. On average, "
         f"{packs('copied').text()} of them were copied, and somebody checked a copy of "
         f"{packs('copied_with_a_checked_copy').text()} of these. Of the {packs('honest').text()} "
         f"packs without copies, called honest here, {packs('honest_and_checked').text()} were "
         "checked. Once a system has warned about a pack, the warning stays.",
-        "Tables give the mean of the runs ± the standard deviation, unless they say otherwise. "
-        "Precision, recall, F1 and false alarm rate are shares from 0 to 1.",
+        "Precision, recall, F1 and false alarm rate are shares from 0 to 1. Means are rounded, so "
+        "sums of them can differ in the last digit. "
+        f"[{DETAILS}]({DETAILS}) has the smallest and the largest run for every figure.",
         heading(results, "What this does not show"),
         "The project itself made up how buyers and copies behave (`ml/assumptions.toml`). No real "
         "buyer, medicine or copy was observed. The figures compare the systems under these "
         "assumptions. They are not the accuracy of MediShield in the real world. The spread is "
         "that of chance between runs and does not show whether the assumptions are right.",
+        "The same people wrote the rules and the simulation. In it, at most four devices see an "
+        "honest pack: that of its buyer, a new one of the same buyer, that of one family member, "
+        "and that of somebody before the sale. The project assumed that each of the last three is "
+        "seldom, so all four together are very rare. Every copy can add devices of its own. This "
+        "favours R4, which counts devices, and so B and C, which have only R4, R5 and, in C, the "
+        "score. Real honest packs may pass through more hands.",
     ]
+
+
+def main_table(results: Results, show: Show) -> str:
+    return table(
+        ["System", *(NAMES[name] for name in MAIN)],
+        [[results.title(name), *(results.figure(name, each) for each in MAIN)] for name in SYSTEMS],
+        show,
+    )
 
 
 def main_results(results: Results) -> list[str]:
-    head = ["System", *(NAMES[name] for name in MAIN)]
-    rows = [
-        [results.title(name), *(results.figure(name, each) for each in MAIN)] for name in SYSTEMS
-    ]
     return [
         heading(results, "Main results, with the present values"),
         "The present values are the limits that the application uses. They were fixed before any "
-        "result was known. TP: copied packs with a warning. FP: honest packs with a warning, which "
-        "are false alarms. TN and FN: honest and copied packs without one, also if nobody checked "
-        "them. Precision is the share of the warnings that were right, and recall the share of the "
-        "copied packs that were found. F1 joins the two: 2 TP / (2 TP + FP + FN). The false alarm "
-        "rate is the share of the honest packs with a warning.",
-        table(head, rows),
+        "result was known. Packs that nobody checked count too, as TN or FN. Precision is the "
+        "share of the warnings that were right, and recall the share of the copied packs that were "
+        "found. F1 joins the two: 2 TP / (2 TP + FP + FN). The false alarm rate is the share of "
+        "the honest packs with a warning.",
+        main_table(results, Figure.with_deviation),
         heading(results, "Main results: smallest and largest run", 3),
-        table(head, rows, Figure.between),
+        main_table(results, Figure.between),
         image(precision_and_recall(results)),
         image(false_alarms(results)),
     ]
 
 
+def attack_table(results: Results, show: Show) -> str:
+    return table(
+        ["System", *ATTACKS.values()],
+        [
+            [
+                results.title(name),
+                *(results.figure(name, f"recall_by_attack.{attack}") for attack in ATTACKS),
+            ]
+            for name in SYSTEMS
+        ],
+        show,
+        say=f"Recall is the share of the copied packs that were found. {HIGHER}.",
+    )
+
+
 def by_attack(results: Results) -> list[str]:
-    names = {attack: f"recall_by_attack.{attack}" for attack in ATTACKS}
     counts = [
         f"{results.packs(f'copied_by_attack.{attack}').text()} packs for “{title}”"
         for attack, title in ATTACKS.items()
@@ -429,13 +576,7 @@ def by_attack(results: Results) -> list[str]:
     return [
         heading(results, "Recall by kind of attack, with the present values"),
         f"On average, a run had {listed(counts)}.",
-        table(
-            ["System", *ATTACKS.values()],
-            [
-                [results.title(name), *(results.figure(name, each) for each in names.values())]
-                for name in SYSTEMS
-            ],
-        ),
+        attack_table(results, Figure.with_deviation),
         image(recall_by_attack(results)),
     ]
 
@@ -443,83 +584,139 @@ def by_attack(results: Results) -> list[str]:
 CHECKED = ("recall_if_a_copy_was_checked", "false_alarm_rate_if_checked")
 
 
+def checked_table(results: Results, show: Show) -> str:
+    return table(
+        ["System", "Recall", "False alarm rate"],
+        [
+            [results.title(name), *(results.figure(name, each) for each in CHECKED)]
+            for name in SYSTEMS
+        ],
+        show,
+        say="Recall: only copied packs of which a copy was checked. False alarm rate: only checked "
+        "honest packs.",
+    )
+
+
 def checked_only(results: Results) -> list[str]:
     return [
         heading(results, "Checked packs only, with the present values"),
-        "No system can judge a pack that nobody checks. Here, recall is taken only over the copied "
-        "packs of which somebody checked a copy, and the false alarm rate only over the honest "
-        "packs that somebody checked.",
-        table(
-            ["System", "Recall", "False alarm rate"],
-            [
-                [results.title(name), *(results.figure(name, each) for each in CHECKED)]
-                for name in SYSTEMS
-            ],
-        ),
+        "No system can judge a pack that nobody checks. So packs without a check are left out "
+        "here.",
+        checked_table(results, Figure.with_deviation),
     ]
+
+
+def severity_rows(results: Results, figures: Sequence[str]) -> list[list[Cell]]:
+    return [
+        [
+            results.title(name),
+            title,
+            *(results.figure(name, each, severity=severity) for each in figures),
+        ]
+        for name in evaluate.SYSTEMS_BY_SEVERITY
+        for severity, title in SEVERITIES.items()
+    ]
+
+
+def levels() -> str:
+    """Which rules have which severity, from the highest on. R7 is not compared."""
+    names = {rule: f"{rule} ({name})" for rule, name in SHORT.items()} | {SCORE: "the score"}
+    by_level = {
+        level: [names[rule] for rule, each in SEVERITY.items() if each == level and rule in names]
+        for level in measures.SEVERITIES
+    }
+    return (
+        "; ".join(f"{level.capitalize()}: {listed(rules)}" for level, rules in by_level.items())
+        + "."
+    )
+
+
+def severity_table(
+    results: Results, show: Show, figures: Sequence[str] = ("tp", "fp", *RATES)
+) -> str:
+    head = ["System", "Warnings that count", *(NAMES[name] for name in figures)]
+    return table(head, severity_rows(results, figures), show, say=levels())
+
+
+def full_severity_table(results: Results, show: Show) -> str:
+    return severity_table(results, show, MAIN)
+
+
+def severity_and_attack_table(results: Results, show: Show) -> str:
+    figures = [*(f"recall_by_attack.{attack}" for attack in ATTACKS), *CHECKED]
+    return table(
+        [
+            "System",
+            "Warnings that count",
+            *(f"Recall: {title}" for title in ATTACKS.values()),
+            "Recall if a copy was checked",
+            "False alarm rate of checked packs",
+        ],
+        severity_rows(results, figures),
+        show,
+        say=f"{HIGHER} for recall. {LOWER} for the false alarm rate. {levels()}",
+    )
 
 
 def by_severity(results: Results) -> list[str]:
-    figures = ("tp", "fp", *RATES)
-    by_level = {
-        level: [rule for rule, each in SEVERITY.items() if each == level and rule != "R7"]
-        for level in measures.SEVERITIES
-    }
-    levels = "; ".join(
-        f"{level.capitalize()}: {listed(rules).replace(SCORE, 'the score')}"
-        for level, rules in by_level.items()
-    )
     return [
         heading(results, "By severity of the warning, with the present values"),
-        f"{levels}. “Medium or High” and “High” count only the rules of that severity, as if the "
-        "system had no others. So the score counts under “All” only.",
-        table(
-            ["System", "Warnings that count", *(NAMES[name] for name in figures)],
-            [
-                [
-                    results.title(name),
-                    title,
-                    *(results.figure(name, each, severity=severity) for each in figures),
-                ]
-                for name in evaluate.SYSTEMS_BY_SEVERITY
-                for severity, title in SEVERITIES.items()
-            ],
-        ),
+        "“Medium or High” and “High” count only the rules of that severity, as if the system had "
+        "no others. So the score counts under “All” only. "
+        f"[{DETAILS}]({DETAILS}) has TN and FN as well.",
+        severity_table(results, Figure.with_deviation),
     ]
+
+
+PARTS = ("packs_by_rule", "only_this_rule")
+
+
+def rule_table(results: Results, show: Show) -> str:
+    figures = [f"{part}.{{}}.{kind}" for part in PARTS for kind in evaluate.KINDS]
+    return table(
+        [
+            "System",
+            "Rule",
+            "Copied packs",
+            "Honest packs",
+            "Only this rule: copied packs",
+            "Only this rule: honest packs",
+        ],
+        [
+            [
+                results.title(name),
+                "Score" if rule == SCORE else f"{rule} ({SHORT[rule]})",
+                *(results.figure(name, each.format(rule)) for each in figures),
+            ]
+            for name in SYSTEMS
+            for rule in results.rules(name)
+        ],
+        show,
+        say="Packs with a warning by this rule. Several rules can warn about one pack. “Only this "
+        "rule”: no other rule of the same system warned. Honest packs are false alarms.",
+    )
 
 
 def by_rule(results: Results) -> list[str]:
     values = plain(results.test["values"]["present"]["E"])
     meanings = [[each.replace(SCORE, "Score"), RULES[each].format(**values)] for each in RULES]
-    figures = [f"{part}.{{}}.{kind}" for part in PARTS for kind in evaluate.KINDS]
     return [
         heading(results, "By rule, with the present values"),
         table(["Rule", "Warns if"], meanings),
-        "Several rules can warn about one pack. The last two columns count the packs about which "
-        "no other rule of the same system warned.",
-        table(
-            [
-                "System",
-                "Rule",
-                "Copied packs",
-                "Honest packs",
-                "Only this rule: copied packs",
-                "Only this rule: honest packs",
-            ],
-            [
-                [
-                    name,
-                    rule.replace(SCORE, "Score"),
-                    *(results.figure(name, each.format(rule)) for each in figures),
-                ]
-                for name in SYSTEMS
-                for rule in results.rules(name)
-            ],
-        ),
+        rule_table(results, Figure.with_deviation),
     ]
 
 
-PARTS = ("packs_by_rule", "only_this_rule")
+def luck_table(results: Results, show: Show) -> str:
+    return table(
+        ["System", "Copied packs with a warning (TP)", "Of these, by luck"],
+        [
+            [results.title(name), results.figure(name, "tp"), results.figure(name, "by_luck")]
+            for name in SYSTEMS
+        ],
+        show,
+        say="By luck: warned about before anybody had checked a copy.",
+    )
 
 
 def luck(results: Results) -> list[str]:
@@ -528,17 +725,14 @@ def luck(results: Results) -> list[str]:
         "A copied pack can get a warning before anybody has checked a copy, or although nobody "
         "ever does. Then only checks of the genuine pack led to it, and it was right by luck. Such "
         "packs are part of TP.",
-        table(
-            ["System", "Copied packs with a warning (TP)", "Of these, by luck"],
-            [
-                [results.title(name), results.figure(name, "tp"), results.figure(name, "by_luck")]
-                for name in SYSTEMS
-            ],
-        ),
+        luck_table(results, Figure.with_deviation),
     ]
 
 
-def delays(results: Results) -> list[str]:
+SPREAD = ("mean", "deviation", "smallest", "largest", "runs")
+
+
+def delay_table(results: Results, show: Show) -> str:
     def warned_but_not_followed(system: str) -> Figure:
         both = zip(
             results.each_run(system, "tp"), results.each_run(system, "followed"), strict=True
@@ -548,47 +742,50 @@ def delays(results: Results) -> list[str]:
         return Figure(name, *(getattr(spread, each) for each in SPREAD), of=results.runs, digits=1)
 
     figures = ("days", "days_median", "checks_of_copies", "found_at_the_first_check_of_a_copy")
+    return table(
+        [
+            "System",
+            "Days, mean",
+            "Days, median",
+            "Checks of copies, mean",
+            "Found at the first check of a copy",
+            "Packs with a delay",
+            "Left out: never found (FN)",
+            "Left out: a warning, but none from the first check of a copy on",
+        ],
+        [
+            [
+                results.title(name),
+                *(results.figure(name, each) for each in (*figures, "followed", "fn")),
+                warned_but_not_followed(name),
+            ]
+            for name in SYSTEMS
+        ],
+        show,
+        say="Delay: from the first check of a copy to the first warning, or new evidence for an "
+        "open one, from then on. A shorter delay is better only if few packs are left out.",
+    )
+
+
+def delays(results: Results) -> list[str]:
     return [
         heading(results, "Delay of the warning, with the present values"),
         "The delay runs from the first check of a copy to the first warning from then on. New "
         "evidence for a warning that was already open counts as well. The check that led to the "
         "warning is counted, so 1 is the least. Packs without such a warning have no delay and are "
-        "left out: the last two columns say how many, so a short delay alone does not make a "
-        "system good.",
-        table(
-            [
-                "System",
-                "Days, mean",
-                "Days, median",
-                "Checks of copies, mean",
-                "Found at the first check of a copy",
-                "Packs with a delay",
-                "Left out: never found (FN)",
-                "Left out: warning only before a copy was checked",
-            ],
-            [
-                [
-                    results.title(name),
-                    *(results.figure(name, each) for each in (*figures, "followed", "fn")),
-                    warned_but_not_followed(name),
-                ]
-                for name in SYSTEMS
-            ],
-        ),
+        "left out: the last two columns say how many.",
+        delay_table(results, Figure.with_deviation),
     ]
 
 
-SPREAD = ("mean", "deviation", "smallest", "largest", "runs")
-
-
-def first_in_list(results: Results) -> list[str]:
-    def row(system: str, order: str, title: str) -> list[str]:
+def list_table(results: Results, show: Show) -> str:
+    def row(system: str, order: str, title: str) -> list[Cell]:
         cells = []
         for place in measures.FIRST_PACKS:
             copied = results.figure(system, f"{order}.{place}.copied")
             packs = results.figure(system, f"{order}.{place}.packs")
             shorter = f" of {packs.text()}" if packs.mean < place else ""
-            cells.append(copied.with_deviation() + shorter)
+            cells.append(replace(copied, after=shorter))
         return [results.title(system), title, *cells]
 
     rows = []
@@ -596,6 +793,16 @@ def first_in_list(results: Results) -> list[str]:
         if SCORE in results.rules(name):
             rows.append(row(name, "first_in_list", "Severity, score, last time"))
         rows.append(row(name, "first_in_list_without_score", "Severity, last time"))
+    return table(
+        ["System", "Order", *(f"First {place}" for place in measures.FIRST_PACKS)],
+        rows,
+        show,
+        say=f"Copied packs among the first ones. {HIGHER}. If the list was shorter on average, the "
+        "cell says so.",
+    )
+
+
+def first_in_list(results: Results) -> list[str]:
     return [
         heading(
             results, "Copied packs at the top of the regulator's list, with the present values"
@@ -603,12 +810,8 @@ def first_in_list(results: Results) -> list[str]:
         "The regulator works from the top of a list. How many of the first 10, 20 and 50 packs are "
         "copied? The application orders by severity, then score, then the time of the last new "
         "evidence. For C and E, the second row has the same packs, ordered without the score. The "
-        "list is taken once, at the end of each run. If it was shorter on average, the cell says "
-        "so.",
-        table(
-            ["System", "Order", *(f"First {place}" for place in measures.FIRST_PACKS)],
-            rows,
-        ),
+        "list is taken once, at the end of each run.",
+        list_table(results, Figure.with_deviation),
     ]
 
 
@@ -642,8 +845,9 @@ def difference_table(results: Results, kind: str) -> str:
                 *(with_interval(figures[name], digits_of(name)) for name in ("f1", "tp", "fp")),
             ]
         )
-    head = ["Mean difference (95 % interval)", "F1", "Extra copies found", "Extra false alarms"]
-    text = table(head, rows)
+    head = ["Mean difference (95 % interval)", "In F1", "Extra copies found", "Extra false alarms"]
+    say = "Above 0, the first system has the higher F1, or more packs. Extra false alarms are bad."
+    text = table(head, rows, say=say)
     fewer = [
         f"{each['first']} minus {each['second']}: {each['figures']['f1']['runs']} of {results.runs}"
         for each in results.test["differences"][kind]
@@ -741,28 +945,88 @@ def than(mean: float) -> str:
     return "than" if mean else "as"
 
 
+def score_table(results: Results, show: Show) -> str:
+    rows = []
+    for name in SYSTEMS:
+        if SCORE not in results.rules(name):
+            continue
+        for kind in evaluate.KINDS:
+            figures = [
+                f"only_this_rule.{SCORE}.{kind}",
+                *(f"only_score.{kind}.{age}" for age in evaluate.SALE_AGES),
+            ]
+            by_luck = results.figure(name, "only_score.copied.by_luck")
+            rows.append(
+                [
+                    results.title(name),
+                    kind.capitalize(),
+                    *(results.figure(name, each) for each in figures),
+                    by_luck if kind == "copied" else "–",
+                ]
+            )
+    days = evaluate.SALE_AGE_DAYS
+    return table(
+        [
+            "System",
+            "Packs",
+            "All",
+            f"Up to {days} days after the sale",
+            f"Above {days} days",
+            "No sale recorded by then",
+            "Of these, by luck",
+        ],
+        rows,
+        show,
+        say="Packs with a warning by the score and by no rule, by the time from the sale to this "
+        "warning. By luck: before anybody had checked a copy. Honest packs are false alarms.",
+    )
+
+
+def found_by_the_score_alone(results: Results) -> list[str]:
+    """The text was written before any result, and holds whatever the table says."""
+    return [
+        heading(results, "Packs that only the score warned about, with the present values"),
+        "The score knows how long ago a pack was sold, and no rule does. In the simulation, the "
+        f"buyer of a pack makes the last check at most about {evaluate.SALE_AGE_DAYS} days after "
+        "the sale. Copies are sold over the time after that sale, so they can be checked later "
+        "still. Checks after that time are therefore nearly always those of copies, which favours "
+        "the score. The project assumed this, and real buyers need not behave so.",
+        score_table(results, Figure.with_deviation),
+    ]
+
+
 # --- Values ---
 
 
+def values_table(
+    results: Results, show: Show, figures: Sequence[str] = ("tp", "fp", *RATES)
+) -> str:
+    return table(
+        ["System", "Values", *(NAMES[name] for name in figures)],
+        [
+            [
+                results.title(name),
+                kind.capitalize(),
+                *(results.figure(name, each, kind) for each in figures),
+            ]
+            for name in evaluate.TUNED
+            for kind in ("present", "chosen")
+        ],
+        show,
+    )
+
+
+def full_values_table(results: Results, show: Show) -> str:
+    return values_table(results, show, MAIN)
+
+
 def chosen_values(results: Results) -> list[str]:
-    figures = ("tp", "fp", *RATES)
     return [
         heading(results, "Present and chosen values"),
         "On other runs, the tuning seeds, every combination of some limits was tried. For each "
         "system, the one with the highest mean F1 was chosen and stored before the test seeds were "
         "used. The application still has the present values.",
-        table(
-            ["System", "Values", *(NAMES[name] for name in figures)],
-            [
-                [
-                    results.title(name),
-                    kind.capitalize(),
-                    *(results.figure(name, each, kind) for each in figures),
-                ]
-                for name in evaluate.TUNED
-                for kind in ("present", "chosen")
-            ],
-        ),
+        values_table(results, Figure.with_deviation),
         heading(results, "How the values were chosen", 3, tuning=True),
         "These means of F1 come from the runs on which the values were chosen, so they favour the "
         "chosen ones. They are no result.",
@@ -821,6 +1085,26 @@ def case_name(case: dict) -> str:
     return percent(case["value"]) + " (present)" * ("is_present" in case)
 
 
+def variation_table(results: Results, name: str, show: Show) -> str:
+    better = LOWER if name == "false_alarm_rate" else HIGHER
+    # The number of copied and honest packs changes with the assumption, so more is not better.
+    say = f"{better}." if name in RATES else COUNTED[name]
+    return table(
+        ["Assumption", "Value", *(results.title(system) for system in SYSTEMS)],
+        [
+            [
+                title,
+                case_name(case),
+                *(results.varied(each, case, system, name) for system in SYSTEMS),
+            ]
+            for each, title in ASSUMPTIONS.items()
+            for case in results.cases(each)
+        ],
+        show,
+        say=say,
+    )
+
+
 def variations(results: Results) -> list[str]:
     parts = [
         heading(results, "Other assumptions, with the present values"),
@@ -833,18 +1117,7 @@ def variations(results: Results) -> list[str]:
     for name in ("f1", "precision", "recall", "false_alarm_rate"):
         parts += [
             heading(results, f"{NAMES[name]} under other assumptions", 3),
-            table(
-                ["Assumption", "Value", *SYSTEMS],
-                [
-                    [
-                        title,
-                        case_name(case),
-                        *(results.varied(each, case, system, name) for system in SYSTEMS),
-                    ]
-                    for each, title in ASSUMPTIONS.items()
-                    for case in results.cases(each)
-                ],
-            ),
+            variation_table(results, name, Figure.with_deviation),
         ]
     words = {
         "above": "adds to F1",
@@ -866,7 +1139,9 @@ def variations(results: Results) -> list[str]:
     return [
         *parts,
         heading(results, "Does the score add to F1 under other assumptions?", 3),
-        "Mean difference in F1, its 95 % interval, and the answer by the same rule as above.",
+        "Mean difference in F1, its 95 % interval, and the answer by the same rule as above. "
+        "The rows marked “present” repeat the main result. About one in twenty such intervals "
+        "misses the true mean by chance, so one row that differs from the others shows little.",
         table(["Assumption", "Value", *pairs], rows),
     ]
 
@@ -877,14 +1152,15 @@ def how_it_was_made(results: Results) -> list[str]:
     )
     return [
         heading(results, "How this file was made"),
-        "`bash app.sh evaluate tables` made this file and the charts from two files, whose SHA-256 "
-        "values are below. They hold every figure of every run. `--check` makes all of it again "
-        f"and compares every byte. The runs were made with {versions}.",
+        "`bash app.sh evaluate tables` made this file, "
+        f"{DETAILS} and the charts from two files, whose SHA-256 values are below. They hold every "
+        "figure of every run. `--check` makes all of it again and compares every byte. The runs "
+        f"were made with {versions}.",
         table(
             ["File", "SHA-256"],
             [[f"`{n}`", f"`{each}`"] for n, each in results.hashes.items()],
         ),
-        "Equal bytes were tried on one computer only. On another one, this file should be the "
+        "Equal bytes were tried on one computer only. On another one, both texts should be the "
         "same. The charts can differ in a few bytes, because processors round differently, "
         "and `--check` then names them. Look at such a chart: its numbers must be those of the "
         "table.",
