@@ -516,7 +516,8 @@ bash app.sh evaluate tables   # tables and charts from these two files
 ```
 
 `test` refuses to run while anything is not committed, and if the choice was made with other code,
-settings or versions. With `--check`, each command works its files out again, compares every byte and
+settings or versions. It works the choice out again on the tuning seeds before it uses its own, and
+stops if the committed file is another. With `--check`, each command works its files out again, compares every byte and
 changes nothing.
 
 ### Check a pack with a phone

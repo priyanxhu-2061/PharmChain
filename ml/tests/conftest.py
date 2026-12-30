@@ -10,7 +10,9 @@ KEPT = {*range(2000, 2100), *range(3000, 3100)}
 
 @pytest.fixture(scope="session", autouse=True)
 def kept_seeds_are_out_of_reach():
-    """For all tests, their fixtures and the processes that they start as copies of themselves."""
+    """For all tests, their fixtures and the processes that are copies of this one, as evaluate.py
+    starts them. A new program (subprocess) is not covered: a test that starts one must see to it
+    itself that it cannot simulate these seeds."""
     real = simulate.run
 
     def run(assumed: simulate.Assumptions, seed: int) -> list[simulate.Simulated]:

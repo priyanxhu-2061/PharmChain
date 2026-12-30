@@ -3,7 +3,8 @@ test seeds. All of it is about simulated packs. Run it as "bash app.sh evaluate 
 
     tune      writes results/detection/tuning.json: every combination of values, and the choice
     test      writes results/detection/test.json, with the present values and with the chosen ones.
-              Only with everything committed, and only with a choice made by the same code
+              Only with everything committed, and only if the tuning seeds still give the
+              committed choice, which is worked out again first
     tables    makes the tables and charts from these two files (tables.py)
     --check   works all of it out again and compares every byte. Changes no file
 
@@ -27,6 +28,7 @@ from importlib.util import find_spec
 from itertools import product
 from multiprocessing import get_context
 from pathlib import Path
+from statistics import median
 
 import measures
 import replay
@@ -59,6 +61,7 @@ SYSTEMS_BY_SEVERITY = ("B", "D", "E")
 SALE_AGE_DAYS = 210
 SALE_AGES = ("up_to_210_days", "above_210_days", "no_recorded_sale")
 COUNTS = ("tp", "fp", "tn", "fn")
+KINDS = ("copied", "honest")
 
 LIBRARIES = ("numpy", "scikit-learn", "scipy")
 
@@ -76,20 +79,28 @@ def main(arguments: Sequence[str]) -> None:
 
 
 def tune(check: bool) -> None:
+    refuse_other_modules()
     seeds = fixed_seeds("tuning")
     if check:
         must_exist(TUNING, "tune")
-    finish(TUNING, as_bytes(tuning(seeds)), check)
+    content = as_bytes(tuning(seeds))
+    refuse_other_modules()  # some are loaded only when they are needed
+    finish(TUNING, content, check)
 
 
 def test(check: bool) -> None:
+    refuse_other_modules()
     seeds = fixed_seeds("test")
     chosen = committed_choice()
     refuse_changes(check)
-    refuse_another_code(json.loads(chosen)["made_with"])
+    refuse_another_code(chosen)
     if check:
         must_exist(TEST, "test")
-    finish(TEST, as_bytes(testing(seeds, chosen)), check)
+    # The last step before the test seeds, because it takes longest.
+    refuse_another_choice(chosen)
+    content = as_bytes(testing(seeds, chosen))
+    refuse_other_modules()
+    finish(TEST, content, check)
 
 
 def tables(check: bool) -> None:
@@ -122,7 +133,33 @@ def is_trial(seeds: Sequence[int]) -> bool:
     return set(seeds) <= set(simulate.seeds("training"))
 
 
-# --- What "test" refuses ---
+# --- What "tune" and "test" refuse ---
+
+
+def refuse_other_modules() -> None:
+    """A file in ml/ or backend/ can take the place of one of Python's own modules, also if git
+    ignores it. And with another PYTHONPATH, the rules could be those of another copy. Neither would
+    show in made_with()."""
+    root = ROOT.resolve()
+    deciding = {root / name for name in deciding_files()}
+    ours = {"app", *(Path(name).stem for name in deciding_files() if name.startswith("ml/"))}
+    for name, file in loaded_modules():
+        inside = any(file.is_relative_to(root / folder) for folder in ("ml", "backend"))
+        installed = inside and ".venv" in file.relative_to(root).parts
+        if (inside and not installed or name.split(".")[0] in ours) and file not in deciding:
+            raise SystemExit(
+                f'The module "{name}" was loaded from {file}. It could change the figures, and '
+                "nothing would show it. Remove or rename the file, or, if it is in another "
+                "copy of the project, start with: bash app.sh evaluate. Nothing was written."
+            )
+
+
+def loaded_modules() -> list[tuple[str, Path]]:
+    files = [(name, getattr(each, "__file__", None)) for name, each in list(sys.modules.items())]
+    return [(name, Path(file).resolve()) for name, file in files if file]
+
+
+# --- What only "test" refuses ---
 
 
 def committed_choice() -> bytes:
@@ -157,11 +194,26 @@ def refuse_changes(check: bool) -> None:
         )
 
 
-def refuse_another_code(made: dict) -> None:
+def refuse_another_code(chosen: bytes) -> None:
+    try:
+        made = json.loads(chosen)["made_with"]
+    except (ValueError, KeyError, TypeError):
+        made = None  # not a file of this program at all
     if different := list(differing(made, made_with())):
         raise SystemExit(
             f"{TUNING} was made with other code, settings or versions: {some(different)}. Bring "
             "those back, or run: bash app.sh evaluate tune, then commit the file."
+        )
+
+
+def refuse_another_choice(chosen: bytes) -> None:
+    """The file may be one from training seeds, or altered by hand. The test seeds are used only
+    once, so nothing is taken on trust."""
+    again = as_bytes(tuning(fixed_seeds("tuning")))
+    if again != chosen:
+        raise SystemExit(
+            f"{TUNING} is not what the tuning seeds give. Different: {parts(chosen, again)}. Run: "
+            "bash app.sh evaluate tune, then commit the file. The test seeds were not used."
         )
 
 
@@ -496,6 +548,58 @@ def in_processes(work, jobs: Sequence, workers: int) -> list:
 
 # --- The test ---
 
+# In test.json, so that it can be read alone. After a dot in a name comes a part: an attack, a rule,
+# copied or honest packs, or a place in the list.
+LEGEND = {
+    "spread": "Over the runs: mean, standard deviation of a sample, smallest and largest. Its "
+    "'runs' is the number of runs that have a value. null: there was nothing to measure, such as "
+    "the precision without any warning.",
+    "each_run": "The value of each run, in the order of the seeds.",
+    "differences": "The first system minus the second, run by run, with the 95 % interval of the "
+    "mean (Student's t). Its 'runs' is the number of runs in which both have a value. "
+    "'tp' are the extra copied packs found and 'fp' the extra false alarms. "
+    "'adds_to_f1' is true only if the whole interval for F1 is above 0. With the chosen values the "
+    "two systems can also differ in the limits of their rules, not only in the score.",
+    "copied": "Packs of which copies are sold.",
+    "honest": "Packs without copies.",
+    "copied_with_a_checked_copy": "Copied packs of which somebody checked at least one copy.",
+    "honest_and_checked": "Honest packs that somebody checked.",
+    "copied_by_attack": "Copied packs by the kind of attack.",
+    "tp": "Copied packs with a warning.",
+    "fp": "Honest packs with a warning.",
+    "tn": "Honest packs without a warning, also those that nobody checked.",
+    "fn": "Copied packs without a warning, also those of which nobody checked a copy.",
+    "precision": "tp / (tp + fp).",
+    "recall": "tp / (tp + fn).",
+    "f1": "2 tp / (2 tp + fp + fn).",
+    "false_alarm_rate": "fp / (fp + tn), over all honest packs.",
+    "recall_by_attack": "Recall over the copied packs of one kind of attack.",
+    "recall_if_a_copy_was_checked": "Recall over copied_with_a_checked_copy.",
+    "false_alarm_rate_if_checked": "False alarm rate over honest_and_checked.",
+    "packs_by_rule": "Packs that this rule warned about: copied, honest, and the copied ones by "
+    "attack. A pack can count for several rules. 0 for a rule that the system does not have.",
+    "only_this_rule": "Packs that this rule warned about and no other rule of the system, by the "
+    "end of the run.",
+    "only_score": "Packs that only the score warned about, by the age of the sale at that moment. "
+    "no_recorded_sale: none was recorded by then. by_luck: those of the copied ones that were "
+    "warned about before any copy was checked. They are in the ages too.",
+    "by_luck": "Copied packs with a warning before any copy was checked, also if none ever was. "
+    "They are in tp too.",
+    "by_luck_by_rule": "The same by the rule that warned so early. A pack can count for several.",
+    "by_luck_by_attack": "The same by the kind of attack.",
+    "days": "Mean time from the first check of a copy to the first warning, or new evidence for an "
+    "open one, from then on. Only over the packs in 'followed'.",
+    "days_median": "The median of the same times.",
+    "checks_of_copies": "Mean number of checks of copies in the same time. The check that led to "
+    "the warning counts, so 1 is the least.",
+    "found_at_the_first_check_of_a_copy": "Packs in 'followed' for which this number is 1.",
+    "followed": "Copied packs with a warning, or new evidence for one, at or after the first check "
+    "of a copy.",
+    "first_in_list": "Of the first 10, 20 and 50 packs in the regulator's list, by severity, score "
+    "and last time: how many are copied, and how many packs there were, if the list is shorter.",
+    "first_in_list_without_score": "The same, ordered by severity and last time only.",
+}
+
 
 @dataclass(frozen=True)
 class Asked:
@@ -561,6 +665,7 @@ def testing(
 
     return {
         "description": description("test", seeds),
+        "legend": LEGEND,
         "made_with": made,
         "tuning_sha256": sha256(tuned),
         "seeds": list(seeds),
@@ -575,7 +680,7 @@ def testing(
         },
         "packs": packs_of(main_runs),
         "results": {
-            "present": results(main_runs, "present", every_run=True),
+            "present": results(main_runs, "present"),
             "chosen": results(main_runs, "chosen"),
         },
         "differences": {
@@ -657,15 +762,10 @@ def figures_of(
     least = (ALL | BY_SEVERITY)[asked.severity]
     warnings = [measures.warned(each, system, asked.values, least) for each in peaks]
     flat = flattened(measures.figures(peaks, warnings))
-    early = [
-        rule
-        for each, warning in zip(peaks, warnings, strict=True)
-        if warning
-        for rule in measures.early_rules(each, warning)
-    ]
-    flat |= {f"by_luck_by_rule.{rule}": early.count(rule) for rule in SEVERITY}
+    flat |= by_rule_and_attack(peaks, warnings)
+    flat |= more_on_delays(peaks, warnings)
     if SCORE in system.rules and asked.severity in ALL:
-        flat |= only_score(packs, warnings)
+        flat |= only_score(packs, peaks, warnings)
     return flat
 
 
@@ -695,16 +795,61 @@ def flattened(figures: measures.Figures) -> Flat:
     return flat
 
 
+def by_rule_and_attack(
+    peaks: Sequence[replay.Peaks], warnings: Sequence[Warning | None]
+) -> dict[str, int]:
+    """Which rule finds which attack, what each rule adds, and whose luck it was."""
+    names = [f"packs_by_rule.{rule}.{attack}" for rule in SEVERITY for attack in measures.ATTACKS]
+    names += [f"only_this_rule.{rule}.{kind}" for rule in SEVERITY for kind in KINDS]
+    names += [f"by_luck_by_rule.{rule}" for rule in SEVERITY]
+    names += [f"by_luck_by_attack.{attack}" for attack in measures.ATTACKS]
+    counted = dict.fromkeys(names, 0)
+    for each, warning in zip(peaks, warnings, strict=True):
+        if not warning:
+            continue
+        if each.copied:
+            for rule in warning.rules:
+                counted[f"packs_by_rule.{rule}.{each.attack}"] += 1
+        if len(warning.rules) == 1:
+            [rule] = warning.rules
+            counted[f"only_this_rule.{rule}.{kind_of(each)}"] += 1
+        early = measures.early_rules(each, warning)
+        for rule in early:
+            counted[f"by_luck_by_rule.{rule}"] += 1
+        if early:
+            counted[f"by_luck_by_attack.{each.attack}"] += 1
+    return counted
+
+
+def more_on_delays(peaks: Sequence[replay.Peaks], warnings: Sequence[Warning | None]) -> Flat:
+    """Beside the means of measures.py, because a few long delays can move a mean far."""
+    both = zip(peaks, warnings, strict=True)
+    delays = [each for one, warning in both if warning and (each := measures.delay(one, warning))]
+    return {
+        "days_median": median(days for days, _ in delays) if delays else None,
+        "found_at_the_first_check_of_a_copy": sum(checks == 1 for _, checks in delays),
+    }
+
+
 def only_score(
-    packs: Sequence[simulate.Simulated], warnings: Sequence[Warning | None]
+    packs: Sequence[simulate.Simulated],
+    peaks: Sequence[replay.Peaks],
+    warnings: Sequence[Warning | None],
 ) -> dict[str, int]:
     """Packs that no rule warned about, by the age of the sale at the first warning."""
-    counted = {(kind, age): 0 for kind in ("copied", "honest") for age in SALE_AGES}
-    for each, warning in zip(packs, warnings, strict=True):
+    names = {"copied": (*SALE_AGES, "by_luck"), "honest": SALE_AGES}
+    counted = {f"only_score.{kind}.{name}": 0 for kind in KINDS for name in names[kind]}
+    for pack, each, warning in zip(packs, peaks, warnings, strict=True):
         if warning and set(warning.rules) == {SCORE}:
-            kind = "copied" if each.copied else "honest"
-            counted[kind, sale_age(each.pack.sale_at, warning.at)] += 1
-    return {f"only_score.{kind}.{age}": number for (kind, age), number in counted.items()}
+            age = sale_age(pack.pack.sale_at, warning.at)
+            counted[f"only_score.{kind_of(each)}.{age}"] += 1
+            if measures.early_rules(each, warning):
+                counted["only_score.copied.by_luck"] += 1
+    return counted
+
+
+def kind_of(peaks: replay.Peaks) -> str:
+    return "copied" if peaks.copied else "honest"
 
 
 def sale_age(sale_at: datetime | None, at: datetime) -> str:
@@ -722,25 +867,24 @@ def packs_of(runs: Sequence[Run]) -> dict:
     return together([run.packs for run in runs])
 
 
-def results(runs: Sequence[Run], kind: str, every_run: bool = False) -> dict:
+def results(runs: Sequence[Run], kind: str) -> dict:
     """For each system, and for each choice of severities."""
     collected: dict[str, dict] = {}
     for key in runs[0].figures:
         of_kind, name, severity = key
         if of_kind == kind:
             of_system = collected.setdefault(name, {})
-            of_system[severity] = together(
-                [run.figures[key] for run in runs], None if every_run else COUNTS
-            )
+            of_system[severity] = together([run.figures[key] for run in runs])
     return collected
 
 
-def together(runs: Sequence[Flat], kept: Sequence[str] | None = None) -> dict:
-    """The spread of every figure, and the numbers of each run in the order of the seeds: all of
-    them, or the `kept` ones. Precision, recall, F1 and false alarm rate follow from the counts."""
+def together(runs: Sequence[Flat]) -> dict:
+    """The spread of every figure, and its value in each run, in the order of the seeds. All of them
+    are kept, because the test seeds are used only once."""
+    each_run = {name: [run[name] for run in runs] for name in runs[0]}
     return {
-        "spread": {name: asdict(measures.spread([run[name] for run in runs])) for name in runs[0]},
-        "runs": {name: [run[name] for run in runs] for name in kept or runs[0]},
+        "spread": {name: asdict(measures.spread(values)) for name, values in each_run.items()},
+        "each_run": each_run,
     }
 
 
