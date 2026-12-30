@@ -2,12 +2,13 @@
 "bash app.sh evaluate tables [--check]". Nothing is simulated here, and nothing is worked out but
 means and the like, which a reader could work out again from these two files.
 
-No sentence may assume how the results are. Where a text depends on them, the code chooses it.
+No sentence may assume how the results are. Where a text depends on them, the code chooses it. The
+only exception is what_was_seen, which was written for the results and stops if they no longer fit.
 """
 
 import json
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from math import floor, log10
 
 import charts
@@ -213,8 +214,8 @@ class Results:
         part = self.test["results"][kind][system][severity]
         return figure(part, name, f"{label(name)} of {system}")
 
-    def each_run(self, system: str, name: str) -> list[float]:
-        return self.test["results"]["present"][system]["all"]["each_run"][name]
+    def each_run(self, system: str, name: str, severity: str = "all") -> list[float]:
+        return self.test["results"]["present"][system][severity]["each_run"][name]
 
     def packs(self, name: str) -> Figure:
         return figure(self.test["packs"], name, label(name))
@@ -416,6 +417,7 @@ def image(chart: Chart) -> str:
 def page(results: Results) -> list[str]:
     parts = [
         introduction,
+        what_was_seen,
         main_results,
         by_attack,
         checked_only,
@@ -538,6 +540,257 @@ def introduction(results: Results) -> list[str]:
         "(R2). Each of these can set off the rules named with it although nothing was copied. "
         "These shares, too, are the project's own guess, and the real ones may be higher or lower.",
     ]
+
+
+# --- What was seen ---
+
+
+def what_was_seen(results: Results) -> list[str]:
+    """Written for the results on the test seeds, when they were known. So a trial has none of it.
+    The figures come from the data, but the words are fixed: each sentence first makes sure that
+    the data still say so. "More" and "higher" mean that the whole 95 % interval of the mean
+    difference is on that side of 0."""
+    if trial(results):
+        return []
+    sentences = (
+        rules_with_codes,
+        rules_with_codes_and_score,
+        severity_with_the_best_balance,
+        effect_of_the_score,
+        age_of_the_sale,
+        start_of_the_list,
+        warnings_by_luck,
+        assumptions_and_rules,
+        assumptions_and_score,
+        copied_packs_not_found,
+    )
+    return [
+        heading(results, "What was seen, written after the results were known"),
+        "These sentences were written after the results were known, for the present values and "
+        "the simulated packs only. Each figure is a mean over the runs.",
+        "\n".join(
+            f"{number}. {sentence(results, Fits(number))}"
+            for number, sentence in enumerate(sentences, 1)
+        ),
+    ]
+
+
+@dataclass(frozen=True)
+class Fits:
+    """Stops the program if the data do not support the sentence with this number."""
+
+    sentence: int
+
+    def __call__(self, *so: bool) -> None:
+        if not all(so):
+            raise SystemExit(
+                f"{evaluate.TEST} no longer supports sentence {self.sentence} of “What was seen”. "
+                "Write it again for these results (what_was_seen in ml/tables.py). Nothing was "
+                "changed."
+            )
+
+
+def compared(first: Sequence[float | None], second: Sequence[float | None]) -> str:
+    """The side of 0 on which the first minus the second is, run by run."""
+    return side(asdict(measures.difference(first, second)))
+
+
+def more_found_but_lower_f1(results: Results, fits: Fits, first: str, second: str) -> None:
+    def where(name: str) -> str:
+        return compared(results.each_run(first, name), results.each_run(second, name))
+
+    fits(where("tp") == "above", where("fp") == "above", where("f1") == "below")
+    # "Many more".
+    fits(results.figure(first, "fp").mean >= 10 * results.figure(second, "fp").mean)
+
+
+def mean_of(results: Results, system: str, name: str, severity: str = "all") -> str:
+    return results.figure(system, name, severity=severity).text()
+
+
+def rules_with_codes(results: Results, fits: Fits) -> str:
+    more_found_but_lower_f1(results, fits, "D", "B")
+    d, b = ([mean_of(results, each, name) for name in ("tp", "fp", "f1")] for each in "DB")
+    return (
+        f"D found more copied packs in a run than B ({d[0]} against {b[0]}, of "
+        f"{results.packs('copied').text()}), but it also warned about many more honest packs "
+        f"({d[1]} against {b[1]}), and its F1 was lower ({d[2]} against {b[2]})."
+    )
+
+
+def rules_with_codes_and_score(results: Results, fits: Fits) -> str:
+    more_found_but_lower_f1(results, fits, "E", "C")
+    e, c = ([mean_of(results, each, name) for name in ("tp", "fp", "f1")] for each in "EC")
+    return (
+        f"The same was seen for E, the application as it is, against C: {e[0]} against {c[0]} "
+        f"copied packs, {e[1]} against {c[1]} honest packs, and an F1 of {e[2]} against {c[2]}."
+    )
+
+
+def severity_with_the_best_balance(results: Results, fits: Fits) -> str:
+    middle = "medium_or_above"
+    f1 = results.each_run("D", "f1", middle)
+    fits(
+        *(
+            results.each_run("D", name, severity) == results.each_run("E", name, severity)
+            for name in ("tp", "fp", "f1")
+            for severity in (middle, "high")
+        ),
+        *(
+            compared(f1, results.each_run(system, "f1", severity)) == "above"
+            for system, severity in (("D", "all"), ("E", "all"), ("D", "high"))
+        ),
+        compared(f1, results.each_run("B", "f1")) == "below",
+    )
+    tp, fp, best = (mean_of(results, "D", name, middle) for name in ("tp", "fp", "f1"))
+    return (
+        "D and E had their best balance, the highest F1, if only warnings of severity Medium or "
+        f"High count: both then found {tp} copied packs, warned about {fp} honest packs and had an "
+        f"F1 of {best}, against {mean_of(results, 'D', 'f1')} (D) and "
+        f"{mean_of(results, 'E', 'f1')} (E) with all warnings and "
+        f"{mean_of(results, 'D', 'f1', 'high')} with High alone, but still below the "
+        f"{mean_of(results, 'B', 'f1')} of B."
+    )
+
+
+def effect_of_the_score(results: Results, fits: Fits) -> str:
+    pairs = results.test["differences"]["present"]
+    fits([(each["first"], each["second"]) for each in pairs] == [("E", "D"), ("C", "B")])
+    for each in pairs:
+        fits(
+            checked_side(each) == "below",
+            *(side(each["figures"][name]) == "above" for name in ("tp", "fp")),
+        )
+    d, e, b, c = (mean_of(results, each, "f1") for each in "DEBC")
+    found, alarms = (
+        [number(each["figures"][name]["mean"], 1) for each in pairs] for name in ("tp", "fp")
+    )
+    return (
+        f"The score lowered F1, from {d} in D to {e} in E and from {b} in B to {c} in C, because "
+        f"the {found[0]} and {found[1]} more copied packs that it found in a run came with "
+        f"{alarms[0]} and {alarms[1]} more honest packs with a warning."
+    )
+
+
+def age_of_the_sale(results: Results, fits: Fits) -> str:
+    recent, old, unknown = evaluate.SALE_AGES
+
+    def none(system: str, age: str) -> bool:
+        return not any(
+            any(results.each_run(system, f"only_score.{kind}.{age}")) for kind in evaluate.KINDS
+        )
+
+    def means(system: str, age: str) -> list[str]:
+        figures = [results.figure(system, f"only_score.{kind}.{age}") for kind in evaluate.KINDS]
+        fits(all(each.mean for each in figures))
+        return [each.text() for each in figures]
+
+    fits(none("E", old), none("C", old), none("C", recent))
+    e, unsold, c = means("E", recent), means("E", unknown), means("C", unknown)
+    return (
+        "In no run did the score alone warn about a pack more than "
+        f"{evaluate.SALE_AGE_DAYS} days after its sale, so the late checks that favour the score "
+        f"added no pack to those that the rules found: in E, it alone warned about {e[0]} copied "
+        f"and {e[1]} honest packs up to that age and about {unsold[0]} and {unsold[1]} without a "
+        f"recorded sale, and in C only about packs without a recorded sale ({c[0]} and {c[1]})."
+    )
+
+
+def start_of_the_list(results: Results, fits: Fits) -> str:
+    place = measures.FIRST_PACKS[0]
+    ordered, plainly = "first_in_list", "first_in_list_without_score"
+    fits(
+        *(
+            set(results.each_run("E", f"{each}.{place}.packs")) == {place}
+            for each in (ordered, plainly)
+        ),
+        compared(*(results.each_run("E", f"{each}.{place}.copied") for each in (ordered, plainly)))
+        == "below",
+    )
+    return (
+        f"The score also put fewer copied packs at the top of the regulator's list: of the first "
+        f"{place} packs of E, {mean_of(results, 'E', f'{ordered}.{place}.copied')} were copied "
+        f"with the score in the order and {mean_of(results, 'E', f'{plainly}.{place}.copied')} "
+        "without it."
+    )
+
+
+def warnings_by_luck(results: Results, fits: Fits) -> str:
+    fits(
+        *(
+            compared(results.each_run(first, "by_luck"), results.each_run(second, "by_luck"))
+            == "above"
+            for first, second in ("DB", "EC")
+        )
+    )
+    by_luck = {each: mean_of(results, each, "by_luck") for each in "BCDE"}
+    return (
+        f"More warnings were right by luck in D ({by_luck['D']} of {mean_of(results, 'D', 'tp')} "
+        f"copied packs with a warning) and E ({by_luck['E']} of {mean_of(results, 'E', 'tp')}) "
+        f"than in B ({by_luck['B']}) and C ({by_luck['C']})."
+    )
+
+
+FEW_BUYERS, MANY_COPIES = ("buyers_who_check", 0.1), ("copied_packs", 0.1)
+
+
+def changed_cases(results: Results, fits: Fits) -> dict[tuple[str, float], dict]:
+    """The six that are not the present one."""
+    cases = {(each["assumption"], each["value"]): each for each in results.test["variations"]}
+    fits(len(cases) == 6, FEW_BUYERS in cases, MANY_COPIES in cases)
+    return cases
+
+
+def assumptions_and_rules(results: Results, fits: Fits) -> str:
+    cases = changed_cases(results, fits)
+    for first, second in ("DB", "EC"):
+        for name, case in cases.items():
+            f1 = (case["results"][each]["all"]["each_run"]["f1"] for each in (first, second))
+            fits(compared(*f1) == {FEW_BUYERS: "above", MANY_COPIES: "around"}.get(name, "below"))
+
+    def both(name: tuple[str, float]) -> str:
+        d, b = (results.varied(name[0], cases[name], each, "f1").text() for each in "DB")
+        return f"{d} against {b}"
+
+    return (
+        "Whether D or B had the higher F1 depends on the assumptions, and in the same way for E "
+        f"and C: when {percent(FEW_BUYERS[1])} of the buyers check, it was D ({both(FEW_BUYERS)}), "
+        f"when {percent(MANY_COPIES[1])} of the packs are copied, no difference is shown "
+        f"({both(MANY_COPIES)}), and in the other four changed cases it was B."
+    )
+
+
+def assumptions_and_score(results: Results, fits: Fits) -> str:
+    for name, case in changed_cases(results, fits).items():
+        expected = "around" if name == FEW_BUYERS else "below"
+        fits(*(checked_side(each) == expected for each in case["differences"]))
+    return (
+        "The score raised F1 in none of the six changed cases: in five of them it lowered F1 both "
+        f"in E against D and in C against B, and when {percent(FEW_BUYERS[1])} of the buyers "
+        "check, no effect on F1 is shown."
+    )
+
+
+def copied_packs_not_found(results: Results, fits: Fits) -> str:
+    checked = results.test["packs"]["each_run"]["copied_with_a_checked_copy"]
+
+    def parts(system: str) -> tuple[str, str, str]:
+        """All that have no warning, those of which nobody checked a copy, and the others."""
+        found = results.each_run(system, "recall_if_a_copy_was_checked")
+        missed = [round(n * (1 - (share or 0))) for n, share in zip(checked, found, strict=True)]
+        others = [
+            every - one for every, one in zip(results.each_run(system, "fn"), missed, strict=True)
+        ]
+        fits(min(others) >= 0, any(others), any(missed))
+        means = (measures.spread(each).mean for each in (others, missed))
+        return mean_of(results, system, "fn"), *(number(each, 1) for each in means)
+
+    e, b = parts("E"), parts("B")
+    return (
+        f"E did not find {e[0]} copied packs in a run: nobody had checked a copy of {e[1]} of "
+        f"them, and a copy of the other {e[2]} was checked but neither a rule nor the score "
+        f"warned; B did not find {b[0]}, which were {b[1]} and {b[2]} in the same order."
+    )
 
 
 def main_table(results: Results, show: Show) -> str:

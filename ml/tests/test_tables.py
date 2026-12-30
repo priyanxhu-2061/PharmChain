@@ -29,6 +29,19 @@ def files(trial_files):
     return [json.loads(each) for each in trial_files]
 
 
+@pytest.fixture(scope="session")
+def stored():
+    """Both files of the results as they are. Their seeds are used up: nothing is chosen or
+    simulated here any more."""
+    return [(evaluate.ROOT / name).read_bytes() for name in (evaluate.TUNING, evaluate.TEST)]
+
+
+@pytest.fixture
+def results(stored):
+    """The contents of the results, to be changed by a test."""
+    return [json.loads(each) for each in stored]
+
+
 def as_files(tuned, tested):
     """With the hash that belongs to the choice."""
     tuned = evaluate.as_bytes(tuned)
@@ -89,9 +102,8 @@ def test_every_heading_of_a_trial_says_so(trial_files):
         )
 
 
-def test_the_headings_of_the_test_seeds_name_them_and_are_no_trial(files):
-    tuned, tested = files
-    tested["seeds"] = list(range(3000, 3030))  # only the names of the seeds: nothing is simulated
+def test_the_headings_of_the_test_seeds_name_them_and_are_no_trial(results):
+    tuned, tested = results
     text = text_of(tuned, tested)
     assert "trial" not in text.lower()
     titles = list(sections(text))
@@ -959,3 +971,256 @@ def test_details_of_the_packs_in_a_run(files):
 def test_a_share_that_the_file_has_as_a_whole_number_keeps_its_digits():
     figure = tables.Figure("recall of A", 0.0, 0.0, 0, 1, 2, 2, 3)
     assert figure.between() == "0.000 to 1.000"
+
+
+# --- What was seen: written for these results ---
+
+
+SEEN = "What was seen, written after the results were known"
+
+
+def seen(tuned, tested):
+    note, *sentences = section(text_of(tuned, tested), SEEN).strip().split("\n")
+    return note, [each for each in sentences if each]
+
+
+def test_what_was_seen_stands_before_the_tables_and_says_when_it_was_written(results):
+    titles = [title.split(" (")[0] for title in sections(text_of(*results))]
+    assert titles[2:5] == [
+        "What this does not show",
+        SEEN,
+        "Main results, with the present values",
+    ]
+    note, sentences = seen(*results)
+    assert "after the results were known" in note
+    assert [each.split(". ")[0] for each in sentences] == [str(n) for n in range(1, 11)]
+    for each in sentences:
+        assert len(re.findall(r"[.!?](?:\s|$)", each.split(". ", 1)[1])) == 1
+
+
+def test_a_trial_has_no_such_sentences(files):
+    assert SEEN not in text_of(*files)
+
+
+def test_every_figure_of_what_was_seen_is_that_of_the_runs(results):
+    """Worked out here from the single runs, in the order in which they stand in the text."""
+    tested = results[1]
+    present = tested["results"]["present"]
+
+    def mean(system, name, severity="all"):
+        part = present[system][severity]["each_run"][name]
+        return tables.number(fmean(part), 3 if name == "f1" else 1)
+
+    def case(assumption, value, system):
+        [found] = [
+            each["results"][system]["all"]["each_run"]["f1"]
+            for each in tested["variations"]
+            if (each["assumption"], each["value"]) == (assumption, value)
+        ]
+        return tables.number(fmean(found), 3)
+
+    def difference(first, second, name):
+        pair = zip(
+            *(present[each]["all"]["each_run"][name] for each in (first, second)), strict=True
+        )
+        return tables.number(abs(fmean(one - other for one, other in pair)), 1)
+
+    def not_found(system):
+        """All, those of which nobody checked a copy, and the others."""
+        packs = tested["packs"]["each_run"]
+        each_run = present[system]["all"]["each_run"]
+        checked = packs["copied_with_a_checked_copy"]
+        shares = each_run["recall_if_a_copy_was_checked"]
+        missed = [round(n * (1 - share)) for n, share in zip(checked, shares, strict=True)]
+        others = [all_ - one for all_, one in zip(each_run["fn"], missed, strict=True)]
+        return [tables.number(fmean(each), 1) for each in (each_run["fn"], others, missed)]
+
+    def pair(first, second):
+        return [mean(each, name) for name in ("tp", "fp", "f1") for each in (first, second)]
+
+    copied = tables.number(fmean(tested["packs"]["each_run"]["copied"]), 1)
+    main = pair("D", "B")
+    middle = "medium_or_above"
+    ages = [f"only_score.{kind}.up_to_210_days" for kind in ("copied", "honest")]
+    unsold = [f"only_score.{kind}.no_recorded_sale" for kind in ("copied", "honest")]
+    luck = [mean("D", "by_luck"), mean("D", "tp"), mean("E", "by_luck"), mean("E", "tp")]
+    expected = [
+        [*main[:2], copied, *main[2:]],
+        pair("E", "C"),
+        [
+            *(mean("D", name, middle) for name in ("tp", "fp", "f1")),
+            *(mean("D", "f1"), mean("E", "f1"), mean("D", "f1", "high"), mean("B", "f1")),
+        ],
+        [
+            *(mean(each, "f1") for each in "DEBC"),
+            *(difference(*each, name) for name in ("tp", "fp") for each in ("ED", "CB")),
+        ],
+        [
+            "210",
+            *(mean("E", name) for name in (*ages, *unsold)),
+            *(mean("C", name) for name in unsold),
+        ],
+        [
+            "10",
+            mean("E", "first_in_list.10.copied"),
+            mean("E", "first_in_list_without_score.10.copied"),
+        ],
+        [*luck, mean("B", "by_luck"), mean("C", "by_luck")],
+        [
+            *("10", case("buyers_who_check", 0.1, "D"), case("buyers_who_check", 0.1, "B")),
+            *("10", case("copied_packs", 0.1, "D"), case("copied_packs", 0.1, "B")),
+        ],
+        ["10"],
+        [*not_found("E"), not_found("B")[0], *not_found("B")[1:]],
+    ]
+    for sentence, numbers in zip(seen(*results)[1], expected, strict=True):
+        text = sentence.split(". ", 1)[1].replace("F1", "")
+        assert re.findall(r"\d+(?:\.\d+)?", text) == numbers, sentence
+
+
+def times(part, name, factor):
+    put(part, name, [each * factor for each in part["each_run"][name]])
+
+
+def like(part, name, other, other_name=None):
+    put(part, name, list(other["each_run"][other_name or name]))
+
+
+def in_case(tested, assumption, value, change):
+    [case] = [
+        each
+        for each in tested["variations"]
+        if (each["assumption"], each["value"]) == (assumption, value)
+    ]
+    change({name: each["all"] for name, each in case["results"].items()}, case["differences"])
+
+
+def lowers_no_more(_, differences):
+    differences[0]["figures"]["f1"] |= {"low": -0.01, "high": 0.01}
+
+
+CHANGES = {
+    "D found no more than B": (1, lambda t, p: like(p["D"], "tp", p["B"])),
+    "D warned about few honest packs": (1, lambda t, p: like(p["D"], "fp", p["B"])),
+    "D not ten times as many": (1, lambda t, p: put(p["D"], "fp", [5, 6] * 15)),
+    "D as good as B": (1, lambda t, p: like(p["D"], "f1", p["B"])),
+    "E found no more than C": (2, lambda t, p: like(p["E"], "tp", p["C"])),
+    "E not ten times as many": (2, lambda t, p: put(p["C"], "fp", [30, 31] * 15)),
+    "E as good as C": (2, lambda t, p: like(p["C"], "f1", p["E"])),
+    "E is not D without the score": (
+        3,
+        lambda t, p: times(t["results"]["present"]["E"]["medium_or_above"], "tp", 2),
+    ),
+    "High alone is as good": (
+        3,
+        lambda t, p: [
+            like(each["high"], "f1", each["medium_or_above"])
+            for each in (t["results"]["present"]["D"], t["results"]["present"]["E"])
+        ],
+    ),
+    "Medium or High is no better than all": (
+        3,
+        lambda t, p: [
+            like(each["medium_or_above"], "f1", p["D"])
+            for each in (t["results"]["present"]["D"], t["results"]["present"]["E"])
+        ],
+    ),
+    "Medium or High is better than B": (
+        3,
+        lambda t, p: [
+            times(each["medium_or_above"], "f1", 1.1)
+            for each in (t["results"]["present"]["D"], t["results"]["present"]["E"])
+        ],
+    ),
+    "the score does not lower F1": (4, lambda t, p: f1_interval(t, -0.01, 0.01)),
+    "the score adds to F1 of B": (4, lambda t, p: f1_interval(t, 0.01, 0.02, pair=1)),
+    "the score found no more copies": (
+        4,
+        lambda t, p: t["differences"]["present"][0]["figures"]["tp"].update(low=-0.1),
+    ),
+    "the score brought no false alarms": (
+        4,
+        lambda t, p: t["differences"]["present"][1]["figures"]["fp"].update(low=-0.1),
+    ),
+    "a late copy": (
+        5,
+        lambda t, p: put(p["E"], "only_score.copied.above_210_days", [0] * 29 + [1]),
+    ),
+    "a late honest pack": (
+        5,
+        lambda t, p: put(p["C"], "only_score.honest.above_210_days", [0] * 29 + [1]),
+    ),
+    "C saw a sale": (
+        5,
+        lambda t, p: put(p["C"], "only_score.copied.up_to_210_days", [0] * 29 + [1]),
+    ),
+    "no worse list": (
+        6,
+        lambda t, p: like(
+            p["E"], "first_in_list.10.copied", p["E"], "first_in_list_without_score.10.copied"
+        ),
+    ),
+    "a short list": (6, lambda t, p: put(p["E"], "first_in_list.10.packs", [10] * 29 + [9])),
+    "D had no more luck": (7, lambda t, p: like(p["D"], "by_luck", p["B"])),
+    "E had no more luck": (7, lambda t, p: like(p["E"], "by_luck", p["C"])),
+    "D not better with few buyers": (
+        8,
+        lambda t, p: in_case(t, "buyers_who_check", 0.1, lambda s, _: like(s["D"], "f1", s["B"])),
+    ),
+    "E better with many copies": (
+        8,
+        lambda t, p: in_case(t, "copied_packs", 0.1, lambda s, _: times(s["E"], "f1", 1.2)),
+    ),
+    "B not better in another case": (
+        8,
+        lambda t, p: in_case(t, "LABEL_ONLY", 0.8, lambda s, _: like(s["D"], "f1", s["B"])),
+    ),
+    "the score lowers F1 in fewer cases": (
+        9,
+        lambda t, p: in_case(t, "LABEL_ONLY", 0.8, lowers_no_more),
+    ),
+    "the score lowers neither F1 in a case": (
+        9,
+        lambda t, p: in_case(
+            t, "LABEL_ONLY", 0.8, lambda _, pairs: [lowers_no_more(_, [pair]) for pair in pairs]
+        ),
+    ),
+    "a case less": (8, lambda t, p: t["variations"].pop()),
+    "all missed packs were checked": (
+        10,
+        lambda t, p: like(p["E"], "recall_if_a_copy_was_checked", p["B"]),
+    ),
+    "none of the missed packs was checked": (
+        10,
+        lambda t, p: put(p["B"], "recall_if_a_copy_was_checked", [1.0] * 30),
+    ),
+}
+
+
+@pytest.mark.parametrize("change", CHANGES)
+def test_it_stops_if_a_sentence_no_longer_fits(results, change):
+    tuned, tested = results
+    number, change = CHANGES[change]
+    change(tested, {name: each["all"] for name, each in tested["results"]["present"].items()})
+    with pytest.raises(SystemExit, match=f"sentence {number} of “What was seen”") as refused:
+        text_of(tuned, tested)
+    assert "Nothing was changed" in str(refused.value)
+
+
+def test_files_that_no_longer_fit_a_sentence_are_not_written(folder, results):
+    tuned, tested = results
+    f1_interval(tested, 0.01, 0.02)
+    for name, content in zip(("tuning.json", "test.json"), as_files(tuned, tested), strict=True):
+        (folder / name).write_bytes(content)
+    before = contents(folder)
+    with pytest.raises(SystemExit, match="sentence 4"):
+        evaluate.main(["tables"])
+    assert contents(folder) == before
+
+
+def test_the_stored_tables_belong_to_the_stored_results(stored):
+    """The charts are compared by "evaluate tables --check" only: they take long."""
+    results = Results(*stored)
+    for name, content in ((tables.TABLES, tables.page), (tables.DETAILS, tables.details)):
+        text = "\n\n".join(content(results)) + "\n"
+        assert (evaluate.ROOT / evaluate.FOLDER / name).read_text() == text
