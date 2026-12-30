@@ -560,6 +560,10 @@ LEGEND = {
     "'tp' are the extra copied packs found and 'fp' the extra false alarms. "
     "'adds_to_f1' is true only if the whole interval for F1 is above 0. With the chosen values the "
     "two systems can also differ in the limits of their rules, not only in the score.",
+    "all": "Warnings of every severity count.",
+    "medium_or_above": "Only warnings by rules of severity Medium or High count, as if the system "
+    "had no other rules. The score is Low, so it does not count.",
+    "high": "The same with only the rules of severity High.",
     "copied": "Packs of which copies are sold.",
     "honest": "Packs without copies.",
     "copied_with_a_checked_copy": "Copied packs of which somebody checked at least one copy.",
@@ -577,9 +581,11 @@ LEGEND = {
     "recall_if_a_copy_was_checked": "Recall over copied_with_a_checked_copy.",
     "false_alarm_rate_if_checked": "False alarm rate over honest_and_checked.",
     "packs_by_rule": "Packs that this rule warned about: copied, honest, and the copied ones by "
-    "attack. A pack can count for several rules. 0 for a rule that the system does not have.",
-    "only_this_rule": "Packs that this rule warned about and no other rule of the system, by the "
-    "end of the run.",
+    "attack. A pack can count for several rules. 0 for a rule that the system does not have "
+    "or that does not count here (see medium_or_above and high).",
+    "only_this_rule": "Packs that this rule warned about and no other rule that counts here, by "
+    "the end of the run. Under medium_or_above and high, a rule of a lower severity can have "
+    "warned about them too.",
     "only_score": "Packs that only the score warned about, by the age of the sale at that moment. "
     "no_recorded_sale: none was recorded by then. by_luck: those of the copied ones that were "
     "warned about before any copy was checked. They are in the ages too.",
@@ -592,7 +598,8 @@ LEGEND = {
     "days_median": "The median of the same times.",
     "checks_of_copies": "Mean number of checks of copies in the same time. The check that led to "
     "the warning counts, so 1 is the least.",
-    "found_at_the_first_check_of_a_copy": "Packs in 'followed' for which this number is 1.",
+    "found_at_the_first_check_of_a_copy": "Packs in 'followed' for which this number is 1, also "
+    "if there was a warning before and only its evidence was new then.",
     "followed": "Copied packs with a warning, or new evidence for one, at or after the first check "
     "of a copy.",
     "first_in_list": "Of the first 10, 20 and 50 packs in the regulator's list, by severity, score "
@@ -822,7 +829,8 @@ def by_rule_and_attack(
 
 
 def more_on_delays(peaks: Sequence[replay.Peaks], warnings: Sequence[Warning | None]) -> Flat:
-    """Beside the means of measures.py, because a few long delays can move a mean far."""
+    """Beside the means of measures.py, because a few long delays can move a mean far.
+    "Found" includes packs that had a warning before and only got new evidence then."""
     both = zip(peaks, warnings, strict=True)
     delays = [each for one, warning in both if warning and (each := measures.delay(one, warning))]
     return {

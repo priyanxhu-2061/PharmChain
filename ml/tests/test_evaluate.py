@@ -368,7 +368,8 @@ def test_every_name_is_explained(tested):
     names = {name.split(".")[0] for part in lists_of(tested) for name in part["spread"]}
     legend = tested["legend"]
     assert list(tested)[1] == "legend"
-    assert set(legend) == names | {"spread", "each_run", "differences"}
+    parts = {*evaluate.ALL, *evaluate.BY_SEVERITY}
+    assert set(legend) == names | parts | {"spread", "each_run", "differences"}
     assert all(text.endswith(".") for text in legend.values())
     assert "runs" in legend["spread"]
 
