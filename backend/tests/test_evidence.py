@@ -466,6 +466,8 @@ class Machine:
     changed = ""
     # What the container of the pharmacy says of its files. The others hold those of this folder.
     pharmacy = "the files"
+    # As sha256sum prints the files in the container of the API.
+    api = "\n".join(f"{value}  {name}" for name, value in evidence.api_files_here().items())
 
     def __init__(self) -> None:
         self.asked = 0
@@ -487,7 +489,12 @@ class Machine:
         names = re.findall(r"SELECT '([^']+)'", statement)
         return "\n".join(f"{name}|{self.asked}" for name in names)
 
+    def container(self, service):
+        return f"id-of-{service}"
+
     def say(self, *arguments):
+        if arguments[:2] == ("docker", "exec") and "id-of-api" in arguments:
+            return self.api
         if "-e" in arguments and "node" in arguments:
             return self.pharmacy if "pharmacy-medishield" in arguments else "the files"
         if arguments[:3] == ("docker", "inspect", "-f"):
@@ -592,6 +599,71 @@ def test_with_another_contract_than_this_folder_has_nothing_runs(command, capsys
     assert "The contract of pharmacy" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("change", ["other", "missing", "more"])
+def test_with_another_api_than_this_folder_has_nothing_is_even_asked(
+    command, monkeypatch, capsys, change
+):
+    machine = Machine()
+    first, rest = machine.api.split("\n", 1)
+    machine.api = {
+        "other": f"{'0' * 64}  {first.split()[1]}\n{rest}",
+        "missing": rest,
+        "more": f"{machine.api}\n{'0' * 64}  app/old.py",
+    }[change]
+    asked = []
+    monkeypatch.setattr(evidence, "confirm", asked.append)
+    assert command(machine=machine) == (1, None)
+    said = capsys.readouterr().err
+    assert asked == [] and "The API runs other code" in said and "bash app.sh up" in said
+
+
+def test_the_files_of_the_api_are_all_that_the_image_takes_from_the_two_folders():
+    here = evidence.api_files_here()
+    assert {"app/main.py", "app/detection/model.json", "alembic/env.py"} <= set(here)
+    assert not [name for name in here if "__pycache__" in name]
+    # The image copies these folders. Another one would have to be compared too.
+    copied = re.findall(r"^COPY (?!--from)(.+)$", (ROOT / "backend/Dockerfile").read_text(), re.M)
+    assert copied == ["pyproject.toml uv.lock ./", "alembic.ini ./", "alembic alembic", "app app"]
+
+
+def test_the_tables_say_what_of_the_running_system_was_compared(command):
+    command()
+    page = (command.folder / tables.TABLES).read_text()
+    assert f"| API | {len(evidence.api_files_here())} files of backend/app" in page
+    assert "| Web server and gateways | not compared" in page
+    assert "| API | not compared" in tables.page(linked(ONE), stored({ONE: "passed"}))
+
+
+def test_an_audit_that_was_not_done_or_found_something_is_said_at_the_end_and_at_the_top(
+    command, monkeypatch, capsys
+):
+    audit = {"what": "gateway", "tool": "npm audit 10", "date": "D", "packages": 5, "found": [],
+             "not_done": None}  # fmt: skip
+    found = [{"package": "left-pad", "what": "high"}]
+    monkeypatch.setattr(evidence, "audits", lambda: [
+        audit,
+        audit | {"what": "pages", "packages": None, "not_done": "no answer"},
+        audit | {"what": "contract", "found": found},
+    ])  # fmt: skip
+    # The tests passed, so it is no error.
+    assert command()[0] == 0
+    said = capsys.readouterr().out
+    top = (command.folder / tables.TABLES).read_text().partition("## Requirements")[0]
+    for text in (said, top):
+        assert "pages (npm audit 10): not done: no answer" in text
+        assert "contract (npm audit 10): left-pad (high)" in text
+        assert "gateway" not in text.partition("audits")[2]
+    # Also when only the tables are made or compared.
+    assert evidence.main(["--tables", "--check"], folder=command.folder) == 0
+    assert "pages (npm audit 10): not done" in capsys.readouterr().out
+
+
+def test_audits_without_a_finding_are_not_in_the_way(command, capsys):
+    assert command()[0] == 0
+    assert "audits" not in capsys.readouterr().out
+    assert "audits" not in (command.folder / tables.TABLES).read_text().partition("##")[0]
+
+
 def test_the_tables_say_which_contract_ran(command):
     assert command()[1]["contract"] == "medishield-chaincode:0123"
     assert (
@@ -632,6 +704,12 @@ def test_the_command_line_asks_for_no_password_when_nothing_will_run(arguments, 
     )  # fmt: skip
     assert done.returncode == code and said in done.stdout + done.stderr
     assert "PASSWORD" not in done.stderr
+
+
+def test_without_docker_the_first_message_says_so(without_docker):
+    done, asked = without_docker("evidence")
+    assert asked and done.returncode == 1
+    assert "Docker is not reachable" in done.stderr and "network.sh" not in done.stderr
 
 
 def test_without_a_terminal_nothing_runs(command, monkeypatch, capsys):

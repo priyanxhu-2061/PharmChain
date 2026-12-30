@@ -259,6 +259,9 @@ def the_run(stored: dict) -> str:
             f"{stored['contract']}, compared before the run: in the containers of all four "
             "organisations, the compiled files and the list of packages are those of this version"
         )
+    api = "not compared with this version"
+    if "api" in stored:
+        api = f"{stored['api']}, compared before the run: its container holds those of this version"
     rows = [
         ["Date", stored["date"]],
         ["Version of the project", f"commit {stored['commit']}{changed}"],
@@ -266,6 +269,9 @@ def the_run(stored: dict) -> str:
                      f"{computer['memory_gib']} GiB, kernel {computer['kernel']}"],
         *([name, version] for name, version in versions.items()),
         ["Contract", contract],
+        ["API", api],
+        ["Web server and gateways", "not compared: whether they are those of this version is known "
+                                    "only to whoever ran `bash app.sh up` before"],
         ["Time", f"{stored['minutes']} minutes"],
     ]  # fmt: skip
     suites = [
@@ -328,6 +334,15 @@ def known(audit: dict) -> str:
     return "; ".join(said) or "none known"
 
 
+def open_audits(audits: list[dict]) -> list[str]:
+    """Those that were not done, or that found something. No test fails because of them."""
+    return [
+        f"{audit['what']} ({audit['tool']}): {known(audit).replace('**', '')}"
+        for audit in audits
+        if audit["not_done"] or audit["found"]
+    ]
+
+
 def the_audits(audits: list[dict]) -> str:
     rows = [
         [audit["what"], audit["tool"], audit["date"],
@@ -385,6 +400,11 @@ def page(evidence: Evidence, stored: dict) -> str:
             "**This run is not complete evidence:**\n\n"
             + "\n".join(f"- {each.strip()}" for each in found)
         )
+    if audits := open_audits(stored["audits"]):
+        parts.append(
+            "**These audits of the packages were not done, or found something:**\n\n"
+            + "\n".join(f"- {cell(each)}" for each in audits)
+        )
     parts += [
         the_lines(evidence, stored),
         the_run(stored),
@@ -398,8 +418,9 @@ def page(evidence: Evidence, stored: dict) -> str:
 # --- Files ---
 
 
-def write(check: bool, folder: Path = FOLDER) -> list[str]:
-    """Makes the tables from what is stored, or compares them. Gives what is wrong with the run."""
+def write(check: bool, folder: Path = FOLDER) -> tuple[list[str], list[str]]:
+    """Makes the tables from what is stored, or compares them. Gives what is wrong with the run, and
+    the audits to look at."""
     file, stored = folder / TABLES, folder / RESULTS
     if not stored.is_file():
         raise Refused(f"There is no {RESULTS} in results/tests yet. Run: bash app.sh evidence")
@@ -417,4 +438,4 @@ def write(check: bool, folder: Path = FOLDER) -> list[str]:
         )
     else:
         print(f"results/tests/{TABLES} is the same, byte for byte.")
-    return problems(evidence, content)
+    return problems(evidence, content), open_audits(content["audits"])

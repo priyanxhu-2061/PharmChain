@@ -8,7 +8,9 @@ ml/*.toml text eol=lf
 ml/*.json text eol=lf
 backend/app/__init__.py text eol=lf
 backend/app/detection/* text eol=lf
+docs/*-vectors.json text eol=lf
 # As they were written: no line end is changed.
 results/detection/* -text
 results/detection/*.png binary
 results/performance/* -text
+results/tests/* -text

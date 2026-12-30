@@ -30,6 +30,9 @@ absent() {
   [[ $status == 1 ]]
 }
 
+# readable FILE : its pieces of at least 12 characters that a person can read, one on each line.
+readable() { LC_ALL=C grep -aoE '[ -~]{12,}' "$1"; }
+
 # service NAME : the ID of that container of the application, running or not.
 service() {
   docker ps -aq --filter label=com.docker.compose.project=medishield-app \
@@ -2134,8 +2137,11 @@ holds_no_secret "$tmp/blocks" || fail "a secret of this installation is on the l
 # Reasons and notes that this run typed in, and any email address.
 absent -qaF -e "test request" -e "test rejection" -e "test: " -e "case notes" "$tmp/blocks" ||
   fail "a reason or a note is on the ledger as plain text"
-LC_ALL=C absent -qaE '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[a-z]{2,})+' "$tmp/blocks" || fail "an email address is on the ledger"
-rm "$tmp/blocks"
+# Addresses only in readable text: signatures and hashes are random bytes, which can look like a short one.
+readable "$tmp/blocks" >"$tmp/text"
+grep -qF "${a[0]}" "$tmp/text" || fail "the readable text of the blocks does not even hold a pack of this run"
+LC_ALL=C absent -qE '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[a-z]{2,})+' "$tmp/text" || fail "an email address is on the ledger"
+rm "$tmp/blocks" "$tmp/text"
 echo "ok: the blocks of the ledger hold no password, enrolment secret, pepper or private key of the installation, no email address, and no scratch code, device or typed reason of this run"
 
 # Last, so that the logs hold everything done above. Every container of both projects.

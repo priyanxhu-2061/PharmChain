@@ -10,6 +10,7 @@ Beside it: evidence_tables.py joins and makes the tables, and node-report.mjs re
 """
 
 import argparse
+import hashlib
 import json
 import os
 import platform
@@ -425,6 +426,39 @@ def contract(machine: Machine) -> str:
     return ", ".join(sorted(names))
 
 
+# --- The API ---
+
+# All of our own code in its image (backend/Dockerfile). Compiled files are made there.
+API_FOLDERS = ("app", "alembic")
+COMPILED = "__pycache__"
+
+
+def api_files_here() -> dict[str, str]:
+    backend = ROOT / "backend"
+    return {
+        str(file.relative_to(backend)): hashlib.sha256(file.read_bytes()).hexdigest()
+        for folder in API_FOLDERS
+        for file in sorted((backend / folder).rglob("*"))
+        if file.is_file() and COMPILED not in file.parts
+    }
+
+
+def api(machine: Machine) -> str:
+    """As contract(), for the API. The web server and the gateways are not compared."""
+    find = ("find", *API_FOLDERS, "-type", "f", "-not", "-path", f"*/{COMPILED}/*")
+    said = machine.say(
+        "docker", "exec", "-w", "/app", machine.container("api"), *find,
+        "-exec", "sha256sum", "{}", "+",
+    )  # fmt: skip
+    there = {name: value for value, name in (line.split("  ", 1) for line in said.splitlines())}
+    here = api_files_here()
+    if there != here:
+        raise Refused(
+            "The API runs other code than this folder has. Nothing was run. Run: bash app.sh up"
+        )
+    return f"{len(here)} files of {' and '.join(f'backend/{each}' for each in API_FOLDERS)}"
+
+
 # --- What the run adds ---
 
 COUNTED = (*TABLES, "users", "investigations")
@@ -507,7 +541,7 @@ def run(machine: Machine, read: Callable[[str], str], folder: Path, passwords: d
     tables.check_names(evidence)
     if unhealthy := machine.unhealthy():
         raise Refused("The system is not ready: " + "; ".join(unhealthy) + ".")
-    image = contract(machine)
+    image, api_files = contract(machine), api(machine)
     confirm(read)
     since, date, before = time.monotonic(), stamp(), amounts(machine)
     commit = machine.say("git", "rev-parse", "HEAD")
@@ -531,6 +565,7 @@ def run(machine: Machine, read: Callable[[str], str], folder: Path, passwords: d
         "computer": machine.computer(),
         "versions": versions(machine),
         "contract": image,
+        "api": api_files,
         "suites": {name: running.found[name][1] for name in SUITES},
         "results": {name: seen[name] for name in evidence.tests if name in seen},
         "added": {name: after[name] - count for name, count in before.items()},
@@ -540,15 +575,17 @@ def run(machine: Machine, read: Callable[[str], str], folder: Path, passwords: d
     text = as_text(stored, passwords)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / tables.RESULTS).write_text(text, encoding="utf-8", newline="\n")
-    return report(tables.write(False, folder))
+    return report(*tables.write(False, folder))
 
 
-def report(problems: list[str]) -> int:
+def report(problems: list[str], audits: list[str]) -> int:
     if problems:
         print("THIS IS NOT COMPLETE EVIDENCE:", *problems, sep="\n  ", file=sys.stderr)
-        return 1
-    print("Every line has its tests, and all of them passed.")
-    return 0
+    else:
+        print("Every line has its tests, and all of them passed.")
+    if audits:
+        print("LOOK AT THESE audits of the packages too:", *audits, sep="\n  ")
+    return 1 if problems else 0
 
 
 def main(
@@ -567,7 +604,7 @@ def main(
         parser.error("--check goes with --tables only")
     try:
         if options.tables:
-            return report(tables.write(options.check, folder))
+            return report(*tables.write(options.check, folder))
         if read is None:
             if not sys.stdin.isatty():
                 raise Refused("This asks before it starts: run it in a terminal. Nothing was run.")

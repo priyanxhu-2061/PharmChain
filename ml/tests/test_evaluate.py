@@ -768,6 +768,12 @@ def test_every_file_that_decides_a_figure_is_listed():
     assert here and here <= set(files)
 
 
+def test_uv_takes_the_python_that_the_choice_was_made_with():
+    """Another patch version would be refused, and uv would fetch the newest one."""
+    stored = json.loads((evaluate.ROOT / evaluate.TUNING).read_text())["made_with"]["versions"]
+    assert (evaluate.ROOT / "ml/.python-version").read_text() == stored["python"] + "\n"
+
+
 def test_the_versions_are_those_that_run():
     versions = evaluate.made_with()["versions"]
     assert versions == {

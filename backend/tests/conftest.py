@@ -2,6 +2,7 @@
 
 import json
 import os
+import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -270,3 +271,24 @@ def live(engine):
         yield app, fake, session
     with engine.begin() as connection:
         connection.execute(EMPTY_THE_TABLES)
+
+
+@pytest.fixture
+def without_docker(tmp_path):
+    """Runs app.sh where Docker does not answer. Also gives whether it was asked."""
+    asked = tmp_path / "asked"
+    fake = tmp_path / "bin" / "docker"
+    fake.parent.mkdir()
+    fake.write_text(f"#!/bin/sh\ntouch '{asked}'\nexit 1\n")
+    fake.chmod(0o755)
+    path = f"{fake.parent}:{os.environ['PATH']}"
+    kept = {name: value for name, value in os.environ.items() if not name.startswith("UI_")}
+
+    def run(*arguments: str) -> tuple[subprocess.CompletedProcess, bool]:
+        done = subprocess.run(
+            ["bash", BACKEND.parent / "app.sh", *arguments], env=kept | {"PATH": path},
+            stdin=subprocess.DEVNULL, capture_output=True, text=True,
+        )  # fmt: skip
+        return done, asked.exists()
+
+    return run

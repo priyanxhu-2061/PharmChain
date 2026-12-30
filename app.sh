@@ -418,12 +418,27 @@ evaluate() {
   in_ml python evaluate.py "$@"
 }
 
+# Whether these options ask for a measurement. With any other, such as --help, --tables or a mistyped
+# one, measure.py needs no running system.
+is_measurement() {
+  while (($#)); do
+    case "$1" in
+      --short | --name=*) shift ;;
+      --name)
+        (($# > 1)) || return 1
+        shift 2
+        ;;
+      *) return 1 ;;
+    esac
+  done
+}
+
 # measure [--short] [--name NAME] | --tables [--check] : how fast the running system answers
 # (results/performance). It adds packs to the ledger that can never be removed, says how many, and asks
 # first. --tables makes the tables from what is stored, without any request.
 measure() {
   command -v uv >/dev/null || fail "uv is missing. See README.md."
-  if [[ " $* " != *" --tables "* ]]; then
+  if is_measurement "$@"; then
     check_docker
     check_fabric
     [[ -n $(app_compose ps --status running --quiet api) ]] ||
@@ -484,6 +499,7 @@ evidence() {
   command -v uv >/dev/null || fail "uv is missing. See README.md."
   # With any option it runs no test.
   if (($# == 0)); then
+    check_docker
     check_fabric
     check_browser_tests
     for folder in chaincode gateway frontend e2e; do
@@ -519,7 +535,7 @@ usage() {
   echo "  --phone ADDRESS  also opens the check of a pack to phones on the same network. ADDRESS is this" >&2
   echo "                   computer's own there, such as 192.168.1.20. A plain \"up\" closes it again." >&2
   echo "  evaluate tune|test|tables [--check]  measures the detection on simulated packs. See README.md," >&2
-  echo "                   \"The anomaly score\"." >&2
+  echo "                   \"The evaluation\"." >&2
   echo "  measure [--short] [--name NAME]  measures how fast the running system answers. It adds packs that" >&2
   echo "                   stay on the ledger for ever, and asks first. \"measure --tables [--check]\" makes" >&2
   echo "                   the tables. See README.md, \"Times of the running system\"." >&2

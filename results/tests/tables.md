@@ -260,6 +260,8 @@ F1 to F10 and N1 to N6 are the requirements of the design (section 2), and S1 to
 | Node.js | 22.24.0 |
 | Playwright | 1.63.0 |
 | Contract | not checked whether the running contract is that of this version |
+| API | not compared with this version |
+| Web server and gateways | not compared: whether they are those of this version is known only to whoever ran `bash app.sh up` before |
 | Time | 14 minutes |
 
 All tests of each suite, named above or not:

@@ -528,7 +528,8 @@ def what_is_lost(found: Round) -> str | None:
     if lost > MOST_LOST:
         return f"the system was lost ({lost} answers never came)"
     if not found.times:
-        return "the system was lost (no complete answer)"
+        others = ", ".join(f"{kind}: {count}" for kind, count in found.others.items())
+        return f"{'the system was lost, with ' * bool(lost)}no complete answer ({others})"
     return None
 
 
@@ -973,6 +974,8 @@ class Keys:
             print("Stopping. What was sent is still waited for.", file=sys.stderr, flush=True)
         elif self.may_cut and time.monotonic() - self.first > 2:
             self.may_cut = False
+            # This press can arrive twice too, and must not cut what comes after.
+            self.first = time.monotonic()
             raise KeyboardInterrupt
 
     @contextmanager

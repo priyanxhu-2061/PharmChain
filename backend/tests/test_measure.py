@@ -963,6 +963,25 @@ def test_the_stored_tables_belong_to_the_stored_results():
     tables.write(check=True)
 
 
+@pytest.mark.parametrize(
+    ("options", "code", "said"),
+    [
+        (["--help"], 0, "a trial of about"),
+        (["-h"], 0, "a trial of about"),
+        (["--shrt"], 2, "unrecognized arguments"),
+        (["--name"], 2, "expected one argument"),
+        (["--name", "x", "--check"], 2, "--tables goes with --check only"),
+        # Only these need the system.
+        (["--short", "--name", "x"], 1, "Docker is not reachable"),
+        ([], 1, "Docker is not reachable"),
+    ],
+)
+def test_docker_is_asked_only_for_a_measurement(without_docker, options, code, said):
+    done, asked = without_docker("measure", *options)
+    assert done.returncode == code and said in done.stdout + done.stderr
+    assert asked is (code == 1)
+
+
 def test_the_planned_ages_cover_the_longest_run():
     # A pack is used at most this long after its sale, so the plan must have looked that far.
     assert max(measure.AGES) >= measure.LONGEST_SECONDS + 600
@@ -1005,6 +1024,19 @@ def test_the_first_signal_ends_a_run_in_order_and_a_late_second_one_at_once(monk
             os.kill(os.getpid(), signal.SIGINT)
             time.sleep(1)
     assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+
+
+def test_a_late_second_key_press_that_arrives_twice_cuts_the_last_readings_only_once(monkeypatch):
+    with measure.signals(threading.Event()) as keys:
+        with keys.at_once():
+            os.kill(os.getpid(), signal.SIGINT)
+        with later(monkeypatch, 3):
+            with keys.at_once(), pytest.raises(KeyboardInterrupt):
+                os.kill(os.getpid(), signal.SIGINT)
+                time.sleep(1)
+            with keys.at_once():  # the last readings
+                os.kill(os.getpid(), signal.SIGINT)  # the same press, passed on by uv
+                time.sleep(0.01)
 
 
 def test_a_command_that_fails_quotes_nothing():
@@ -1055,19 +1087,20 @@ def a_run(tmp_path) -> measure.Run:
 
 
 @pytest.mark.parametrize(
-    ("others", "goes_on"),
+    ("others", "said"),
     [
-        ({"202 PENDING": 5}, True),
-        ({"429": 4, "503 LEDGER_UNAVAILABLE": 5}, True),
-        ({"lost: ReadTimeout": measure.MOST_LOST}, True),
-        ({"lost: ReadTimeout": measure.MOST_LOST, "lost: ConnectError": 1}, False),
-        ({"401 NOT_AUTHENTICATED": 1}, False),
-        ({"401": 1}, False),
-        ({"503 LEDGER_UNAVAILABLE": 10}, False),
-        ({"202": 10}, False),
+        ({"202 PENDING": 5}, None),
+        ({"429": 4, "503 LEDGER_UNAVAILABLE": 5}, None),
+        ({"lost: ReadTimeout": measure.MOST_LOST}, None),
+        ({"lost: ReadTimeout": measure.MOST_LOST, "lost: ConnectError": 1}, "the system was lost"),
+        ({"401 NOT_AUTHENTICATED": 1}, "the session was lost"),
+        ({"401": 1}, "the session was lost"),
+        # Answers that came are no lost system.
+        ({"503 LEDGER_UNAVAILABLE": 10}, "no complete answer (503 LEDGER_UNAVAILABLE: 10) at"),
+        ({"202 PENDING": 9, "429": 1}, "no complete answer (202 PENDING: 9, 429: 1) at"),
     ],
 )
-def test_a_round_that_shows_a_lost_system_or_session_ends_the_run(tmp_path, others, goes_on):
+def test_a_round_that_shows_a_lost_system_or_session_ends_the_run(tmp_path, others, said):
     run_ = a_run(tmp_path)
     (level_,) = run_.levels("sale")
     kinds = list(Counter(others).elements())
@@ -1079,10 +1112,10 @@ def test_a_round_that_shows_a_lost_system_or_session_ends_the_run(tmp_path, othe
             kind_of=lambda kind, _: kind,
         )  # fmt: skip
 
-    if goes_on:
+    if said is None:
         measured()
     else:
-        with pytest.raises(measure.Stop, match="lost"):
+        with pytest.raises(measure.Stop, match=f"^{re.escape(said)}"):
             measured()
     # Kept in both cases.
     assert json.loads(run_.file.read_text())["levels"][0]["rounds"][0]["sent"] == 10
