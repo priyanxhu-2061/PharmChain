@@ -480,21 +480,24 @@ also at the first, so this does not mean that 1 % of the checks of honest buyers
 
 ```bash
 bash app.sh test-ml   # the first time, uv downloads the packages: about 260 MB on disk
-bash app.sh train     # writes the model again and prints its version and the number of rows
+bash app.sh train     # writes both models again and prints their versions and the number of rows
 ```
 
 Both run in Ubuntu without Docker and need `uv` (step 5 of the setup). `train` replaces two files that
-belong together, `backend/app/detection/model.json` and `docs/score-vectors.json`. With unchanged code
-and assumptions it wrote equal files again; this was tried on one computer only.
+belong together, `backend/app/detection/model.json` and `docs/score-vectors.json`, and a second model,
+`ml/scan-only-model.json`, which is for the comparison in Phase 7 only: the API never reads it. With
+unchanged code and assumptions it wrote equal files again; this was tried on one computer only.
 
 **Train again after a change** in `ml/assumptions.toml`, `ml/simulate.py`, `ml/train.py`,
 `backend/app/detection/features.py`, or a count in `rules.py` that the features use. `test-ml` fails
 until then. After it:
 
-1. Run `bash app.sh test` and `bash app.sh test-ml`, and commit both files together. `git checkout` of
-   the two brings the earlier model back.
-2. Run `bash app.sh up`. The model is part of the API's image, so `up --no-build` keeps the old one.
-3. The version changes with the trees. Each alert has the version of its score. **Open alerts keep
+1. Write `docs/replay-vectors.json` again, which holds expected scores:
+   `(cd ml && PYTHONPATH=../backend uv run --locked python vectors.py)`.
+2. Run `bash app.sh test` and `bash app.sh test-ml`, and commit all four files together. `git checkout`
+   of the four brings the earlier models back.
+3. Run `bash app.sh up`. The model is part of the API's image, so `up --no-build` keeps the old one.
+4. The version changes with the trees. Each alert has the version of its score. **Open alerts keep
    the old score until their pack is checked again**, so for some time the list compares scores of
    two models. An alert `SCORE` that the old model raised stays until its case is closed. Settled
    alerts are never changed.

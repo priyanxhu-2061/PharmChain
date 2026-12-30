@@ -1,11 +1,14 @@
 """Trains the anomaly score on simulated packs and writes it as JSON for the API, with scores by
 scikit-learn that the tests of the API compare with. Says nothing about how good the model is: that
 is measured with other seeds.
+
+A second model is for the comparison of Phase 7 only: made in the same way from packs without codes.
 """
 
 import hashlib
 import json
 from collections.abc import Sequence
+from dataclasses import replace
 from math import nextafter
 from pathlib import Path
 
@@ -15,6 +18,7 @@ from sklearn.ensemble import IsolationForest
 
 import simulate
 from app.detection import features, forest
+from replay import SCAN_ONLY_MODEL, without_codes
 
 MODEL = forest.MODEL
 VECTORS = Path(__file__).parents[1] / "docs" / "score-vectors.json"
@@ -40,18 +44,24 @@ def row(simulated: simulate.Simulated) -> list[float]:
     return features.of(simulated.pack, simulated.pack.checks[-1].at)
 
 
-def train(model_file: Path, vectors_file: Path) -> int:
-    """Writes both files and returns the number of rows."""
-    packs = checked_packs(simulate.load(), SEEDS)
+def seen(packs: Sequence[simulate.Simulated], sees_codes: bool) -> list[simulate.Simulated]:
+    """The packs as they are, or as if labels had no scratch code."""
+    if sees_codes:
+        return list(packs)
+    return [replace(each, pack=without_codes(each.pack)) for each in packs]
+
+
+def fit(packs: Sequence[simulate.Simulated], data: str) -> tuple[IsolationForest, dict]:
+    """The training by scikit-learn, and the same as it is written to a file."""
     rows = [row(each) for each in packs]
     # The model is not told which packs are copied.
     trained = IsolationForest(n_estimators=TREES, max_samples=SAMPLES, random_state=RANDOM_STATE)
     trained.fit(rows)
     honest = [values for values, each in zip(rows, packs, strict=True) if not each.copied]
-    model = {
+    return trained, {
         "format": forest.FORMAT,
         "training": {
-            "data": "simulated packs, no real ones",
+            "data": data,
             "seeds": list(SEEDS),
             "rows": len(rows),
             "scikit_learn": sklearn.__version__,
@@ -63,7 +73,18 @@ def train(model_file: Path, vectors_file: Path) -> int:
         "samples": trained.max_samples_,
         "trees": [tree_lists(estimator.tree_) for estimator in trained.estimators_],
     }
+
+
+def write_model(model_file: Path, model: dict) -> None:
     model_file.write_text(json.dumps(model, separators=(",", ":"), allow_nan=False) + "\n")
+
+
+def train(model_file: Path, vectors_file: Path) -> int:
+    """Writes both files for the API and returns the number of rows."""
+    packs = checked_packs(simulate.load(), SEEDS)
+    rows = [row(each) for each in packs]
+    trained, model = fit(packs, "simulated packs, no real ones")
+    write_model(model_file, model)
 
     named = vector_rows(rows, model["trees"])
     vectors = {
@@ -81,6 +102,29 @@ def train(model_file: Path, vectors_file: Path) -> int:
     }
     vectors_file.write_text(json.dumps(vectors, indent=1, allow_nan=False) + "\n")
     return len(rows)
+
+
+def train_scan_only(model_file: Path) -> int:
+    """The same for the systems that do not see codes. The two features about codes and use are
+    always 0 there, so no tree asks about them."""
+    packs = seen(checked_packs(simulate.load(), SEEDS), sees_codes=False)
+    write_model(model_file, fit(packs, "simulated packs without codes and uses, no real ones")[1])
+    return len(packs)
+
+
+def limits(
+    model: forest.Forest, percentiles: Sequence[float], sees_codes: bool = True
+) -> dict[float, float]:
+    """The limit of the score for each percentile, over the honest packs of the training, each at
+    its last check. The one of LIMIT_PERCENTILE is that of the model, to the last digit."""
+    packs = seen(checked_packs(simulate.load(), SEEDS), sees_codes)
+    honest = [model.score(row(each)) for each in packs if not each.copied]
+    if abs(float(numpy.percentile(honest, LIMIT_PERCENTILE)) - model.limit) > 1e-9:
+        raise ValueError("the model was not made from these packs")
+    return {
+        each: model.limit if each == LIMIT_PERCENTILE else float(numpy.percentile(honest, each))
+        for each in percentiles
+    }
 
 
 def scores(trained: IsolationForest, rows: list[list[float]]) -> list[float]:
@@ -124,6 +168,8 @@ def sha256(file: Path) -> str:
 def main() -> None:
     rows = train(MODEL, VECTORS)
     print(f"model {forest.load(MODEL).version}, trained on {rows} rows")
+    rows = train_scan_only(SCAN_ONLY_MODEL)
+    print(f"model without codes {forest.load(SCAN_ONLY_MODEL).version}, trained on {rows} rows")
 
 
 if __name__ == "__main__":

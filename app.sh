@@ -407,7 +407,7 @@ test_ml() {
   in_ml ruff format --check .
 }
 
-# Writes backend/app/detection/model.json and docs/score-vectors.json again.
+# Writes backend/app/detection/model.json, docs/score-vectors.json and ml/scan-only-model.json again.
 train() { in_ml python train.py; }
 
 # Browser tests (frontend/e2e) on the running application, as the admins of the four organisations.

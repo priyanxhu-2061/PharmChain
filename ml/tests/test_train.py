@@ -3,10 +3,12 @@ says how well the model tells copied packs from others: that is measured with ot
 """
 
 import json
+from dataclasses import replace
 from importlib.metadata import version
 
 import pytest
 
+import replay
 import simulate
 import train
 from app.detection import features, forest
@@ -99,7 +101,73 @@ def test_our_reader_gives_the_scores_of_scikit_learn(trained):
 def test_training_prints_the_version_and_the_number_of_rows_only(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(train, "MODEL", tmp_path / "model.json")
     monkeypatch.setattr(train, "VECTORS", tmp_path / "vectors.json")
+    monkeypatch.setattr(train, "SCAN_ONLY_MODEL", tmp_path / "scan-only.json")
     train.main()
     rows = len(train.checked_packs(simulate.load(), train.SEEDS))
-    model = forest.load(tmp_path / "model.json")
-    assert capsys.readouterr().out == f"model {model.version}, trained on {rows} rows\n"
+    model, other = (forest.load(tmp_path / name) for name in ("model.json", "scan-only.json"))
+    assert capsys.readouterr().out == (
+        f"model {model.version}, trained on {rows} rows\n"
+        f"model without codes {other.version}, trained on {rows} rows\n"
+    )
+
+
+# --- The model for the systems that do not see codes ---
+
+
+@pytest.fixture(scope="module")
+def scan_only(tmp_path_factory):
+    file = tmp_path_factory.mktemp("scan-only") / "model.json"
+    train.train_scan_only(file)
+    return file
+
+
+def test_the_stored_scan_only_model_is_what_training_gives_now(scan_only):
+    new, stored = (json.loads(file.read_text()) for file in (scan_only, replay.SCAN_ONLY_MODEL))
+    assert stored["training"] == new["training"]
+    assert stored["limit"] == pytest.approx(new["limit"], abs=1e-9)
+    old, again = forest.load(replay.SCAN_ONLY_MODEL), forest.load(scan_only)
+    for each in train.checked_packs(simulate.load(), [1000]):
+        row = train.row(replace(each, pack=replay.without_codes(each.pack)))
+        assert old.score(row) == pytest.approx(again.score(row), abs=1e-9)
+
+
+def test_the_scan_only_model_is_made_as_the_other_one_but_without_codes():
+    ours, other = (json.loads(f.read_text()) for f in (train.MODEL, replay.SCAN_ONLY_MODEL))
+    assert "without codes" in other["training"].pop("data")
+    ours["training"].pop("data")
+    assert other["training"] == ours["training"]  # seeds, rows, version, random state, assumptions
+    assert (len(other["trees"]), other["samples"]) == (len(ours["trees"]), ours["samples"])
+
+
+def test_no_tree_of_the_scan_only_model_asks_about_codes_or_use():
+    # Both are always 0 without codes, so the columns can stay and forest.load() reads the file.
+    asked = {
+        features.NAMES[feature]
+        for tree in forest.load(replay.SCAN_ONLY_MODEL).trees
+        for feature, left in zip(tree.feature, tree.left, strict=True)
+        if left != forest.NO_CHILD
+    }
+    assert asked == set(features.NAMES) - {"wrong_codes", "scans_after_use"}
+
+
+@pytest.mark.parametrize("sees_codes", [True, False])
+def test_the_limit_for_each_percentile(sees_codes):
+    model = forest.load(train.MODEL if sees_codes else replay.SCAN_ONLY_MODEL)
+    limits = train.limits(model, [90, 95, 99, 99.5], sees_codes)
+    assert list(limits) == [90, 95, 99, 99.5]
+    assert limits[99] == model.limit  # to the last digit: the present system is the same
+    assert list(limits.values()) == sorted(set(limits.values()))
+    honest = [
+        model.score(train.row(each))
+        for each in train.seen(train.checked_packs(simulate.load(), train.SEEDS), sees_codes)
+        if not each.copied
+    ]
+    # Many packs have the very same score, because a tree has few answers. So the share above a
+    # limit can be smaller than its name says, but with those on it, it is not.
+    assert sum(score > limits[90] for score in honest) <= len(honest) / 10 + 1
+    assert sum(score >= limits[90] for score in honest) >= len(honest) / 10 - 1
+
+
+def test_limits_for_a_model_that_sees_otherwise_are_refused():
+    with pytest.raises(ValueError, match="not made"):
+        train.limits(forest.load(train.MODEL), [90], sees_codes=False)
