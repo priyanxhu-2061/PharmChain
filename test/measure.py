@@ -58,10 +58,22 @@ WARM_CHECKS = 3
 LARGEST_SHIPMENT = 100
 # After so long no new round begins.
 LONGEST_SECONDS = 3600
+# A round with more lost answers than this ends the run. So does one without a complete answer, and
+# one with a 401.
+MOST_LOST = 2
+# A run is complete only if so many of the planned requests of each level have a complete answer.
+# The others are results too: a few answers of 202, 429 or 503 belong in the tables.
+LEAST_PERCENT = 80
 # Seconds from the sale of a pack to the use of its code, for which planned_alerts() asks the score.
 # Close together, because the score changes in steps.
 AGES = range(0, LONGEST_SECONDS + 1200, 5)
 SEED = 7
+
+
+def clock() -> float:
+    """For the two limits of time. Unlike monotonic(), it goes on while the computer sleeps, as the
+    sessions of the API do. No duration in the results comes from it."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME)
 
 
 # --- The plan ---
@@ -438,10 +450,10 @@ class Staff:
             "Cookie": f"medishield_session={answer.cookies['medishield_session']}",
             "X-CSRF-Token": signed_in["csrfToken"],
         }
-        self.since = time.monotonic()
+        self.since = clock()
 
     def fresh(self) -> None:
-        if time.monotonic() - self.since >= SESSION_SECONDS:
+        if clock() - self.since >= SESSION_SECONDS:
             self.log_in()
 
     def read(self, path: str, **query) -> Any:
@@ -502,11 +514,30 @@ def whole(body: dict) -> bool:
     return body["pending"] is False and bool(body["txId"])
 
 
+def named(level: dict) -> str:
+    said = level["part"] + f" {level['pack']}" * bool(level["pack"])
+    said += f", {level['size']} in one" * bool(level["size"])
+    return f"{said}, {level['at_once']} at the same time"
+
+
+def what_is_lost(found: Round) -> str | None:
+    """A single answer that is not right is a result. These show that nothing after it can be."""
+    lost = sum(count for kind, count in found.others.items() if kind.startswith("lost:"))
+    if any(kind.split()[0] == "401" for kind in found.others):
+        return "the session was lost (401)"
+    if lost > MOST_LOST:
+        return f"the system was lost ({lost} answers never came)"
+    if not found.times:
+        return "the system was lost (no complete answer)"
+    return None
+
+
 class Run:
     def __init__(self, plan: Plan, staff: dict[str, Staff], result: dict, file: Path) -> None:
         self.plan, self.staff, self.result, self.file = plan, staff, result, file
         self.stop = threading.Event()
         self.began = time.monotonic()
+        self.limit_from = clock()
         self.name = ""
         self.batch_id = ""
         # Where the packs are. One whose last request had no right answer is in no list.
@@ -532,7 +563,7 @@ class Run:
     def may_go_on(self) -> None:
         if self.stop.is_set():
             raise Stop("interrupted")
-        if time.monotonic() - self.began >= LONGEST_SECONDS:
+        if clock() - self.limit_from >= LONGEST_SECONDS:
             raise Stop("it took too long")
 
     def levels(self, part: str, at_once=(1,), sizes=(None,), pack: str | None = None) -> list[dict]:
@@ -555,15 +586,26 @@ class Run:
         found.planned = planned
         level["rounds"].append(found.stored())
         self.save()
-        said = f"  {level['part']}" + f" {level['pack']}" * bool(level["pack"])
-        said += f", {level['size']} in one" * bool(level["size"])
-        said += f", {level['at_once']} at the same time: {len(found.times)} of {found.planned}"
+        said = f"  {named(level)}: {len(found.times)} of {found.planned}"
         if found.times:
             said += f", median {tables.shown(tables.median(found.times))} ms"
         if found.others:
             said += f"; others {dict(found.others)}"
         print(said, flush=True)
         self.may_go_on()
+        if lost := what_is_lost(found):
+            raise Stop(f"{lost} at: {named(level)}")
+
+    def too_few(self) -> str | None:
+        """Why the run is not complete although it reached its end."""
+        low = []
+        for level in self.result["levels"]:
+            found = tables.summary(level)
+            if found.complete * 100 < LEAST_PERCENT * found.planned:
+                low.append(f"{named(level)} ({found.complete} of {found.planned})")
+        if low:
+            return f"fewer than {LEAST_PERCENT} % complete answers at: {'; '.join(low)}"
+        return None
 
     def must(self, job: Job, what: str) -> None:
         """One request that is not counted, and that the rest needs."""
@@ -913,24 +955,42 @@ def what_failed(fault: Exception) -> str:
     return f"{type(fault).__name__} at line {ours.lineno} of test/{Path(ours.filename).name}"
 
 
-@contextmanager
-def signals(stop: threading.Event) -> Iterator[None]:
-    """The first one ends the run in order. One that comes 2 seconds later or more ends it at once:
-    the same key press can arrive twice, through the shell and through uv."""
-    first: list[float] = []
+class Keys:
+    """What a signal does. The first one ends the run in order. One that comes 2 seconds later or
+    more ends the work under at_once() without waiting: the same key press can arrive twice,
+    through the shell and through uv. Outside at_once(), where the result is saved and reported,
+    no signal cuts anything off."""
 
-    def caught(number, frame) -> None:
-        if first and time.monotonic() - first[0] > 2:
-            raise KeyboardInterrupt
-        if not first:
-            first.append(time.monotonic())
-            stop.set()
+    def __init__(self, stop: threading.Event) -> None:
+        self.stop = stop
+        self.first: float | None = None
+        self.may_cut = False
+
+    def caught(self, number, frame) -> None:
+        if self.first is None:
+            self.first = time.monotonic()
+            self.stop.set()
             print("Stopping. What was sent is still waited for.", file=sys.stderr, flush=True)
+        elif self.may_cut and time.monotonic() - self.first > 2:
+            self.may_cut = False
+            raise KeyboardInterrupt
 
+    @contextmanager
+    def at_once(self) -> Iterator[None]:
+        self.may_cut = True
+        try:
+            yield
+        finally:
+            self.may_cut = False
+
+
+@contextmanager
+def signals(stop: threading.Event) -> Iterator[Keys]:
+    keys = Keys(stop)
     numbers = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
-    earlier = {number: signal.signal(number, caught) for number in numbers}
+    earlier = {number: signal.signal(number, keys.caught) for number in numbers}
     try:
-        yield
+        yield keys
     finally:
         for number, handler in earlier.items():
             signal.signal(number, handler)
@@ -958,7 +1018,7 @@ def measure_system(plan: Plan, name: str, machine: Machine, read: Callable[[str]
     if any(statuses.get(msp_id) != "APPROVED" for msp_id in ORGS.values()):
         raise Stop("Nothing was written, because not all four organisations are approved.")
     before, _ = open_alerts(staff["regulator"], batch)
-    pending = machine.pending()
+    outcomes = machine.outcomes()
     commit, changed = machine.commit()
     result = {
         "format": 1,
@@ -978,7 +1038,7 @@ def measure_system(plan: Plan, name: str, machine: Machine, read: Callable[[str]
         "planned": {
             "packs": plan.packs, "transactions": plan.transactions, "rows": plan.rows,
         },
-        "before": {"heights": machine.heights(), "rows": machine.rows()},
+        "before": {"heights": machine.heights(), "rows": machine.rows(), "transactions": outcomes},
         "after": None,
         "alerts": {"before": before, "after": None, "of_this_run": None},
         "waiting": None,
@@ -987,39 +1047,94 @@ def measure_system(plan: Plan, name: str, machine: Machine, read: Callable[[str]
     }  # fmt: skip
     since = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     run = Run(plan, staff, result, FOLDER / f"{stem}-incomplete-{now}.json")
-    with signals(run.stop):
+    # From here on nobody may read that nothing was written.
+    stays = f"What it added stays on the ledger for ever, in the batch {batch}."
+    try:
+        return carry_out(run, machine, FOLDER / f"{stem}.json", since, before)
+    except KeyboardInterrupt:
+        raise Stop(f"Interrupted after the run had begun. {stays}") from None
+    except Exception as fault:
+        failed = what_failed(fault)
+        raise Stop(f"The program failed after the run had begun: {failed}. {stays}") from None
+
+
+def carry_out(run: Run, machine: Machine, place: Path, since: str, alerts_before: int) -> int:
+    """The run, the readings at its end, the file and the report. The file gets its place only if
+    the run is complete, so an earlier complete one is never lost to a worse one."""
+    result = run.result
+    with signals(run.stop) as keys:
+        reasons = []
         try:
-            run.everything()
-            result["complete"], result["stopped"] = True, None
+            with keys.at_once():
+                run.everything()
+            reasons += filter(None, [run.too_few()])
         except Stop as reason:
-            result["stopped"] = str(reason)
+            reasons.append(str(reason))
         except KeyboardInterrupt:
-            result["stopped"] = "interrupted twice, so writes may still be on their way"
+            reasons.append("interrupted twice, so writes may still be on their way")
         except Exception as fault:
-            result["stopped"] = what_failed(fault)
-        result["after"] = {"heights": attempt(machine.heights), "rows": attempt(machine.rows)}
-        after = attempt(lambda: open_alerts(staff["regulator"], batch)) or (None, None)
-        result["alerts"] |= {"after": after[0], "of_this_run": after[1]}
-        waiting = attempt(machine.pending)
-        result["waiting"] = None if waiting is None else waiting - pending
-        result["not_judged"] = attempt(lambda: machine.not_judged(since))
+            reasons.append(what_failed(fault))
+
+        found: dict[str, Any] = {}
+        try:
+            with keys.at_once():
+                read_the_end(found, run, machine, since)
+        except KeyboardInterrupt:
+            reasons.append("interrupted during the last readings")
+        if unread := [name for name in LAST_READINGS if found.get(name) is None]:
+            reasons.append(f"could not be read at the end: {', '.join(unread)}")
+
+        outcomes = found.get("the transactions")
+        total, of_this_run = found.get("the open alerts") or (None, None)
+        result["after"] = {
+            "heights": found.get("the heights of the ledger"),
+            "rows": found.get("the rows of the database"),
+            "transactions": outcomes,
+        }
+        result["alerts"] = {"before": alerts_before, "after": total, "of_this_run": of_this_run}
+        result["waiting"] = (
+            outcomes and outcomes["PENDING"] - result["before"]["transactions"]["PENDING"]
+        )
+        result["not_judged"] = found.get("the log of the API")
+        result["complete"], result["stopped"] = not reasons, "; ".join(reasons) or None
         run.save()
-    file = run.file
-    if result["complete"]:
-        file = file.replace(FOLDER / f"{stem}.json")
-    report(result, file)
+        file = run.file.replace(place) if result["complete"] else run.file
+        report(result, file)
     return 0 if result["complete"] else 1
 
 
+LAST_READINGS = (
+    "the heights of the ledger", "the rows of the database", "the transactions",
+    "the open alerts", "the log of the API",
+)  # fmt: skip
+
+
+def read_the_end(found: dict[str, Any], run: Run, machine: Machine, since: str) -> None:
+    """One after another into found, so that an interruption costs only what comes later."""
+
+    def heights() -> dict[str, int] | None:
+        read = machine.heights()
+        return read if set(read) == set(ORGS) else None
+
+    readings = (
+        heights,
+        machine.rows,
+        machine.outcomes,
+        lambda: open_alerts(run.staff["regulator"], run.result["batch"]),
+        lambda: machine.not_judged(since),
+    )
+    for name, reading in zip(LAST_READINGS, readings, strict=True):
+        found[name] = attempt(reading)
+
+
 def report(result: dict, file: Path) -> None:
-    alerts_, plan = result["alerts"], result["planned"]
+    alerts_ = result["alerts"]
     print(f"\nMeasured in {result['minutes']} minutes: results/performance/{file.name}")
     if not result["complete"]:
         print(f"INCOMPLETE: {result['stopped']}. What was measured until then is kept.")
-    else:
-        print(f"Added for ever: {plan['packs']} packs in {plan['transactions']} transactions.")
+    print(tables.what_was_added(result))
     if alerts_["of_this_run"] is None:
-        print("WARNING: the open alerts could not be read at the end.")
+        print("WARNING: whether alerts were raised could not be read at the end.")
     elif alerts_["of_this_run"] or alerts_["after"] != alerts_["before"]:
         print(
             f"WARNING: {alerts_['of_this_run']} new alerts are about packs of this run. "
@@ -1027,7 +1142,12 @@ def report(result: dict, file: Path) -> None:
         )
     else:
         print(f"No new alert: {alerts_['before']} open before and after.")
-    if result["waiting"]:
+    if result["waiting"] is None:
+        print(
+            "WARNING: whether writes have no known outcome could not be read. After five minutes, "
+            "run: bash app.sh reconcile"
+        )
+    elif result["waiting"]:
         print(
             f"WARNING: {result['waiting']} writes have no known outcome. After five minutes, run: "
             "bash app.sh reconcile"
@@ -1069,9 +1189,11 @@ def main(
     except tables.Refused as reason:
         print(reason, file=sys.stderr)
     except KeyboardInterrupt:
-        print("Interrupted before anything was written.", file=sys.stderr)
+        said = "Interrupted." if options.tables else "Interrupted before anything was written."
+        print(said, file=sys.stderr)
     except Exception as fault:
-        print(f"Nothing was measured: {what_failed(fault)}", file=sys.stderr)
+        said = "The tables were not made" if options.tables else "Nothing was written or measured"
+        print(f"{said}: {what_failed(fault)}", file=sys.stderr)
     return 1
 
 

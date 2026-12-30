@@ -475,12 +475,10 @@ class Machine:
             table: self.db.scalar(text(f"SELECT count(*) FROM {table}")) for table in measure.TABLES
         }
 
-    def pending(self):
+    def outcomes(self):
         self.db.rollback()
-        waiting = BlockchainTransaction.status == "PENDING"
-        return self.db.scalar(
-            select(func.count()).select_from(BlockchainTransaction).where(waiting)
-        )
+        statuses = Counter(self.db.scalars(select(BlockchainTransaction.status)))
+        return {each: statuses[each] for each in ("COMMITTED", "PENDING")}
 
     def not_judged(self, since):
         return 0
@@ -683,8 +681,10 @@ def test_a_request_that_is_not_counted_renews_the_session_too(monkeypatch):
     assert renewed == ["pharmacy"]
 
 
-def test_writes_that_wait_or_are_refused_are_counted_and_their_packs_left_alone(quick):
+def test_writes_that_wait_or_are_refused_are_counted_and_their_packs_left_alone(quick, monkeypatch):
     contract, machine, folder = quick
+    # One level of so many writes that these few are results and do not end the run.
+    monkeypatch.setattr(measure, "SHORT", replace(measure.SHORT, writes={4: 40}))
     unknown = refusal(504, "COMMIT_UNKNOWN", txId="tx-unknown")
     # Counted from the start, warm-ups included.
     contract.instead = {
@@ -709,11 +709,12 @@ def test_writes_that_wait_or_are_refused_are_counted_and_their_packs_left_alone(
     assert result["alerts"]["of_this_run"] == 0
 
 
-def test_a_lost_registration_leaves_its_packs_alone(quick):
+def test_a_lost_registration_leaves_its_packs_alone(quick, monkeypatch):
     contract, machine, folder = quick
+    monkeypatch.setattr(measure, "SHORT", replace(measure.SHORT, register={10: 20}))
     unknown = refusal(504, "COMMIT_UNKNOWN", txId="tx-unknown")
     contract.instead = {("RegisterMedicineUnits", 2): (True, unknown)}
-    go(machine)
+    assert go(machine) == 0
     result = stored(folder)
     machine.db.rollback()
     pending = select(MedicineUnit.id).where(MedicineUnit.pending_tx_id.is_not(None))
@@ -881,8 +882,10 @@ def a_result(**more) -> dict:
                      "python_api": "3.12.16", "python_program": "3.12.1"},
         "block": {"seconds": 2.0, "transactions": 10}, "load_before": 0.1,
         "planned": {"packs": 1, "transactions": 3, "rows": {"sales": 1}},
-        "before": {"heights": {"regulator": 100}, "rows": {"sales": 5}},
-        "after": {"heights": {"regulator": 103}, "rows": {"sales": 6}},
+        "before": {"heights": {"regulator": 100}, "rows": {"sales": 5, "medicine_units": 7},
+                   "transactions": {"COMMITTED": 50, "PENDING": 0}},
+        "after": {"heights": {"regulator": 103}, "rows": {"sales": 6, "medicine_units": 8},
+                  "transactions": {"COMMITTED": 53, "PENDING": 0}},
         "alerts": {"before": 82, "after": 82, "of_this_run": 0},
         "waiting": 0, "not_judged": 0,
         "levels": [level([one_round([2100.0] * 30, 63.0, {"202": 2})])],
@@ -967,8 +970,9 @@ def test_the_planned_ages_cover_the_longest_run():
 
 @contextmanager
 def later(monkeypatch, seconds):
-    ordinary = time.monotonic
-    monkeypatch.setattr(measure.time, "monotonic", lambda: ordinary() + seconds)
+    monotonic, clock = time.monotonic, measure.clock
+    monkeypatch.setattr(measure.time, "monotonic", lambda: monotonic() + seconds)
+    monkeypatch.setattr(measure, "clock", lambda: clock() + seconds)
     yield
 
 
@@ -993,7 +997,7 @@ def test_the_date_is_in_utc():
 
 def test_the_first_signal_ends_a_run_in_order_and_a_late_second_one_at_once(monkeypatch, capsys):
     stop = threading.Event()
-    with measure.signals(stop):
+    with measure.signals(stop) as keys, keys.at_once():
         os.kill(os.getpid(), signal.SIGINT)
         os.kill(os.getpid(), signal.SIGINT)  # the same key press, passed on twice
         assert stop.is_set()
@@ -1014,3 +1018,291 @@ def test_the_readme_has_the_numbers_of_the_plans():
     for plan, first in ((measure.SHORT, "`--short`, a trial"), (measure.COMPLETE, "complete")):
         numbers = f"| {first} | {plan.packs} | {plan.transactions} | {plan.scans} |"
         assert f"{numbers} about {plan.minutes:.0f} minutes |" in readme
+
+
+# --- A run that lost something ---
+
+
+def test_a_run_that_loses_the_api_is_stopped_and_an_earlier_result_stays(
+    quick, monkeypatch, capsys
+):
+    contract, machine, folder = quick
+    assert go(machine) == 0
+    good = (folder / "cloud-4cpu-short.json").read_bytes()
+    capsys.readouterr()
+    ordinary = measure.Run.measure
+
+    def losing(self, level, jobs, **more):
+        if level["part"] == "check":
+            monkeypatch.setattr(measure, "API", "http://127.0.0.1:9")
+        return ordinary(self, level, jobs, **more)
+
+    monkeypatch.setattr(measure.Run, "measure", losing)
+    assert go(machine) == 1
+    assert (folder / "cloud-4cpu-short.json").read_bytes() == good
+    (file,) = folder.glob("*-incomplete-*.json")
+    result = json.loads(file.read_text())
+    assert result["complete"] is False
+    assert "the system was lost" in result["stopped"] and "check" in result["stopped"]
+    # It stopped after the first round, and did not go through all the others.
+    checks = [each for each in result["levels"] if each["part"] == "check"]
+    assert sum(len(each["rounds"]) for each in checks) == 1
+    assert "INCOMPLETE" in capsys.readouterr().out
+
+
+def a_run(tmp_path) -> measure.Run:
+    return measure.Run(measure.SHORT, {}, {"levels": []}, tmp_path / "run.json")
+
+
+@pytest.mark.parametrize(
+    ("others", "goes_on"),
+    [
+        ({"202 PENDING": 5}, True),
+        ({"429": 4, "503 LEDGER_UNAVAILABLE": 5}, True),
+        ({"lost: ReadTimeout": measure.MOST_LOST}, True),
+        ({"lost: ReadTimeout": measure.MOST_LOST, "lost: ConnectError": 1}, False),
+        ({"401 NOT_AUTHENTICATED": 1}, False),
+        ({"401": 1}, False),
+        ({"503 LEDGER_UNAVAILABLE": 10}, False),
+        ({"202": 10}, False),
+    ],
+)
+def test_a_round_that_shows_a_lost_system_or_session_ends_the_run(tmp_path, others, goes_on):
+    run_ = a_run(tmp_path)
+    (level_,) = run_.levels("sale")
+    kinds = list(Counter(others).elements())
+    kinds += [None] * (10 - len(kinds))
+
+    def measured():
+        run_.measure(
+            level_, kinds, planned=10, connect=nullcontext, send=lambda _, kind: kind,
+            kind_of=lambda kind, _: kind,
+        )  # fmt: skip
+
+    if goes_on:
+        measured()
+    else:
+        with pytest.raises(measure.Stop, match="lost"):
+            measured()
+    # Kept in both cases.
+    assert json.loads(run_.file.read_text())["levels"][0]["rounds"][0]["sent"] == 10
+
+
+def test_a_complete_run_has_the_stated_share_at_every_level(tmp_path):
+    run_ = a_run(tmp_path)
+    good = measure.LEAST_PERCENT
+    run_.result["levels"] = [
+        level([one_round([1.0] * good, others={"202": 100 - good})]),
+        level([one_round([1.0] * 100)], part="use"),
+    ]
+    assert run_.too_few() is None
+    run_.result["levels"][1] = level([one_round([1.0] * (good - 1), planned=100)], part="use")
+    said = run_.too_few()
+    assert f"{good} %" in said and f"use, 4 at the same time ({good - 1} of 100)" in said
+    assert "sale" not in said
+
+
+def test_a_run_with_too_few_answers_is_incomplete(quick, monkeypatch):
+    _, machine, folder = quick
+    monkeypatch.setattr(measure.Run, "too_few", lambda self: "too few answers")
+    assert go(machine) == 1
+    (file,) = folder.iterdir()
+    assert "-incomplete-" in file.name
+    assert stored(folder)["stopped"] == "too few answers"
+
+
+@pytest.mark.parametrize(
+    ("reading", "answer"),
+    [
+        ("heights", None), ("heights", {"regulator": 1}), ("rows", None), ("outcomes", None),
+        ("not_judged", None),
+    ],
+)  # fmt: skip
+def test_a_run_whose_end_could_not_be_read_is_incomplete(quick, monkeypatch, reading, answer):
+    _, machine, folder = quick
+    ordinary, finished = getattr(machine, reading), []
+    monkeypatch.setattr(measure.Run, "judging", lambda self: finished.append(True))
+
+    def read(*args):
+        if not finished:
+            return ordinary(*args)
+        if answer is None:
+            raise measure.Stop("a command failed")
+        return answer
+
+    monkeypatch.setattr(machine, reading, read, raising=False)
+    assert go(machine) == 1
+    result = stored(folder)
+    assert result["complete"] is False and "could not be read at the end" in result["stopped"]
+
+
+def test_alerts_that_cannot_be_read_at_the_end_make_a_run_incomplete(quick, monkeypatch):
+    _, machine, folder = quick
+    monkeypatch.setattr(
+        measure.Run,
+        "judging",
+        lambda self: monkeypatch.setattr(measure, "API", "http://127.0.0.1:9"),
+    )
+    assert go(machine) == 1
+    assert "the open alerts" in stored(folder)["stopped"]
+
+
+# --- Interrupted at the end ---
+
+
+def press() -> None:
+    os.kill(os.getpid(), signal.SIGINT)
+    time.sleep(0.01)
+
+
+def test_a_second_interruption_during_the_last_readings_still_saves_and_reports(
+    quick, monkeypatch, capsys
+):
+    _, machine, folder = quick
+    ordinary, heights = measure.Run.measure, machine.heights
+    stopped = []
+
+    def first(self, level, jobs, **more):
+        if level["part"] == "sale" and not stopped:
+            stopped.append(True)
+            press()
+        return ordinary(self, level, jobs, **more)
+
+    def second():
+        if stopped:
+            monkeypatch.setattr(measure.time, "monotonic", lambda: time.perf_counter() + 10**9)
+            press()
+        return heights()
+
+    monkeypatch.setattr(measure.Run, "measure", first)
+    monkeypatch.setattr(machine, "heights", second, raising=False)
+    assert go(machine) == 1
+    said = capsys.readouterr()
+    assert "Nothing was" not in said.out + said.err and "before anything" not in said.err
+    assert "could not be read" in said.out and "reconcile" in said.out
+    assert f"Planned were {measure.SHORT.packs} packs" in said.out
+    result = stored(folder)
+    assert result["stopped"].startswith("interrupted;")
+    assert "interrupted during the last readings" in result["stopped"]
+
+
+def test_an_interruption_during_the_report_does_not_cut_it(quick, monkeypatch, capsys):
+    _, machine, folder = quick
+    ordinary = measure.report
+
+    def pressed(result, file):
+        press()
+        monkeypatch.setattr(measure.time, "monotonic", lambda: time.perf_counter() + 10**9)
+        press()
+        ordinary(result, file)
+
+    monkeypatch.setattr(measure, "report", pressed)
+    assert go(machine) == 0
+    said = capsys.readouterr()
+    assert "Added for ever" in said.out and "before anything" not in said.err
+
+
+@pytest.mark.parametrize("fault", [KeyboardInterrupt, OSError])
+def test_a_fault_after_the_start_never_says_that_nothing_was_written(
+    quick, monkeypatch, capsys, fault
+):
+    _, machine, folder = quick
+
+    def broken(result, file):
+        raise fault("a scratch code ABCDE")
+
+    monkeypatch.setattr(measure, "report", broken)
+    assert go(machine) == 1
+    said = capsys.readouterr().err
+    assert "othing was" not in said and "before anything" not in said and "ABCDE" not in said
+    assert re.search(r"PERF-\d{8}-\d{6}", said) and "for ever" in said
+
+
+def test_a_fault_before_the_start_says_that_nothing_was_written(quick, monkeypatch, capsys):
+    _, machine, folder = quick
+
+    def broken():
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(machine, "computer", broken, raising=False)
+    assert go(machine) == 1
+    assert "before anything was written" in capsys.readouterr().err
+
+
+# --- What was really added ---
+
+
+def test_the_report_says_what_was_really_added(quick, monkeypatch, capsys):
+    contract, machine, folder = quick
+    # Of 100 packs in one request, or of fewer: the first that is counted.
+    contract.instead = {
+        ("RegisterMedicineUnits", 2): (False, refusal(503, "LEDGER_UNAVAILABLE")),
+    }
+    before = machine.rows()["medicine_units"]
+    assert go(machine) == 1
+    packs = machine.rows()["medicine_units"] - before
+    assert packs < measure.SHORT.packs
+    result = stored(folder)
+    committed = [result[each]["transactions"]["COMMITTED"] for each in ("before", "after")]
+    assert committed[1] - committed[0] == contract.height - 100
+    expected = f"{packs} packs in {contract.height - 100} transactions"
+    assert f"Added for ever: {expected}" in capsys.readouterr().out
+    made = " ".join(tables.make([result]).split())
+    assert f"Added for ever: {expected}" in made
+
+
+def test_what_was_added_but_not_read_is_called_planned():
+    unread = a_result(after={"heights": None, "rows": None, "transactions": None})
+    said = tables.what_was_added(unread)
+    assert "could not be read" in said and "Planned were 1 packs in 3 transactions" in said
+    assert "Added for ever" not in said
+
+
+def test_what_was_there_before_is_not_counted_as_added():
+    said = tables.what_was_added(a_result())
+    assert said.startswith("Added for ever: 1 packs in 3 transactions.")
+
+
+def test_packs_of_a_write_without_an_outcome_are_not_called_certain():
+    said = tables.what_was_added(a_result(waiting=2))
+    assert "2 writes" in said and "may" in said
+
+
+# --- Limits of time ---
+
+
+def test_the_limits_of_time_count_the_sleep_of_the_computer(monkeypatch, tmp_path):
+    run_ = a_run(tmp_path)
+    logins = []
+    monkeypatch.setattr(measure.Staff, "log_in", lambda self: logins.append(self.org))
+    staff = measure.Staff("pharmacy", "e", "p", since=measure.clock())
+    run_.may_go_on()
+    staff.fresh()
+    assert logins == []
+    # monotonic() stands still while the computer sleeps; this clock does not.
+    slept = measure.clock() + measure.LONGEST_SECONDS
+    monkeypatch.setattr(measure, "clock", lambda: slept)
+    staff.fresh()
+    assert logins == ["pharmacy"]
+    with pytest.raises(measure.Stop, match="too long"):
+        run_.may_go_on()
+
+
+def test_the_clock_of_the_limits_is_the_one_since_the_start_of_the_computer():
+    since_start = time.clock_gettime(time.CLOCK_BOOTTIME)
+    assert since_start <= measure.clock() < since_start + 5
+
+
+def test_each_table_of_the_checks_says_that_the_limit_was_not_there():
+    checks = [
+        level([one_round([20.0] * 30)], part="check", pack=pack) for pack in ("unused", "used")
+    ]
+    made = tables.make([a_result(levels=checks)])
+    for section in made.split("### ")[1:]:
+        assert "without the web server's limit" in " ".join(section.split())
+
+
+def test_the_readme_has_the_limits_of_a_complete_run():
+    readme = " ".join((measure.ROOT / "README.md").read_text().split())
+    assert f"at least {measure.LEAST_PERCENT} % of the planned requests" in readme
+    assert f"more than {measure.MOST_LOST} lost answers" in readme

@@ -134,7 +134,8 @@ PARTS = {
         "Check of a label, {pack} pack",
         "At the same time",
         "The API reads the ledger twice for each check, stores the check and judges the pack. "
-        "It writes nothing to the ledger.",
+        "It writes nothing to the ledger. Measured straight at the API, without the web server's "
+        "limit of 5 checks a second for one address.",
     ),
     "alone": (
         "One buyer alone, check of a label through the web server",
@@ -252,6 +253,25 @@ def one_run(result: dict) -> str:
     return "\n\n".join(blocks)
 
 
+def what_was_added(result: dict) -> str:
+    """From the readings before and after. The plan is never told as if it had happened."""
+    planned = f"{result['planned']['packs']} packs in {result['planned']['transactions']}"
+    before, after = result["before"], result["after"] or {}
+    if not after.get("rows") or not after.get("transactions"):
+        return (
+            f"How much was added for ever could not be read. Planned were {planned} transactions."
+        )
+    packs = after["rows"]["medicine_units"] - before["rows"]["medicine_units"]
+    writes = after["transactions"]["COMMITTED"] - before["transactions"]["COMMITTED"]
+    said = f"Added for ever: {packs} packs in {writes} transactions. Planned were {planned}."
+    if result["waiting"]:
+        said += (
+            f" Another {result['waiting']} writes have no known outcome and may be on the ledger "
+            "too; packs that such a write registers are among those named."
+        )
+    return said
+
+
 def effect(result: dict) -> str:
     before = (result["before"] or {}).get("rows") or {}
     after = (result["after"] or {}).get("rows") or {}
@@ -264,10 +284,8 @@ def effect(result: dict) -> str:
         ]
         for name, planned in result["planned"]["rows"].items()
     ]
-    return (
-        f"{STAYS} Planned were {result['planned']['packs']} packs in "
-        f"{result['planned']['transactions']} transactions. Rows in the database:\n\n"
-        + table(["Table", "Before", "To be added", "Added"], rows)
+    return f"{STAYS} {what_was_added(result)} Rows in the database:\n\n" + table(
+        ["Table", "Before", "To be added", "Added"], rows
     )
 
 

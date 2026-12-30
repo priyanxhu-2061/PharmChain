@@ -1135,7 +1135,15 @@ the project's cloud computer.
 The checks are spread over packs and pretended buyers so that no rule and no score raises an alert. This is
 worked out beforehand with the application's own rules, and the open alerts are counted before and after.
 If the system is not healthy, nothing is written. Ctrl-C ends the run in order: what was measured is kept in
-a file with `incomplete` in its name, and the packs made until then stay.
+a file with `incomplete` in its name, and the packs made until then stay. At its end the program says how
+many packs and transactions were really added.
+
+A run is complete only if at least 80 % of the planned requests of each level have a complete answer, and
+everything could be read at the end. A few refused or waiting writes stay in it: they are results. The run
+stops when the system or a session is lost: after a round without any complete answer, with a 401, or with
+more than 2 lost answers. It is then incomplete, with the reason in the file and in the tables, and an
+earlier complete result stays as it is. A trial has few requests at each level, so a single failure can be
+enough there.
 
 **How to read the output.** `results/performance/<name>.json` holds every single time. `tables.md` beside
 it, which only `--tables` writes, has the median, the 95th percentile (from 20 answers on), the smallest and

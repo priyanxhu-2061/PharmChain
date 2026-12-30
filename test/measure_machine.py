@@ -48,7 +48,14 @@ class Machine:
     def say(self, *arguments: str) -> str:
         try:
             done = subprocess.run(
-                arguments, capture_output=True, text=True, timeout=60, check=True, cwd=ROOT
+                arguments,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=True,
+                cwd=ROOT,
+                # So that Ctrl-C reaches this program only, and no reading is cut off by it.
+                start_new_session=True,
             )
         except (OSError, subprocess.SubprocessError):
             raise Stop(f"A command of {arguments[0]} failed.") from None
@@ -104,9 +111,14 @@ class Machine:
         found = dict(line.split("|") for line in self.sql(counts).splitlines())
         return {name: int(found[name]) for name in TABLES}
 
-    def pending(self) -> int:
-        """Writes to the ledger whose outcome the application does not know."""
-        return int(self.sql("SELECT count(*) FROM blockchain_transactions WHERE status='PENDING'"))
+    def outcomes(self) -> dict[str, int]:
+        """Writes that are on the ledger, and writes of which the application does not know it."""
+        counts = " UNION ALL ".join(
+            f"SELECT '{status}', count(*) FROM blockchain_transactions WHERE status = '{status}'"
+            for status in ("COMMITTED", "PENDING")
+        )
+        found = dict(line.split("|") for line in self.sql(counts).splitlines())
+        return {status: int(count) for status, count in found.items()}
 
     def not_judged(self, since: str) -> int:
         """Checks that were answered without the pack being judged. The API only logs it."""
@@ -114,7 +126,7 @@ class Machine:
         try:
             log = subprocess.run(
                 ["docker", "logs", "--since", since, api], capture_output=True, text=True,
-                timeout=60, check=True,
+                timeout=60, check=True, start_new_session=True,
             )  # fmt: skip
         except (OSError, subprocess.SubprocessError):
             raise Stop("The log of the API could not be read.") from None
