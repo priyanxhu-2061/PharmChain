@@ -14,30 +14,37 @@
 [[line]]
 id = "F1"
 says = "Organisations register; the regulator approves or suspends them"
-shows = "The contract registers an organisation as pending, and only with the role that is meant for it. Only the regulator approves and suspends: the API and the contract both refuse the others. The real ledger shows a suspension and a new approval."
+shows = "The contract registers an organisation as pending, and only with the role that is meant for it. Only the regulator approves and suspends: the API and the contract both refuse the others. The real ledger shows a suspension and a new approval. On a pretended ledger, a suspended organisation can no longer register batches or packs, ship, accept, reject or sell."
 tests = [
   "chaincode/test/organisation.test.ts: a new organisation starts PENDING",
   "chaincode/test/organisation.test.ts: an organisation cannot claim another role",
   "chaincode/test/organisation.test.ts: only the regulator approves",
   "chaincode/test/organisation.test.ts: only the regulator suspends",
   "chaincode/test/organisation.test.ts: a suspended organisation can be approved again",
+  "chaincode/test/medicine.test.ts: a suspended manufacturer cannot register",
+  "chaincode/test/shipment.test.ts: a suspended organisation cannot ship, accept or reject",
+  "chaincode/test/verification.test.ts: a suspended pharmacy cannot record a sale",
   "backend/tests/test_organisations.py: test_the_regulator_approves_and_suspends",
   "backend/tests/test_organisations.py: test_only_the_regulator_approves_or_suspends",
   "test/app.test.sh: the regulator suspends and re-approves the distributor, and the ledger shows each",
 ]
 not_tested = [
   { what = "The registration on the real ledger", why = "it happens when the contract is first deployed, and this run changes nothing there. No page offers it." },
+  { what = "What a suspended organisation can no longer do, on the running system", why = "the distributor is suspended for a moment only, and tries nothing in that time" },
 ]
 
 [[line]]
 id = "F2"
 says = "Users log in and act only within their organisation's role"
-shows = "A user signs in with a password and gets a session cookie that scripts cannot read. The API refuses what belongs to another role or another organisation, and the pages of other roles send the user away."
+shows = "A user signs in with a password and gets a session cookie that scripts cannot read. The API refuses what belongs to another role. User accounts, batches, packs and sales of another organisation are not found or not listed; of other data this line shows it for none. The pages of other roles send the user away."
 tests = [
   "backend/tests/test_auth.py: test_login_sets_a_locked_down_cookie_and_keeps_the_token_out_of_the_body",
   "backend/tests/test_auth.py: test_wrong_password_unknown_email_and_inactive_user_answer_alike",
   "backend/tests/test_auth.py: test_a_role_guard_lets_only_the_named_roles_through",
   "backend/tests/test_users.py: test_another_organisations_user_gives_404",
+  "backend/tests/test_batches.py: test_a_manufacturer_sees_only_its_own_batches",
+  "backend/tests/test_shipments.py: test_another_organisations_pack_is_answered_like_an_unknown_one",
+  "backend/tests/test_sales.py: test_another_pharmacy_sees_none_of_them",
   "backend/tests/test_medicines.py: test_other_roles_read_but_cannot_create",
   "backend/tests/test_batches.py: test_distributors_and_pharmacies_use_no_batches",
   "backend/tests/test_shipments.py: test_only_a_manufacturer_or_distributor_ships",
@@ -87,7 +94,7 @@ tests = [
 [[line]]
 id = "F5"
 says = "Pharmacies record one sale per unit"
-shows = "The pharmacy that holds a pack records its sale. A second sale is refused by the contract, by the API and on screen, and of two sales at the same moment one counts."
+shows = "The pharmacy that holds a pack records its sale. The contract refuses a second sale, and the API and the page pass its answer on. Of two sales at the same moment one counts: this is shown with a pretended ledger only."
 tests = [
   "chaincode/test/verification.test.ts: a pharmacy sells once",
   "chaincode/test/verification.test.ts: a distributor cannot record a sale",
@@ -118,7 +125,7 @@ tests = [
 [[line]]
 id = "F7"
 says = "Consumers scan a QR code, enter a scratch code and receive a clear result"
-shows = "A browser with a simulated camera reads the QR code of the label sheet. The right code passes once; the same device, another device, a wrong code, a missing sale and a recall each get their own result. No result promises anything about the medicine."
+shows = "A browser with a simulated camera reads the QR code of the label sheet. The right code passes once; the same device, another device, a wrong code, a missing sale and a recall each get their own result. A search in the texts of the page finds none of a few words that would promise too much, such as “genuine” or “safe”."
 tests = [
   "backend/tests/test_verify.py: test_a_right_label_shows_the_pack_and_asks_for_the_code",
   "backend/tests/test_redeem.py: test_the_right_code_passes_once",
@@ -138,7 +145,7 @@ not_tested = [
 [[line]]
 id = "F8"
 says = "The system raises rule warnings and anomaly scores"
-shows = "Each of the seven rules raises its alert, and a score above the limit raises one. The API's own reader of the model gives the scores of scikit-learn. On the running system, a second use of a code and a missing sale raise alerts (rules R1 and R2)."
+shows = "Each of the seven rules raises its alert. A score above the limit raises one too; for this test the limit is lowered to 0.01. The API's own reader of the model gives the scores of scikit-learn. On the running system, a second use of a code, a missing sale and several wrong codes raise alerts (rules R1, R2 and R3)."
 tests = [
   "backend/tests/test_forest.py: test_matches_scikit_learn",
   "backend/tests/test_alerts.py: test_each_rule_raises_one_alert",
@@ -146,9 +153,10 @@ tests = [
   "backend/tests/test_alerts.py: test_a_pack_that_nothing_is_wrong_with_has_no_alert",
   "test/app.test.sh: a second device and a missing sale raise alerts, and a reference leads to its check",
   "frontend/e2e/alerts.spec.ts: a second use of a code raises an alert, and a case settles it, with the mouse",
+  "frontend/e2e/alerts.spec.ts: a buyer is told of the wrong codes of others, and not of an own mistake",
 ]
 not_tested = [
-  { what = "The other rules and the score on the running system", why = "they are tested in the API with a pretended ledger only" },
+  { what = "The rules R4 to R7 and the score on the running system", why = "they are tested with rows that the test itself writes into a test database" },
   { what = "How many real copies the warnings find", why = "there are no such data. Figures about simulated packs are in results/detection/." },
 ]
 
@@ -187,15 +195,19 @@ not_tested = [
 [[line]]
 id = "N1"
 says = "Authorisation is checked in both the API and the chaincode"
-shows = "For batches, shipments, sales, recalls and the approval of organisations, the API and the contract each refuse the wrong role. On the running system both are shown for the registration of a batch: the API refuses a user of the pharmacy, and the contract refuses a call that did not come through the API."
+shows = "For batches, packs, shipments with their acceptance and rejection, sales, recalls and the approval of organisations, the API and the contract each refuse the wrong role. The use of a code is recorded by the regulator only: the contract refuses the others. A buyer has no account, so the API has no role to check there. On the running system both are shown for the registration of a batch: the API refuses a user of the pharmacy, and the contract refuses a call that did not come through the API."
 tests = [
   "chaincode/test/medicine.test.ts: a pharmacy cannot register a batch",
   "chaincode/test/shipment.test.ts: only a manufacturer or distributor can ship",
+  "chaincode/test/shipment.test.ts: only the named receiver can accept",
+  "chaincode/test/verification.test.ts: a pharmacy cannot redeem",
   "chaincode/test/verification.test.ts: a distributor cannot record a sale",
   "chaincode/test/recall.test.ts: only the regulator can decide a recall",
   "chaincode/test/organisation.test.ts: only the regulator approves",
   "backend/tests/test_batches.py: test_distributors_and_pharmacies_use_no_batches",
+  "backend/tests/test_units.py: test_only_a_manufacturer_registers_units",
   "backend/tests/test_shipments.py: test_only_a_manufacturer_or_distributor_ships",
+  "backend/tests/test_shipments.py: test_only_the_receiver_answers_and_only_the_sender_cancels",
   "backend/tests/test_sales.py: test_only_a_pharmacy_sells_and_lists_sales",
   "backend/tests/test_recalls.py: test_only_the_regulator_decides",
   "backend/tests/test_organisations.py: test_only_the_regulator_approves_or_suspends",
@@ -206,15 +218,17 @@ tests = [
 [[line]]
 id = "N2"
 says = "Private keys, peppers and plaintext scratch codes never enter source control or the ledger"
-shows = "No commit of this copy of the project holds a password, the pepper or a private key of this installation. The blocks of the real ledger hold none of these, and none of the scratch codes that the same test had made. The API keeps no scratch code and sends none to a gateway."
+shows = "These secrets of this installation, as it is now, are in no commit of this copy of the project and in no block of the real ledger: the two passwords of the database, the passwords of the certificate authorities, the enrolment secrets, the pepper, the keys for tokens, labels and both web servers, and the keys of peers, orderer, administrators and gateways. They are searched for as they are written in their files. The blocks also hold none of the scratch codes that the same test had made. The API keeps no scratch code and sends none to a gateway."
 tests = [
   "backend/tests/test_units.py: test_no_scratch_code_is_kept_or_logged",
   "backend/tests/test_redeem.py: test_the_code_and_the_device_secret_are_kept_nowhere",
-  "test/app.test.sh: no commit holds a password, the pepper or a private key of this installation",
-  "test/app.test.sh: the blocks of the ledger hold no scratch code, no device, no key, no password, no email address and no typed reason",
+  "test/app.test.sh: no commit holds a password, an enrolment secret, the pepper or a private key from secrets/, network/.env or network/organizations/",
+  "test/app.test.sh: the blocks of the ledger hold no password, enrolment secret, pepper or private key of the installation, no email address, and no scratch code, device or typed reason of this run",
   "test/app.test.sh: the database holds no scratch code, no device secret, no pepper, no password in plain text and no key",
 ]
 not_tested = [
+  { what = "The own signing keys of the certificate authorities", why = "they are in the Docker volumes of the authorities, and this test does not read them there" },
+  { what = "Passwords of users", why = "the system keeps only their hashes" },
   { what = "Scratch codes of earlier packs, on the ledger and in the commits", why = "nobody has them any more: the system shows a code once and keeps only its verifier" },
 ]
 
@@ -228,13 +242,13 @@ tests = [
   "backend/tests/test_shipments.py: test_rejected_and_cancelled_units_return_to_the_sender",
   "backend/tests/test_recalls.py: test_a_committed_request_is_open_and_the_ledger_got_the_reason_hash",
   "backend/tests/test_redeem.py: test_the_right_code_passes_once",
-  "test/app.test.sh: the blocks of the ledger hold no scratch code, no device, no key, no password, no email address and no typed reason",
+  "test/app.test.sh: the blocks of the ledger hold no password, enrolment secret, pepper or private key of the installation, no email address, and no scratch code, device or typed reason of this run",
 ]
 
 [[line]]
 id = "N4"
 says = "All evaluation runs are reproducible from a recorded seed and configuration"
-shows = "The same seed gives the same packs. Training again gives the stored model, but for rounding in the last digits. On training seeds, a repeated evaluation gives the same bytes. Each result names its seeds, settings, code and versions, and the stored tables are those of the stored results."
+shows = "The same seed gives the same packs. Training again gives the settings of the stored model, and its limit and the scores of sample packs, but for rounding in the last digits. The trees are not compared one by one. On training seeds, a repeated evaluation gives the same bytes. Each result names its seeds, settings, code and versions, and the stored tables are those of the stored results."
 tests = [
   "ml/tests/test_simulate.py: test_the_same_seed_gives_the_same_packs_and_another_seed_others",
   "ml/tests/test_train.py: test_the_stored_model_is_what_training_gives_now",
@@ -259,12 +273,13 @@ tests = [
 ]
 not_tested = [
   { what = "The times themselves", why = "a measurement adds packs that stay on the ledger for ever, so it is not repeated here. The measured times are in results/performance/." },
+  { what = "That no target is claimed in advance", why = "this is about the documents, and no test reads them" },
 ]
 
 [[line]]
 id = "N6"
 says = "Consumer pages work from 375 px width, by keyboard, with text contrast of at least 4.5:1"
-shows = "At 375, 768, 1024 and 1440 px no screen of the check scrolls sideways. At 375 and 1440 px the tool axe finds no fault, contrast included. A pack is checked with the keyboard alone, at 1440 px."
+shows = "At 375, 768, 1024 and 1440 px no screen of the check scrolls sideways. At 375 and 1440 px the tool axe finds no fault, contrast included. Most of the result screens are shown with invented answers, because some of them cannot be brought about at will. A pack is checked with the keyboard alone, at 1440 px, on the running system."
 tests = [
   "frontend/e2e/access.spec.ts: the start of the check passes the same checks",
   "frontend/e2e/consumer.spec.ts: every screen of the check passes axe and has no sideways scroll",
@@ -282,7 +297,7 @@ not_tested = [
 [[line]]
 id = "S1"
 says = "Wrong organisation's token at a gateway"
-shows = "The token of each organisation is sent to all four running gateways. Each takes only its own organisation's and answers the others with 403. The token of a user's session is refused too."
+shows = "The token of each organisation is sent to all four running gateways. Each takes only its own organisation's and answers the others with 403. A token like that of a user's session, signed for this test, is refused by the regulator's gateway with 401; the other three are not asked."
 tests = [
   "gateway/test/token.test.ts: refuses another organisation's token",
   "test/app.test.sh: a session token is refused; each gateway token works at its own gateway only",
@@ -311,6 +326,9 @@ tests = [
   "backend/tests/test_verify.py: test_a_changed_record_does_not_match_and_is_not_shown",
   "test/app.test.sh: an edit made directly in PostgreSQL gives recordMatches false (and was undone)",
 ]
+not_tested = [
+  { what = "An edited sale, shipment, recall or user account, and the copies of a pack's owner and status", why = "no test edits them. The API compares only medicine, batch and scratch code verifier with the ledger, and only in the history and the check of a pack, so such an edit can go unnoticed. See \"Limitations\" in README.md." },
+]
 
 [[line]]
 id = "S4"
@@ -326,7 +344,7 @@ tests = [
 [[line]]
 id = "S5"
 says = "two redemptions at once"
-shows = "Ten uses of one pack are sent to the real contract at the same time, and exactly one is committed. Through the web server, two devices send the right code at the same moment: the ledger holds one use, and one device passes."
+shows = "Ten uses of one pack are sent to the real contract at the same time, and exactly one is committed. Through the web server, two devices that are started together send the right code: the ledger holds one use, and one device passes. One may arrive after the other there. With a pretended ledger, both are made to overlap."
 tests = [
   "backend/tests/test_redeem.py: test_two_devices_at_the_same_moment",
   "backend/tests/test_redeem.py: test_many_at_once_without_any_order",
@@ -348,15 +366,17 @@ tests = [
 [[line]]
 id = "S7"
 says = "rate limits"
-shows = "The running web servers, also the one for phones, stop more than 5 checks a second and more than 20 at once from one address. After five wrong passwords for an email address the sixth try is refused, and after ten wrong scratch codes for a pack even the right one must wait."
+shows = "Of 40 checks sent one after another from one address, the running web servers, also the one for phones, let at least 15 pass first and stop some with 429. While 20 checks from an address are open, one more is stopped. After five wrong passwords for an email address the running API refuses the sixth try. With a pretended ledger, even the right scratch code must wait after ten wrong ones for a pack."
 tests = [
   "backend/tests/test_auth.py: test_the_sixth_attempt_after_five_failures_gives_429",
   "backend/tests/test_redeem.py: test_after_ten_wrong_codes_even_the_right_one_must_wait",
-  "test/app.test.sh: both servers allow 5 checks a second and 20 at once for an address, answer 429 above that, and let the staff work",
+  "test/app.test.sh: both servers stop some of 40 checks sent one after another, and one more while 20 are open, with 429, and let the staff work",
   "test/app.test.sh: in both servers, a caller who hangs up counts until the API is done",
   "test/app.test.sh: X-Forwarded-For does not get around the limit on failed logins",
 ]
 not_tested = [
+  { what = "The rate of 5 checks a second", why = "it is in the settings of the web server, with a burst of 20, and no test measures it" },
+  { what = "The limit of ten wrong scratch codes on the running system", why = "it is tested with a pretended ledger only" },
   { what = "Many addresses that attack at the same time", why = "the limits are for one address each, and this run has one computer" },
 ]
 

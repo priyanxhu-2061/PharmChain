@@ -5,6 +5,7 @@ import json
 import os
 import re
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -62,7 +63,47 @@ def test_each_security_case_has_a_test_on_the_running_system():
 
 
 def test_the_stored_tables_belong_to_the_stored_results():
-    assert tables.write(check=True) == []
+    # Not that the run is complete: after a change of the named tests the tables say at the top that
+    # it is not, and "evidence --tables --check" fails until the next run.
+    tables.write(check=True)
+
+
+def test_a_test_with_a_level_of_its_own_exists():
+    for name in tables.LEVELS:
+        assert tables.exists(tables.one_test(name, "LEVELS")), name
+
+
+def test_a_browser_test_that_invents_answers_has_a_level_that_says_so():
+    found = set()
+    for file in (ROOT / "frontend/e2e").glob("*.spec.ts"):
+        # Each part begins with the title of a test.
+        for part in re.split(r"^ *test\(['`]", file.read_text(encoding="utf-8"), flags=re.M)[1:]:
+            if re.search(r"\.route\(|\binvent[A-Z]\w*\b", part):
+                found.add(f"frontend/e2e/{file.name}: {re.split("['`],", part)[0]}")
+    assert len(found) == 3
+    assert found == {name for name, level in tables.LEVELS.items() if level == tables.INVENTED}
+
+
+def test_every_level_is_explained_in_the_tables():
+    used = {test.level for test in tables.read().tests.values()}
+    assert {level for level in used if f"- **{level}**:" not in tables.INTRO} == set()
+
+
+@pytest.mark.parametrize(
+    ("name", "level"),
+    [
+        ("backend/tests/test_forest.py: test_matches_scikit_learn", tables.UNIT),
+        ("backend/tests/test_measure.py: test_a_short_run_does_exactly_what_it_said",
+         tables.PRETENDED),
+        ("backend/tests/test_alerts.py: test_each_rule_raises_one_alert", tables.DATABASE),
+        ("test/app.test.sh: in both servers, a caller who hangs up counts until the API is done",
+         tables.ALONE),
+        (TWO, tables.RUNNING),
+        (ONE, tables.PRETENDED),
+    ],
+)  # fmt: skip
+def test_the_level_of_a_test(name, level):
+    assert tables.one_test(name, "here").level == level
 
 
 # --- Reading the file ---
@@ -411,7 +452,10 @@ def test_the_audit_of_the_api_counts_only_what_was_looked_up(monkeypatch):
     found = audit(good, bad)
     assert (found["packages"], found["not_done"]) == (2, None)
     assert found["found"] == [{"package": "b", "what": "CVE-1, P-2"}]
-    assert "1 of 2" in audit(good, {"name": "c", "skip_reason": "x"})["not_done"]
+    partly = audit(bad, {"name": "c", "skip_reason": "x"})
+    assert "1 of 2" in partly["not_done"]
+    # What was found is told, also if not everything was looked at.
+    assert "1 of 2" in tables.known(partly) and "**b (CVE-1, P-2)**" in tables.known(partly)
     assert "no package" in audit()["not_done"]
 
 
@@ -420,6 +464,8 @@ class Machine:
 
     ill: tuple = ()
     changed = ""
+    # What the container of the pharmacy says of its files. The others hold those of this folder.
+    pharmacy = "the files"
 
     def __init__(self) -> None:
         self.asked = 0
@@ -442,6 +488,10 @@ class Machine:
         return "\n".join(f"{name}|{self.asked}" for name in names)
 
     def say(self, *arguments):
+        if "-e" in arguments and "node" in arguments:
+            return self.pharmacy if "pharmacy-medishield" in arguments else "the files"
+        if arguments[:3] == ("docker", "inspect", "-f"):
+            return "medishield-chaincode:0123"
         if arguments[:2] == ("docker", "ps"):
             return "id" if arguments[-1].endswith("medishield-app") else ""
         if arguments[:2] == ("docker", "inspect"):
@@ -533,6 +583,55 @@ def test_without_a_healthy_system_nothing_runs(command, capsys):
     machine.ill = ("db is not healthy",)
     assert command(machine=machine) == (1, None)
     assert "db is not healthy" in capsys.readouterr().err
+
+
+def test_with_another_contract_than_this_folder_has_nothing_runs(command, capsys):
+    machine = Machine()
+    machine.pharmacy = "other files"
+    assert command(machine=machine) == (1, None)
+    assert "The contract of pharmacy" in capsys.readouterr().err
+
+
+def test_the_tables_say_which_contract_ran(command):
+    assert command()[1]["contract"] == "medishield-chaincode:0123"
+    assert (
+        "| Contract | medishield-chaincode:0123, " in (command.folder / tables.TABLES).read_text()
+    )
+    # Of a run from before this was looked at.
+    assert "| Contract | not checked" in tables.page(linked(ONE), stored({ONE: "passed"}))
+
+
+def test_a_test_that_the_command_leaves_out_is_named(command):
+    left_out = evidence.SUITES["api"].left_out
+    assert left_out == (
+        "backend/tests/test_evidence.py: "
+        "test_the_stored_tables_belong_to_the_stored_results",
+    )  # fmt: skip
+    assert tables.exists(tables.one_test(left_out[0], "here"))
+    assert "--deselect=tests/test_evidence.py::test_the_stored" in str(evidence.SUITES["api"])
+    found = command()[1]
+    assert found["suites"]["api"]["left_out"] == []
+    found["suites"]["api"]["left_out"] = list(left_out)
+    page = tables.page(linked(ONE), found)
+    assert f"Left out by this command:\n\n- {left_out[0]}" in page
+
+
+def test_the_question_says_that_a_bad_run_replaces_a_good_one():
+    assert "also if a test fails" in evidence.QUESTION
+
+
+@pytest.mark.parametrize(
+    ("arguments", "code", "said"),
+    [(["--help"], 0, "make the tables"), (["--check"], 2, "goes with --tables only")],
+)
+def test_the_command_line_asks_for_no_password_when_nothing_will_run(arguments, code, said):
+    kept = {name: value for name, value in os.environ.items() if not name.startswith("UI_")}
+    done = subprocess.run(
+        ["bash", ROOT / "app.sh", "evidence", *arguments], env=kept, stdin=subprocess.DEVNULL,
+        capture_output=True, text=True,
+    )  # fmt: skip
+    assert done.returncode == code and said in done.stdout + done.stderr
+    assert "PASSWORD" not in done.stderr
 
 
 def test_without_a_terminal_nothing_runs(command, monkeypatch, capsys):

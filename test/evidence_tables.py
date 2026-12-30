@@ -17,7 +17,11 @@ ORDER = ("passed", "skipped", "failed")
 MISSING = "did not run"
 
 UNIT, PRETENDED = "unit", "API with a pretended ledger"
+DATABASE = "part of the API with a database"
 RUNNING, BROWSER = "running system", "browser, on the running system"
+INVENTED = "browser, with invented answers"
+ALONE = "web server alone"
+HISTORY = "Git history"
 # Where the tests of each suite are, and at which level they test.
 SUITES = {
     "contract": ("chaincode/test/", UNIT),
@@ -29,8 +33,24 @@ SUITES = {
     "system": ("test/app.test.sh", RUNNING),
     "browser": ("frontend/e2e/", BROWSER),
 }
-# Tests of the API's folder that call no API.
-UNITS = {f"backend/tests/{name}.py" for name in ("test_forest", "test_measure")}
+# Files, and single tests, that test at another level than the rest of their suite.
+FILES = {
+    "backend/tests/test_forest.py": UNIT,
+    "backend/tests/test_measure.py": UNIT,
+    "backend/tests/test_alerts.py": DATABASE,
+}
+LEVELS = {
+    "backend/tests/test_measure.py: test_a_short_run_does_exactly_what_it_said": PRETENDED,
+    "test/app.test.sh: no commit holds a password, an enrolment secret, the pepper or a private "
+    "key from secrets/, network/.env or network/organizations/": HISTORY,
+    "test/app.test.sh: in both servers, a caller who hangs up counts until the API is done": ALONE,
+    "frontend/e2e/access.spec.ts: every page passes axe and has no sideways scroll at 375, 768, "
+    "1024 and 1440 px": INVENTED,
+    "frontend/e2e/alerts.spec.ts: when the answer to a closing is lost, the page finds the closed "
+    "case and takes the focus to it": INVENTED,
+    "frontend/e2e/consumer.spec.ts: every screen of the check passes axe and has no sideways "
+    "scroll": INVENTED,
+}
 
 
 class Refused(Exception):
@@ -51,7 +71,7 @@ class NamedTest:
 
     @property
     def level(self) -> str:
-        return UNIT if self.file in UNITS else SUITES[self.suite][1]
+        return LEVELS.get(str(self)) or FILES.get(self.file) or SUITES[self.suite][1]
 
 
 @dataclass(frozen=True)
@@ -216,20 +236,36 @@ The levels:
   the pages run in a pretended browser.
 - **API with a pretended ledger**: requests to the whole API with a real PostgreSQL. The ledger's
   answers are made up.
+- **part of the API with a database**: functions of the API called directly, with a real PostgreSQL.
+  No request is sent, and the test itself writes the rows that they read.
 - **running system**: the containers of this computer, with the real ledger. All four organisations
   are on it.
-- **browser, on the running system**: the pages in Chromium, with the same system behind them."""
+- **web server alone**: the image of the web server in a container of its own, for this test only,
+  with something that never answers in the place of the API.
+- **browser, on the running system**: the pages in Chromium, with the same system behind them.
+- **browser, with invented answers**: the pages in Chromium, from the running web server. The test
+  itself makes up, changes or drops answers of the API. So it shows how a page looks and behaves,
+  and not that the system gives such an answer.
+- **Git history**: a search in all commits of this copy of the project. Nothing is started."""
 
 
 def the_run(stored: dict) -> str:
     computer, versions = stored["computer"], stored["versions"]
     changed = ", with changes that were not committed" if stored["changed_files"] else ""
+    # A run from before this was looked at does not say it.
+    contract = "not checked whether the running contract is that of this version"
+    if "contract" in stored:
+        contract = (
+            f"{stored['contract']}, compared before the run: in the containers of all four "
+            "organisations, the compiled files and the list of packages are those of this version"
+        )
     rows = [
         ["Date", stored["date"]],
         ["Version of the project", f"commit {stored['commit']}{changed}"],
         ["Computer", f"{computer['processor']}, {computer['processors']} processors, "
                      f"{computer['memory_gib']} GiB, kernel {computer['kernel']}"],
         *([name, version] for name, version in versions.items()),
+        ["Contract", contract],
         ["Time", f"{stored['minutes']} minutes"],
     ]  # fmt: skip
     suites = [
@@ -239,8 +275,16 @@ def the_run(stored: dict) -> str:
     ]  # fmt: skip
     heads = ["Suite", "Command", "Passed", "Failed", "Skipped", "Ended well", "Seconds"]
     skipped = [f"- {each}" for suite in stored["suites"].values() for each in suite["skipped"]]
-    parts = ["## The run", table(["", ""], rows), "All tests of each suite, named below or not:"]
+    parts = ["## The run", table(["", ""], rows), "All tests of each suite, named above or not:"]
     parts.append(table(heads, suites))
+    left_out = [
+        f"- {each}" for one in stored["suites"].values() for each in one.get("left_out", [])
+    ]
+    if left_out:
+        parts.append(
+            "Left out by this command:\n\n" + "\n".join(left_out) + "\n\nThe run replaces the "
+            "files that it compares. `bash app.sh test` runs it."
+        )
     if skipped:
         parts.append("Skipped, so not run:\n\n" + "\n".join(skipped))
     return "\n\n".join(parts)
@@ -277,11 +321,11 @@ def the_lines(evidence: Evidence, stored: dict) -> str:
 
 
 def known(audit: dict) -> str:
+    found = ", ".join(f"{each['package']} ({each['what']})" for each in audit["found"])
+    said = [f"**{found}**"] if found else []
     if audit["not_done"]:
-        return f"**not done**: {audit['not_done']}"
-    if not audit["found"]:
-        return "none known"
-    return "**" + ", ".join(f"{each['package']} ({each['what']})" for each in audit["found"]) + "**"
+        said.append(f"**not done**: {audit['not_done']}")
+    return "; ".join(said) or "none known"
 
 
 def the_audits(audits: list[dict]) -> str:

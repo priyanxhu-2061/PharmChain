@@ -482,7 +482,8 @@ ask_for_passwords() {
 evidence() {
   local folder
   command -v uv >/dev/null || fail "uv is missing. See README.md."
-  if [[ " $* " != *" --tables "* ]]; then
+  # With any option it runs no test.
+  if (($# == 0)); then
     check_fabric
     check_browser_tests
     for folder in chaincode gateway frontend e2e; do

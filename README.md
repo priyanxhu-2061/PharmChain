@@ -215,6 +215,9 @@ alone it leaves four closed cases, which settle the alerts of its packs. If it s
 packs can stay in the regulator's list. So can a pack whose anomaly score alone was above the limit. It approves a recall of its own batch only. Run nothing else
 beside it, and do not run it while phones are using port 5174.
 
+It searches all commits for the secrets of this installation, so it needs a copy of the project made with
+`git clone`. In a ZIP download, which has no commits, it stops there with "could not read the commits".
+
 On a network that inspects HTTPS, the image build cannot verify the download
 servers. Give it that network's certificate file, without turning verification
 off:
@@ -1184,8 +1187,14 @@ have the open ports of all containers, and what `npm audit` and `pip-audit` knew
 day: "not done" means that the service gave no answer.
 
 `test/evidence.toml` names the tests of each line. Read a test before you name it there, and claim only what
-it shows. `app.sh test` checks that each named test exists and that the tables belong to the stored run.
-After a change of the named tests, run `evidence` again.
+it shows. After a change there, run `evidence --tables`: `app.sh test` checks that each named test exists and
+that the tables are those of the stored run. A test that this run did not have is then shown as "did not
+run", the tables say at the top that the run is not complete, and `evidence --tables --check` ends with an
+error until the next `evidence`. A test that was changed under the same name keeps its stored result; the
+commit in the tables says which version ran.
+
+`evidence` refuses to start if the running contract is not that of this folder. A finished run replaces the
+stored results, also if a test failed; Git keeps the old ones if they were committed.
 
 Not part of it: `network/test/network.test.sh`, which stops parts of the network, and
 `app.sh evaluate test --check`, which repeats the measured detection.

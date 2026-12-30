@@ -314,19 +314,38 @@ absent -qF -f "$tmp/file-secrets" "$tmp/inspect" ||
   fail "docker inspect shows a database password, the pepper or a private key"
 echo "ok: docker inspect shows no database password, no pepper and no private key"
 
-# Every change of every commit that this copy of the project has, merges and files that Git calls
-# binary included. "file-secrets" holds the values, and for a key each line of it.
+# All secrets of the installation: also the passwords of the certificate authorities and the enrolment
+# secrets (network/.env), the key for phones, and the keys of peers, orderer, administrators and
+# gateways. Of a key each line is searched for. Written to files that only this user can read.
+grep -rlE -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' secrets network/organizations >"$tmp/key-files" ||
+  fail "found no private key"
+for org in "${ORGS[@]}"; do
+  grep -qxF "network/organizations/$(org_domain "$org")/users/gateway/msp/keystore/key.pem" "$tmp/key-files" ||
+    fail "the search for keys has missed the key of gateway-$org"
+done
 {
   cat "$tmp/file-secrets"
-  for org in "${ORGS[@]}"; do
-    grep -hv '^-----' "network/organizations/$(org_domain "$org")/users/gateway/msp/keystore/key.pem"
-  done
-} >"$tmp/git-secrets"
-git log --all --patch -m --text >"$tmp/history" || fail "could not read the commits"
+  xargs -d '\n' grep -hv '^-----' <"$tmp/key-files"
+  sed -n 's/^[A-Z_]*=//p' network/.env
+} >"$tmp/all-secrets"
+absent -qE '^.{0,15}$' "$tmp/all-secrets" || fail "a line among the secrets is so short that it proves nothing"
+[[ $(sed -n 's/^[A-Z_]*=//p' network/.env | wc -l) == 19 ]] || fail "network/.env does not hold its 19 secrets"
+# holds_no_secret FILE : none is in it. A copy with one more line, a secret of network/.env, shows that
+# the search would find it.
+holds_no_secret() {
+  LC_ALL=C absent -qaF -f "$tmp/all-secrets" "$1" || return 1
+  { cat "$1" && echo && tail -n 1 "$tmp/all-secrets"; } >"$tmp/planted"
+  LC_ALL=C grep -qaF -f "$tmp/all-secrets" "$tmp/planted" || fail "the search for secrets proves nothing"
+  rm "$tmp/planted"
+}
+
+# Every change of every commit that this copy of the project has, merges and files that Git calls
+# binary included.
+git log --all --patch -m --text >"$tmp/history" || fail "could not read the commits: this needs a copy made with Git"
 grep -qF 'compose.yaml' "$tmp/history" || fail "the commits read do not even hold compose.yaml"
-absent -qaF -f "$tmp/git-secrets" "$tmp/history" || fail "a key, a password or the pepper is in a commit"
+holds_no_secret "$tmp/history" || fail "a secret of this installation is in a commit"
 rm "$tmp/history"
-echo "ok: no commit holds a password, the pepper or a private key of this installation"
+echo "ok: no commit holds a password, an enrolment secret, the pepper or a private key from secrets/, network/.env or network/organizations/"
 
 # Looks through every file the gateway's user can read, and the environment, for PEM private
 # keys, and prints a SHA-256 of each one's contents and where it is. The same for the pepper, whose
@@ -1938,7 +1957,7 @@ exec {hold_in}>&- {hold_out}<&-
 sleep 1
 answer 400 no-store "$WEB/api/v1/verify/scan" -X POST
 phone_answer 400 no-store /api/v1/verify/scan -X POST
-echo "ok: both servers allow 5 checks a second and 20 at once for an address, answer 429 above that, and let the staff work"
+echo "ok: both servers stop some of 40 checks sent one after another, and one more while 20 are open, with 429, and let the staff work"
 
 # With no API, neither server writes the address of a buyer down. Two containers of their own, on a
 # network where nothing is called "api"; the log line of another path shows that the search works.
@@ -2079,7 +2098,7 @@ grep -qF "A-$run" "$tmp/dump" || fail "the copy of the database does not even ho
 absent -qiF -f <(sed -n 's/^code //p' "$tmp/session-secrets") "$tmp/dump" || fail "a scratch code is in the database"
 absent -qiF -f <(sed -n 's/^\(wrong-code\|device\) //p' "$tmp/session-secrets") "$tmp/dump" ||
   fail "a wrong code or a device secret is in the database"
-absent -qF -f "$tmp/file-secrets" "$tmp/dump" || fail "a key, a password or the pepper is in the database"
+holds_no_secret "$tmp/dump" || fail "a key, a password or the pepper is in the database"
 echo "ok: the database holds no scratch code, no device secret, no pepper, no password in plain text and no key"
 
 # The blocks as the regulator's peer keeps them. What a transaction says is in them as plain text.
@@ -2089,13 +2108,13 @@ docker exec "peer0.$(org_domain regulator)" sh -c \
 grep -qaF "${a[0]}" "$tmp/blocks" || fail "the blocks read do not even hold a pack of this run"
 absent -qaiF -f <(sed -n 's/^\(code\|wrong-code\|device\|device-hash\) //p' "$tmp/session-secrets") "$tmp/blocks" ||
   fail "a scratch code, or a device's secret or hash, is on the ledger"
-absent -qaF -f "$tmp/file-secrets" "$tmp/blocks" || fail "a key, a password or the pepper is on the ledger"
+holds_no_secret "$tmp/blocks" || fail "a secret of this installation is on the ledger"
 # Reasons and notes that this run typed in, and any email address.
 absent -qaF -e "test request" -e "test rejection" -e "test: " -e "case notes" "$tmp/blocks" ||
   fail "a reason or a note is on the ledger as plain text"
 LC_ALL=C absent -qaE '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[a-z]{2,})+' "$tmp/blocks" || fail "an email address is on the ledger"
 rm "$tmp/blocks"
-echo "ok: the blocks of the ledger hold no scratch code, no device, no key, no password, no email address and no typed reason"
+echo "ok: the blocks of the ledger hold no password, enrolment secret, pepper or private key of the installation, no email address, and no scratch code, device or typed reason of this run"
 
 # Last, so that the logs hold everything done above. Every container of both projects.
 {

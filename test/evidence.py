@@ -14,6 +14,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -138,6 +139,8 @@ class Suite:
     # What it prints is its report.
     is_output: bool = False
     needs_passwords: bool = False
+    # Tests that the environment above switches off. The tables name them.
+    left_out: tuple[str, ...] = ()
 
     @property
     def place(self) -> Path:
@@ -148,8 +151,8 @@ class Suite:
 NPM = ("npm", "test")
 FOR_PYTEST = (("PYTEST_ADDOPTS", '"--junitxml={report}"'),)
 # This run replaces the files that this test compares, so it has nothing to say about them yet.
-LATER = "--deselect=tests/test_evidence.py::test_the_stored_tables_belong_to_the_stored_results"
-FOR_API = (("PYTEST_ADDOPTS", f'"--junitxml={{report}}" {LATER}'),)
+LATER = ("tests/test_evidence.py", "test_the_stored_tables_belong_to_the_stored_results")
+FOR_API = (("PYTEST_ADDOPTS", f'"--junitxml={{report}}" --deselect={"::".join(LATER)}'),)
 FOR_NODE = (
     (
         "NODE_OPTIONS",
@@ -160,7 +163,7 @@ SUITES = {
     each.name: each
     for each in (
         Suite("api", "bash app.sh test", ("bash", "app.sh", "test"), from_pytest, "backend",
-              FOR_API),
+              FOR_API, left_out=(f"backend/{': '.join(LATER)}",)),
         Suite("ml", "bash app.sh test-ml", ("bash", "app.sh", "test-ml"), from_pytest, "ml",
               FOR_PYTEST),
         Suite("gateway", "(cd gateway && npm test)", NPM, from_node, "gateway", FOR_NODE),
@@ -252,6 +255,7 @@ class Running:
             "passed": sum(result == "passed" for _, result in seen),
             "failed": sorted(name for name, result in results.items() if result == "failed"),
             "skipped": sorted(name for name, result in results.items() if result == "skipped"),
+            "left_out": list(suite.left_out),
             "ended_well": process.returncode == 0 and bool(seen),
         }
         self.found[suite.name] = (seen, said)
@@ -381,6 +385,46 @@ def containers(machine: Machine) -> list[dict]:
     return sorted(found, key=lambda each: each["name"])
 
 
+# --- The contract ---
+
+# Prints the hashes of the compiled files and of the list of packages in a folder. The image of the
+# contract has hardly any program but Node.
+HASHES = """
+const { readdirSync, readFileSync } = require("fs");
+const { createHash } = require("crypto");
+const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
+process.chdir(process.argv[1]);
+const files = readdirSync("dist", { recursive: true, withFileTypes: true })
+    .filter(each => each.isFile()).map(each => `${each.parentPath}/${each.name}`).sort();
+for (const file of [...files, "package-lock.json"]) console.log(file, hash(file));
+"""
+
+
+def contract(machine: Machine) -> str:
+    """The image of the contract that runs. Refuses if it holds other code than this folder: then
+    the tests on the running system would be about another version than the tables say. Only reads;
+    the folder is compiled into a temporary one."""
+    with tempfile.TemporaryDirectory() as folder:
+        compiler = "chaincode/node_modules/.bin/tsc"
+        machine.say(compiler, "--project", "chaincode", "--outDir", f"{folder}/dist")
+        shutil.copy(ROOT / "chaincode" / "package-lock.json", folder)
+        here = machine.say("node", "-e", HASHES, folder)
+    for org in ORGS:
+        there = machine.say(
+            "docker", "exec", f"{org}-medishield", "node", "-e", HASHES, "/opt/chaincode"
+        )
+        if there != here:
+            raise Refused(
+                f"The contract of {org} runs other code than this folder has. Nothing was run. "
+                "To deploy it: bash network/network.sh deploy"
+            )
+    names = {
+        machine.say("docker", "inspect", "-f", "{{.Config.Image}}", f"{org}-medishield")
+        for org in ORGS
+    }
+    return ", ".join(sorted(names))
+
+
 # --- What the run adds ---
 
 COUNTED = (*TABLES, "users", "investigations")
@@ -413,6 +457,8 @@ It uses the running system, and leaves data behind. WHAT IS ON THE LEDGER CAN NE
   port 5174 to the network for about half a minute.
 - The browser tests (test-ui) add medicines and batches named UI-..., with about 20 packs, their
   shipments, sales, checks, recalls, alerts and closed cases.
+The results replace the stored ones in results/tests, also if a test fails. Git keeps the old
+ones, if they were committed.
 Type {WORD} to go on: """
 
 
@@ -461,6 +507,7 @@ def run(machine: Machine, read: Callable[[str], str], folder: Path, passwords: d
     tables.check_names(evidence)
     if unhealthy := machine.unhealthy():
         raise Refused("The system is not ready: " + "; ".join(unhealthy) + ".")
+    image = contract(machine)
     confirm(read)
     since, date, before = time.monotonic(), stamp(), amounts(machine)
     commit = machine.say("git", "rev-parse", "HEAD")
@@ -483,6 +530,7 @@ def run(machine: Machine, read: Callable[[str], str], folder: Path, passwords: d
         "changed_files": bool(changed),
         "computer": machine.computer(),
         "versions": versions(machine),
+        "contract": image,
         "suites": {name: running.found[name][1] for name in SUITES},
         "results": {name: seen[name] for name in evidence.tests if name in seen},
         "added": {name: after[name] - count for name, count in before.items()},
