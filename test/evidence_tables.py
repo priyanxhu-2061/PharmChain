@@ -41,8 +41,8 @@ FILES = {
 }
 LEVELS = {
     "backend/tests/test_measure.py: test_a_short_run_does_exactly_what_it_said": PRETENDED,
-    "test/app.test.sh: no commit holds a password, an enrolment secret, the pepper or a private "
-    "key from secrets/, network/.env or network/organizations/": HISTORY,
+    "test/app.test.sh: no commit holds a password of the database or a certificate authority, an "
+    "enrolment secret, the pepper or a private key of this installation": HISTORY,
     "test/app.test.sh: in both servers, a caller who hangs up counts until the API is done": ALONE,
     "frontend/e2e/access.spec.ts: every page passes axe and has no sideways scroll at 375, 768, "
     "1024 and 1440 px": INVENTED,

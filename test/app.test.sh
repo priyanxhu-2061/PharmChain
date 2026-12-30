@@ -317,20 +317,40 @@ echo "ok: docker inspect shows no database password, no pepper and no private ke
 # All secrets of the installation: also the passwords of the certificate authorities and the enrolment
 # secrets (network/.env), the key for phones, and the keys of peers, orderer, administrators and
 # gateways. Of a key each line is searched for. Written to files that only this user can read.
-grep -rlE -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' secrets network/organizations >"$tmp/key-files" ||
-  fail "found no private key"
-for org in "${ORGS[@]}"; do
-  grep -qxF "network/organizations/$(org_domain "$org")/users/gateway/msp/keystore/key.pem" "$tmp/key-files" ||
-    fail "the search for keys has missed the key of gateway-$org"
-done
-{
-  cat "$tmp/file-secrets"
-  xargs -d '\n' grep -hv '^-----' <"$tmp/key-files"
-  sed -n 's/^[A-Z_]*=//p' network/.env
-} >"$tmp/all-secrets"
-absent -qE '^.{0,15}$' "$tmp/all-secrets" || fail "a line among the secrets is so short that it proves nothing"
-[[ $(sed -n 's/^[A-Z_]*=//p' network/.env | wc -l) == 19 ]] || fail "network/.env does not hold its 19 secrets"
-# holds_no_secret FILE : none is in it. A copy with one more line, a secret of network/.env, shows that
+# Stops if a kind is missing, because the search would pass without it.
+list_secrets() {
+  local org place file wanted=(token label web)
+  grep -rlE -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' secrets network/organizations >"$tmp/key-files" ||
+    fail "found no private key"
+  {
+    cat "$tmp/file-secrets"
+    xargs -d '\n' grep -hv '^-----' <"$tmp/key-files"
+    sed -n 's/^[A-Z_]*=//p' network/.env
+  } >"$tmp/all-secrets"
+  absent -qE '^.{0,15}$' "$tmp/all-secrets" || fail "a line among the secrets is so short that it proves nothing"
+  [[ $(sed -n 's/^[A-Z_]*=//p' network/.env | wc -l) == 19 ]] || fail "network/.env does not hold its 19 secrets"
+  for file in secrets/db-password secrets/db-app-password secrets/pepper; do
+    grep -qxF -f "$file" "$tmp/all-secrets" || fail "the list of secrets lacks $file"
+  done
+  # There only after "up --phone".
+  [[ ! -e secrets/phone-private.pem ]] || wanted+=(phone)
+  for file in "${wanted[@]}"; do
+    grep -qxF "secrets/$file-private.pem" "$tmp/key-files" || fail "the list of secrets lacks secrets/$file-private.pem"
+  done
+  for org in "${ORGS[@]}" orderer; do
+    if [[ $org == orderer ]]; then
+      wanted=(orderer/msp/keystore/ orderer/tls/ users/Admin/msp/keystore/ ca-admin/msp/keystore/)
+    else
+      wanted=(peer/msp/keystore/ peer/tls/ users/Admin/msp/keystore/ users/gateway/msp/keystore/ ca-admin/msp/keystore/)
+    fi
+    for place in "${wanted[@]}"; do
+      grep -qF "network/organizations/$(org_domain "$org")/$place" "$tmp/key-files" ||
+        fail "the list of secrets lacks a key of $org in $place"
+    done
+  done
+}
+list_secrets
+# holds_no_secret FILE : none is in it. A copy with one more line, the last of the secrets, shows that
 # the search would find it.
 holds_no_secret() {
   LC_ALL=C absent -qaF -f "$tmp/all-secrets" "$1" || return 1
@@ -345,7 +365,7 @@ git log --all --patch -m --text >"$tmp/history" || fail "could not read the comm
 grep -qF 'compose.yaml' "$tmp/history" || fail "the commits read do not even hold compose.yaml"
 holds_no_secret "$tmp/history" || fail "a secret of this installation is in a commit"
 rm "$tmp/history"
-echo "ok: no commit holds a password, an enrolment secret, the pepper or a private key from secrets/, network/.env or network/organizations/"
+echo "ok: no commit holds a password of the database or a certificate authority, an enrolment secret, the pepper or a private key of this installation"
 
 # Looks through every file the gateway's user can read, and the environment, for PEM private
 # keys, and prints a SHA-256 of each one's contents and where it is. The same for the pepper, whose
@@ -2092,6 +2112,8 @@ for i in 1 2 3 4 5 6; do
 done
 echo "ok: X-Forwarded-For does not get around the limit on failed logins"
 
+# For the database and the ledger, also the passwords of this run's users.
+printf '%s\n' "$mfr_password" "$pha_password" "$reg_password" "$dst_password" "$wrong_password" >>"$tmp/all-secrets"
 # Everything in the database, as text. Written to a file that only this user can read.
 docker exec "$db" pg_dump -U medishield medishield >"$tmp/dump" || fail "could not read the database"
 grep -qF "A-$run" "$tmp/dump" || fail "the copy of the database does not even hold this run's batch"

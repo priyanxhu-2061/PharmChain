@@ -218,17 +218,17 @@ tests = [
 [[line]]
 id = "N2"
 says = "Private keys, peppers and plaintext scratch codes never enter source control or the ledger"
-shows = "These secrets of this installation, as it is now, are in no commit of this copy of the project and in no block of the real ledger: the two passwords of the database, the passwords of the certificate authorities, the enrolment secrets, the pepper, the keys for tokens, labels and both web servers, and the keys of peers, orderer, administrators and gateways. They are searched for as they are written in their files. The blocks also hold none of the scratch codes that the same test had made. The API keeps no scratch code and sends none to a gateway."
+shows = "These secrets of this installation, as it is now, are in no commit of this copy of the project and in no block of the real ledger: the two passwords of the database, the passwords of the certificate authorities, the enrolment secrets, the pepper, the keys for tokens, labels and both web servers, and the keys of peers, orderer, administrators and gateways. They are searched for as they are written in their files. The blocks also hold none of the scratch codes that the same test had made, and neither the blocks nor the database hold the passwords of its four users in plain text. The API keeps no scratch code and sends none to a gateway."
 tests = [
   "backend/tests/test_units.py: test_no_scratch_code_is_kept_or_logged",
   "backend/tests/test_redeem.py: test_the_code_and_the_device_secret_are_kept_nowhere",
-  "test/app.test.sh: no commit holds a password, an enrolment secret, the pepper or a private key from secrets/, network/.env or network/organizations/",
+  "test/app.test.sh: no commit holds a password of the database or a certificate authority, an enrolment secret, the pepper or a private key of this installation",
   "test/app.test.sh: the blocks of the ledger hold no password, enrolment secret, pepper or private key of the installation, no email address, and no scratch code, device or typed reason of this run",
   "test/app.test.sh: the database holds no scratch code, no device secret, no pepper, no password in plain text and no key",
 ]
 not_tested = [
   { what = "The own signing keys of the certificate authorities", why = "they are in the Docker volumes of the authorities, and this test does not read them there" },
-  { what = "Passwords of users", why = "the system keeps only their hashes" },
+  { what = "Passwords of all other users", why = "the system keeps only their hashes, so there is nothing to search for. None is searched for in the commits." },
   { what = "Scratch codes of earlier packs, on the ledger and in the commits", why = "nobody has them any more: the system shows a code once and keeps only its verifier" },
 ]
 
@@ -366,7 +366,7 @@ tests = [
 [[line]]
 id = "S7"
 says = "rate limits"
-shows = "Of 40 checks sent one after another from one address, the running web servers, also the one for phones, let at least 15 pass first and stop some with 429. While 20 checks from an address are open, one more is stopped. After five wrong passwords for an email address the running API refuses the sixth try. With a pretended ledger, even the right scratch code must wait after ten wrong ones for a pack."
+shows = "Of 40 checks sent one after another from one address, the running web servers, also the one for phones, let at least 15 pass and stop some with 429. While 20 checks from an address are open, one more is stopped. After five wrong passwords for an email address the running API refuses the sixth try. With a pretended ledger, even the right scratch code must wait after ten wrong ones for a pack."
 tests = [
   "backend/tests/test_auth.py: test_the_sixth_attempt_after_five_failures_gives_429",
   "backend/tests/test_redeem.py: test_after_ten_wrong_codes_even_the_right_one_must_wait",
