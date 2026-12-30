@@ -994,8 +994,27 @@ def test_what_was_seen_stands_before_the_tables_and_says_when_it_was_written(res
     note, sentences = seen(*results)
     assert "after the results were known" in note
     assert [each.split(". ")[0] for each in sentences] == [str(n) for n in range(1, 11)]
-    for each in sentences:
-        assert len(re.findall(r"[.!?](?:\s|$)", each.split(". ", 1)[1])) == 1
+    assert all(each.endswith(".") for each in sentences)
+
+
+@pytest.mark.parametrize(
+    ("number", "said"),
+    [
+        (3, "Of the three severity levels, D and E had the highest F1 if only Medium or High"),
+        (3, "the score's warnings are Low, so D and E are then the same"),
+        (3, "of B, but only narrowly (difference 0.015, 95 % interval 0.001 to 0.029)."),
+        (5, "The score knows the age of a recorded sale, and in the simulation checks more than"),
+        (5, "nearly always those of copies, which could favour it. But in no run did the score"),
+        (5, "at such an age, so this added no pack to those that the rules found. In E, "),
+        (7, "before anybody had checked a copy, or although nobody ever did"),
+        (8, "one assumption was changed at a time, see “Other assumptions, with the present"),
+        (9, "In none of the six changed cases is it shown that the score raised F1"),
+        (10, "nobody had checked a copy of 7.2 of them, and no rule warned about the other 30.9."),
+    ],
+)
+def test_the_words_of_what_was_seen_are_exact(results, number, said):
+    assert said in seen(*results)[1][number - 1]
+    assert any(title.startswith(tables.OTHER) for title in sections(text_of(*results)))
 
 
 def test_a_trial_has_no_such_sentences(files):
@@ -1038,6 +1057,13 @@ def test_every_figure_of_what_was_seen_is_that_of_the_runs(results):
     def pair(first, second):
         return [mean(each, name) for name in ("tp", "fp", "f1") for each in (first, second)]
 
+    of_b, of_d = (
+        present[system][severity]["each_run"]["f1"]
+        for system, severity in (("B", "all"), ("D", "medium_or_above"))
+    )
+    by = [one - other for one, other in zip(of_b, of_d, strict=True)]
+    reach = 2.0452296421327 * stdev(by) / 30**0.5  # Student's t for 30 runs
+    narrowly = [f"{each:.3f}" for each in (fmean(by), fmean(by) - reach, fmean(by) + reach)]
     copied = tables.number(fmean(tested["packs"]["each_run"]["copied"]), 1)
     main = pair("D", "B")
     middle = "medium_or_above"
@@ -1050,6 +1076,7 @@ def test_every_figure_of_what_was_seen_is_that_of_the_runs(results):
         [
             *(mean("D", name, middle) for name in ("tp", "fp", "f1")),
             *(mean("D", "f1"), mean("E", "f1"), mean("D", "f1", "high"), mean("B", "f1")),
+            *(narrowly[0], "95", *narrowly[1:]),
         ],
         [
             *(mean(each, "f1") for each in "DEBC"),
@@ -1130,6 +1157,12 @@ CHANGES = {
         lambda t, p: [
             times(each["medium_or_above"], "f1", 1.1)
             for each in (t["results"]["present"]["D"], t["results"]["present"]["E"])
+        ],
+    ),
+    "Medium or High is far below B": (
+        3,
+        lambda t, p: [
+            times(t["results"]["present"][each]["medium_or_above"], "f1", 0.95) for each in "DE"
         ],
     ),
     "the score does not lower F1": (4, lambda t, p: f1_interval(t, -0.01, 0.01)),

@@ -640,16 +640,20 @@ def severity_with_the_best_balance(results: Results, fits: Fits) -> str:
             compared(f1, results.each_run(system, "f1", severity)) == "above"
             for system, severity in (("D", "all"), ("E", "all"), ("D", "high"))
         ),
-        compared(f1, results.each_run("B", "f1")) == "below",
     )
+    below_b = asdict(measures.difference(results.each_run("B", "f1"), f1))
+    # "Only narrowly".
+    fits(side(below_b) == "above", below_b["mean"] < 0.02, SEVERITY[SCORE] == "LOW")
+    low, high = (number(below_b[end], 3) for end in ("low", "high"))
     tp, fp, best = (mean_of(results, "D", name, middle) for name in ("tp", "fp", "f1"))
     return (
-        "D and E had their best balance, the highest F1, if only warnings of severity Medium or "
-        f"High count: both then found {tp} copied packs, warned about {fp} honest packs and had an "
-        f"F1 of {best}, against {mean_of(results, 'D', 'f1')} (D) and "
-        f"{mean_of(results, 'E', 'f1')} (E) with all warnings and "
-        f"{mean_of(results, 'D', 'f1', 'high')} with High alone, but still below the "
-        f"{mean_of(results, 'B', 'f1')} of B."
+        "Of the three severity levels, D and E had the highest F1 if only Medium or High warnings "
+        "count (the score's warnings are Low, so D and E are then the same): both then found "
+        f"{tp} copied packs, warned about {fp} honest packs and had an F1 of {best}, against "
+        f"{mean_of(results, 'D', 'f1')} (D) and {mean_of(results, 'E', 'f1')} (E) with all "
+        f"warnings and {mean_of(results, 'D', 'f1', 'high')} with High alone. This is still below "
+        f"the {mean_of(results, 'B', 'f1')} of B, but only narrowly (difference "
+        f"{number(below_b['mean'], 3)}, 95 % interval {low} to {high})."
     )
 
 
@@ -688,11 +692,13 @@ def age_of_the_sale(results: Results, fits: Fits) -> str:
     fits(none("E", old), none("C", old), none("C", recent))
     e, unsold, c = means("E", recent), means("E", unknown), means("C", unknown)
     return (
-        "In no run did the score alone warn about a pack more than "
-        f"{evaluate.SALE_AGE_DAYS} days after its sale, so the late checks that favour the score "
-        f"added no pack to those that the rules found: in E, it alone warned about {e[0]} copied "
-        f"and {e[1]} honest packs up to that age and about {unsold[0]} and {unsold[1]} without a "
-        f"recorded sale, and in C only about packs without a recorded sale ({c[0]} and {c[1]})."
+        "The score knows the age of a recorded sale, and in the simulation checks more than "
+        f"{evaluate.SALE_AGE_DAYS} days after the sale are nearly always those of copies, which "
+        "could favour it. But in no run did the score alone warn about a pack at such an age, so "
+        f"this added no pack to those that the rules found. In E, it alone warned about {e[0]} "
+        f"copied and {e[1]} honest packs up to that age and about {unsold[0]} and {unsold[1]} "
+        f"without a recorded sale, and in C only about packs without a recorded sale ({c[0]} and "
+        f"{c[1]})."
     )
 
 
@@ -725,12 +731,15 @@ def warnings_by_luck(results: Results, fits: Fits) -> str:
     )
     by_luck = {each: mean_of(results, each, "by_luck") for each in "BCDE"}
     return (
-        f"More warnings were right by luck in D ({by_luck['D']} of {mean_of(results, 'D', 'tp')} "
-        f"copied packs with a warning) and E ({by_luck['E']} of {mean_of(results, 'E', 'tp')}) "
-        f"than in B ({by_luck['B']}) and C ({by_luck['C']})."
+        "More copied packs had a warning that was right by luck (it came before anybody had "
+        "checked a copy, or although nobody ever did) in D "
+        f"({by_luck['D']} of {mean_of(results, 'D', 'tp')} copied packs with a warning) and E "
+        f"({by_luck['E']} of {mean_of(results, 'E', 'tp')}) than in B ({by_luck['B']}) and C "
+        f"({by_luck['C']})."
     )
 
 
+OTHER = "Other assumptions, with the present values"
 FEW_BUYERS, MANY_COPIES = ("buyers_who_check", 0.1), ("copied_packs", 0.1)
 
 
@@ -753,6 +762,7 @@ def assumptions_and_rules(results: Results, fits: Fits) -> str:
         return f"{d} against {b}"
 
     return (
+        f"In six further cases, one assumption was changed at a time, see “{OTHER}”. "
         "Whether D or B had the higher F1 depends on the assumptions, and in the same way for E "
         f"and C: when {percent(FEW_BUYERS[1])} of the buyers check, it was D ({both(FEW_BUYERS)}), "
         f"when {percent(MANY_COPIES[1])} of the packs are copied, no difference is shown "
@@ -765,9 +775,9 @@ def assumptions_and_score(results: Results, fits: Fits) -> str:
         expected = "around" if name == FEW_BUYERS else "below"
         fits(*(checked_side(each) == expected for each in case["differences"]))
     return (
-        "The score raised F1 in none of the six changed cases: in five of them it lowered F1 both "
-        f"in E against D and in C against B, and when {percent(FEW_BUYERS[1])} of the buyers "
-        "check, no effect on F1 is shown."
+        "In none of the six changed cases is it shown that the score raised F1: in five of them it "
+        "lowered F1 both in E against D and in C against B, and when "
+        f"{percent(FEW_BUYERS[1])} of the buyers check, no effect on F1 is shown."
     )
 
 
@@ -789,7 +799,8 @@ def copied_packs_not_found(results: Results, fits: Fits) -> str:
     return (
         f"E did not find {e[0]} copied packs in a run: nobody had checked a copy of {e[1]} of "
         f"them, and a copy of the other {e[2]} was checked but neither a rule nor the score "
-        f"warned; B did not find {b[0]}, which were {b[1]} and {b[2]} in the same order."
+        f"warned. B did not find {b[0]}: nobody had checked a copy of {b[1]} of them, and no rule "
+        f"warned about the other {b[2]}."
     )
 
 
@@ -1372,7 +1383,7 @@ def variation_table(results: Results, name: str, show: Show) -> str:
 
 def variations(results: Results) -> list[str]:
     parts = [
-        heading(results, "Other assumptions, with the present values"),
+        heading(results, OTHER),
         "One assumption at a time was changed, on the same seeds. The values and the score's model "
         "stayed the same. If the share of attacks without a known code changes, the other two "
         "kinds keep their proportion. If fewer packs are copied, the same number of false alarms "
