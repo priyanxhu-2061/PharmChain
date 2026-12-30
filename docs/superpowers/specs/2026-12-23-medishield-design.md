@@ -540,7 +540,7 @@ Method, all limits and the way to repeat this are in `results/README.md`, and ev
 
 This was the plan: measure registration latency by group size, transfer latency, verification response time, committed transactions per second and detection time, at several concurrency levels. Report median, 95th percentile, sample size, hardware and network configuration.
 
-It was done with `test/measure.py` on one cloud computer with 4 processors, which runs all four organisations. A single sale took 2069 ms (median): the ledger closes a block after 2 s or with 10 writes, and a single write waits for that. With 16 sales at the same time the median was 496 ms, because they fill blocks. A single check of a label took 43.5 ms, and 617 ms with 32 at the same time. Then some checks are answered without the pack being judged, 13 of 2307 in this run. Judging a pack took 6.7 ms with one check and 11.4 ms with 500, in a nearly empty test database. All tables are in `results/performance/tables.md`. Times between real organisations were not measured.
+It was done with `test/measure.py` on one cloud computer with 4 processors, which runs all four organisations. A single sale took 2069 ms (median): the ledger closes a block after 2 s or with 10 writes, and a single write waits for that. With 16 sales at the same time the median was 496 ms, because they fill blocks. A single check of a label took 43.5 ms, and 617 ms with 32 at the same time. In the whole run, 13 of 2307 checks were answered without the pack being judged; at which level was not recorded. Judging a pack took 6.7 ms with one check and 11.4 ms with 500, in a nearly empty test database. All tables are in `results/performance/tables.md`. Times between real organisations were not measured.
 
 ### Requirements and their tests
 
@@ -631,7 +631,7 @@ No dates are given, because the deadline, team size and available hours are not 
 | 4b. Dashboards (implemented) | React application and the printable label sheet | The same path on screen |
 | 5. Consumer (built and tested here; the test with a real phone is open) | Consumer page, scanning, redemption, access from a phone, offline check | A phone redeems a printed label once; the second attempt is flagged |
 | 6. Detection (implemented) | Simulator, rules, model, review dashboard | An alert can be investigated and closed |
-| 7. Evaluation (implemented) | Functional, security, detection and performance runs | Results regenerate from the recorded seeds |
+| 7. Evaluation (implemented; exit test open: the last run of all tests is still to be made) | Functional, security, detection and performance runs | Results regenerate from the recorded seeds |
 | 8. Finalisation (next) | Report, diagrams, demonstration, viva preparation | Full rehearsal on the demonstration machine |
 
 Phase 2 carries the most technical risk. **If time runs short, cut in this order:** offline check, dashboard charts, distributor-specific screens. Do not cut chaincode authorisation, one-time redemption or the evaluation.
@@ -804,7 +804,7 @@ The measurement of times added packs named `PERF-` to the ledger of the project'
 **Known limits of Phase 7**
 
 - All figures on detection are about simulated packs. The assumptions, the rules and the evaluation come from the same project. Values and seeds that were fixed beforehand reduce this problem and do not remove it.
-- 30 runs show the spread by chance and not whether the assumptions are right.
+- The spread between the 30 runs is that of chance. It does not show whether the assumptions are right.
 - Some chosen values lie at an edge of the values that were tried, and the list was not widened.
 - A copied pack counts as found even if a buyer's own second phone caused the warning. Checks without judging and closed cases were not simulated.
 - The times are from one computer that runs all four organisations and the measuring program.

@@ -19,7 +19,8 @@ package = false
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # app.detection is read from the API's folder, so that the simulator and the API share one code.
-pythonpath = [".", "../backend"]
+# ../test has measure_tables.py, with which a test reads the stored times.
+pythonpath = [".", "../backend", "../test"]
 
 [tool.ruff]
 line-length = 100

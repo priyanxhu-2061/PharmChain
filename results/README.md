@@ -3,17 +3,18 @@
 This file explains the results in this folder: how they were obtained, what they show, what they do not
 show, and how to repeat them. Three questions were asked.
 
-| Question | Answer in short | Section |
+| Question | Answer in short | Where |
 | --- | --- | --- |
-| How many copied packs does each part of the detection find, and how many honest packs does it warn about? | In the simulation, all rules find more copies than the scan rules alone, with many more false alarms. The anomaly score lowers F1 | 1 to 3 |
-| How fast does the running system answer? | On one computer, about 2 s for a single write and less than 0.1 s for a single check | 4 |
-| Which test covers which requirement? | See [tests/tables.md](tests/tables.md) | 5 |
+| How many copied packs does each part of the detection find, and how many honest packs does it warn about? | In the simulation, all rules find more copies than the scan rules alone, with many more false alarms. The anomaly score lowers F1 | sections 1 to 3 |
+| How fast does the running system answer? | On one computer, about 2 s for a single write and less than 0.1 s for a single check | section 4 |
+| Which test covers which requirement? | See [tests/tables.md](tests/tables.md) | section 5 |
 
 **All results on detection are about simulated packs.** The project itself invented how buyers and copies
 behave. The results compare parts of the system under these assumptions. They are not the accuracy of
 MediShield in the real world, and no detection is complete.
 
-A test (`ml/tests/test_documents.py`) compares the figures in this file with the stored results.
+A test (`ml/tests/test_documents.py`) compares the figures in this file with the stored results. The commits are named
+as in the project's working copy; section 6 has their names in the public repository.
 
 ## 1. Detection: method
 
@@ -79,9 +80,12 @@ packs, and 610.4 of the honest packs were checked.
 | D: All rules | 84.6 | 79.9 | 0.515 | 0.855 | 0.642 |
 | E: All rules and score | 85.6 | 94.1 | 0.477 | 0.865 | 0.614 |
 
-- **The scratch code, the sale and the use help to find more copies, and they cost many false alarms.** D
+- **The scratch code and the use of it found more copies, and they cost many false alarms.** D
   found 84.6 copied packs and B 60.9, but D warned about 79.9 honest packs and B about 0.6. By F1, B is better
   than D.
+- **The rule on the sale (R2) gave almost only false alarms.** It warned about 17.1 honest packs in a run and 0.5 copied
+  ones, of which only 0.2 were found by no other rule of D. This comes from how the simulation is made (section 3)
+  and does not show that the rule is useless.
 - **In the application as it is, fewer than half of the warned packs were copied** (precision 0.477). Of the
   honest packs that somebody checked, a share of 0.154 got a warning.
 - Most false alarms come from ordinary behaviour that the simulation assumes: a family member who scans the
@@ -109,8 +113,9 @@ This is a result on one model, trained on simulated packs. It does not show that
 - **Severity.** If only warnings of severity Medium or High count, D and E are the same. They then found 81.4
   copied packs, warned about 38.8 honest ones and had an F1 of 0.742. This is below the 0.757 of B, but only
   narrowly.
-- **Delay.** From the first check of a copy, E needed 3.0 checks of copies on average until its warning, and B
-  7.3. Packs that were never found have no delay and are left out.
+- **Delay.** From the first check of a copy, E needed 3.0 checks of copies on average until its next warning, and B
+  7.3. New evidence for a warning that was already open ends the delay too. The two means are over
+  different packs, because those without such a warning are left out: E had 85.0 in a run and B 60.9.
 - **Luck.** 7.1 of the 85.6 copied packs that E warned about had their warning before anybody had checked a
   copy, or although nobody ever did. Such a warning is right by luck.
 - **Not found.** E did not warn about 13.4 copied packs in a run.
@@ -170,7 +175,9 @@ right. The changed assumptions above show a little of that.
 - Checks more than about 210 days after the sale are nearly always those of copies. This could favour the score,
   which knows the age of the sale. In these runs the score alone warned about no pack at such an age.
 - The sale of a pack whose code was copied is never recorded late, and a copy with an unknown code is never
-  checked before the genuine pack is sold. Real sales need not be so orderly.
+  checked before the genuine pack is sold. Nobody enters the right code for such a copy either. So a copy never sets
+  off R2, the rule on the sale, although R2 still warns about honest packs. This weighs against D and E. Real sales
+  need not be so orderly.
 - Other shares weigh against D and E, such as the 4 % of honest packs without a recorded sale when the buyer
   checks. They too are the project's own guess.
 
@@ -178,17 +185,18 @@ right. The changed assumptions above show a little of that.
 copied pack was warned about, and not whether the warning came from the copy.
 
 **Some things were not simulated:** checks that are answered without the pack being judged, because too many came
-at once (section 4); the closing of a case, after which the counting starts again; the regulator who works through
-the list day by day (the list was taken once, at the end of each run); recalled packs; records that do not match;
-and outcomes that are not known.
+at once or the database was slow (section 4); the closing of a case, after which the counting starts again; the
+regulator who works through the list day by day (the list was taken once, at the end of each run); recalled packs;
+records that do not match; and outcomes that are not known.
 
 **Some things were chosen after the results were known:**
 
 - the selection and the wording of what this file and the tables call seen;
 - the limit for the words "only narrowly": a difference in F1 of less than 0.02;
 - figures of `test.json` that no table shows. In this folder these are the differences in
-  [decision.md](decision.md) between the application as it is and each choice with chosen values, and between the
-  two sets of values of D. They were worked out later from the stored runs.
+  [decision.md](decision.md) between the application as it is and each choice with chosen values, between the two sets
+  of values of D, and between E with the chosen and D with the present ones. They were worked out later from the stored
+  runs.
 
 **The test seeds are used up.** Whoever changes the system because of these results cannot prove the change with
 the same seeds. That needs seeds that nobody has looked at, and a plan that is fixed first.
@@ -214,7 +222,8 @@ those of a short trial run before it, are in [performance/tables.md](performance
 **Why a write is faster when many come at once.** The ledger collects writes in a block and closes it after 2 s,
 or as soon as it holds 10 writes. A single write therefore waits for the 2 s to pass. With 16 at the same time a
 block is often full before that, so the median falls; 8 at the same time do not fill a block and wait as long as
-one. The 95th percentile stays above 2 s, because some writes are still in a block that is not full. The wait is a
+one. The 95th percentile stays above 2 s, because some writes are still in a block that is not full: above all the
+last ones of each round, when no more requests follow. With a steady flow their share could be another. The wait is a
 setting of the network, and not the time that the work takes.
 
 **A check does not write to the ledger** and has no such wait. More checks at once share the same processors: from
@@ -228,8 +237,8 @@ through the web server with its encryption, had a median of 48.8 ms.
 - They hold for this computer only. They are not compared with the published figures of other systems.
 - Except for the buyer alone, requests went past the web server and its limit of 5 checks a second for one address.
 - **Under load, some checks are answered without the pack being judged:** 13 of the 2307 checks in this run. The
-  buyer's result does not depend on it, but an alert can be missing until the next check of the pack. The simulation of sections
-  1 to 3 does not have this.
+  buyer's result does not depend on it, but an alert can be missing until the next check of the pack. The run stored
+  only their number, not at which load it happened. The simulation of sections 1 to 3 does not have this.
 - Each worker sent its next request after its last answer. What happens when more and more requests arrive was not
   measured.
 - The camera, the page and a phone's network are not in the times.
@@ -258,6 +267,25 @@ bash app.sh evidence --tables --check # makes the tables of the tests again from
 The first three compare every byte with the stored files. `evaluate test --check` needs a folder without uncommitted
 changes outside `results/detection/`. Equal bytes were tried on one computer only; on another one the bytes of a chart
 can differ. The last command ends with an error as long as the stored run is not complete.
+
+**The version of Python counts.** The stored results name Python 3.12.3, and `tune --check` and `test` refuse any other,
+also another 3.12. `ml/.python-version` makes uv take or fetch exactly this one. If a command says that the choice was
+made with other versions, correct the version. **Do not run `tune` without `--check` because of that message**: it
+would replace the choice that was fixed before the test.
+
+**The names of the commits.** The results name the commits of the project's working copy. The public repository has the
+same commits in the same order, but it names objects by SHA-256, so each commit has another name there:
+
+| Step | Working copy | Public repository |
+| --- | --- | --- |
+| Program of the tuning | `0f9bfcc` | `a7c4313` |
+| Choice committed | `79e275e` | `9e79875` |
+| Program of the test | `5957c44` | `5b9d86d` |
+| Results of the test committed | `ed4a82a` | `bfc7663` |
+| Program of the times | `686ac45` | `455cb8a` |
+
+For the run of all tests, [tests/tables.md](tests/tables.md) names the commit of the working copy. Its name in the public
+repository is known only after that commit is published, so it is in this table only if it was added later.
 
 A new measurement of times, `bash app.sh measure`, and a new run of all tests, `bash app.sh evidence`, **add data to the
 ledger for ever**. Read "Times of the running system" and "Requirements and their tests" in the [README](../README.md)

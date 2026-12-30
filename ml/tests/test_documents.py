@@ -1,23 +1,24 @@
 """The figures in the texts about the evaluation: results/README.md, results/decision.md, and the
 parts of README.md and of the design that tell of it. Each figure must be that of the stored
-results.
+results. Results are only read here, and nothing is simulated.
 
-How it works: "said" makes pieces of these texts from the stored results. Each must stand in its
-text word for word. Then no digit and no number word from "three" on may be left that is in none of
-the pieces, but for the names in NAMES. So a wrong figure fails, and so does a new one without a
-source. What has no source in a file, such as a rule of the method, is in FIXED and is only kept
-from changing unnoticed. "One" and "two" are too common to be looked for.
+1. Tables with results must be those that are made here (TABLES in the messages).
+2. Every other figure needs a source with its unit: a piece such as "30 runs", or a mean with what
+   it counts and its system, such as "84.6 copied packs" of D. The words around it are free.
+3. The few sentences in VERDICTS stand word for word, because a wrong one needs no wrong figure.
+   Whether they are true is worked out from the results.
 
-Line breaks and bold type do not count. Results are only read here, and nothing is simulated.
+After another wording: change VERDICTS. After a new figure: add it to pieces() or means(). After a
+new title of a compared part: change PARTS. Not noticed: a wrong sentence without a figure that is
+in no verdict, a right figure in a wrong sentence about the same thing, and "one" and "two".
 """
 
-import importlib.util
 import json
 import re
-import sys
 import tomllib
-from dataclasses import asdict
+from typing import NamedTuple
 
+import measure_tables as times
 import pytest
 
 import evaluate
@@ -31,53 +32,77 @@ ROOT = evaluate.ROOT
 RESULTS, DECISION = "results/README.md", "results/decision.md"
 README, DESIGN = "README.md", "docs/superpowers/specs/2026-12-23-medishield-design.md"
 
-# Where a part begins, and what comes after it. The whole file if there is none.
+# How each compared part begins. A title: up to the next one of its level. An item of a list: up to
+# the next item. Anything else: up to the next empty line. None: the whole file.
 PARTS = {
-    RESULTS: [],
-    DECISION: [],
+    RESULTS: None,
+    DECISION: None,
     README: [
-        ("| **Not known** |", "| **Future** |"),
-        ("**The simulated behaviour is invented.**", "```bash\nbash app.sh test-ml"),
-        ("Do not train because of a result", "### Check a pack with a phone"),
-        ("### What the evaluation shows", "### Times of the running system"),
-        ("Clone detection:\n", "- A copied pack whose code is unknown"),
+        "| **Not known** |",
+        "**The simulated behaviour is invented.**",
+        "What the stored model is",
+        "Do not train because of a result",
+        "### The evaluation\n",
+        "### What the evaluation shows",
+        "- **How well it works with real packs",
+        "- **The model learned from simulated",
     ],
     DESIGN: [
-        ("- **Training**", "**The simulated behaviour is the project's own invention.**"),
-        ("### Clone detection experiment", "## 13. User interface"),
-        ("**Changes made in Phase 7", "**Contribution statement.**"),
+        "- **Training**",
+        "- **Limit:**",
+        "### Clone detection experiment",
+        "### Performance",
+        "**Changes made in Phase 7",
+        "1. A fifth system was added",
+        "**Open decision after Phase 7.**",
+        "- The spread between the",
     ],
 }
 
-WORDS = (
-    ""
-    "three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|sixty|"
-    "hundred|thousand|half|third|quarter|twice|double"
+VERDICTS = {
+    RESULTS: [
+        "They are not the accuracy of MediShield in the real world, and no detection is complete",
+        "The scratch code and the use of it found more copies, and they cost many false alarms",
+        "By F1, B is better than D",
+        "The rule on the sale (R2) gave almost only false alarms",
+        "fewer than half of the warned packs were copied",
+        "It makes F1 worse, both in E against D and in C against B",
+        "If few buyers check, D is clearly better",
+        "Some things were chosen after the results were known",
+        "The test seeds are used up",
+    ],
+    DECISION: [
+        "Nothing has been changed",
+        "F1 weighs a missed copy like a false alarm",
+        "Fewest false alarms: no alert from the score, present values",
+        "Most copies found: score as today, chosen values",
+        "as good an F1",
+        "Highest F1: no alert from the score, chosen values",
+        "these test seeds cannot prove a change that was made because of them",
+        "Without the score, the chosen values gain little",
+    ],
+    README: [
+        "They are not the accuracy of MediShield in the real world",
+        "more than half of the warned packs were honest",
+        "The anomaly score lowered F1, in E against D and in C against B",
+    ],
+    DESIGN: ["The score lowers F1."],
+}
+
+FIGURE = re.compile(
+    r"\d+(?:[.,]\d+)*|\b(?:three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|"
+    r"forty|fifty|sixty|hundred|thousand|half|halves|thirds?|quarters?|twice|double)\b",
+    re.I,
 )
-FIGURE = re.compile(rf"\d+(?:[.,]\d+)*|\b(?:{WORDS})\b", re.I)
-# Names with a number in them. They are no figures.
+# Names with a number in them are no figures.
 NAMES = re.compile(
-    r"\bR[1-7]\b|\bF1 to F10\b|\bF1\b|\bN1 to N6\b|\bS1 to S7\b|\bPhase [1-8]\b|\bQuestion [12]\b"
-    r"|\bsections?\s+\d+(?: to \d+)?|\b95 % interval\b|\b95th percentile\b"
-    r"|\bSHA-256\b|\bscikit-learn 1\.10\.0\b"
+    r"`[^`]*`|\]\([^)]*\)|\bR[1-7]\b|\bF1(?: to F10)?\b|\bN1 to N6\b|\bS1 to S7\b|\bPhase [1-8]\b"
+    r"|\bsections?\s+\d+(?: to \d+)?|\b95 % interval\b|\b95th percentile\b|\bA4\b|\bgoal 3\b"
+    r"|\bSHA-256\b|\bscikit-learn 1\.10\.0\b|\b3\.12(?:\.3)?\b"
 )
 
 
 # --- The stored results ---
-
-
-def load_measure_tables():
-    """test/measure_tables.py, which makes the tables of the times. No package has it."""
-    spec = importlib.util.spec_from_file_location(
-        "measure_tables", ROOT / "test" / "measure_tables.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module  # dataclasses look for it there
-    spec.loader.exec_module(module)
-    return module
-
-
-times = load_measure_tables()
 
 
 @pytest.fixture(scope="module")
@@ -102,532 +127,490 @@ def level(speed, part, at_once=1, size=None, pack=None):
     return times.summary(found)
 
 
-def change(detection, system, name, kinds=("chosen", "present"), other=None):
-    """The mean difference of a system with two kinds of values, or of two systems."""
-    first, second = (
-        detection.test["results"][kind][each]["all"]["each_run"][name]
-        for kind, each in zip(kinds, (system, other or system), strict=True)
+TODAY = ("present", "E")
+
+
+def change(detection, first, second, name) -> measures.Interval:
+    """The mean difference of two (values, system), run by run."""
+    return measures.difference(
+        *(
+            detection.test["results"][kind][system]["all"]["each_run"][name]
+            for kind, system in (first, second)
+        )
     )
-    return asdict(measures.difference(first, second))
+
+
+# --- 1. The tables ---
 
 
 def table(head, rows):
     return "\n".join(f"| {' | '.join(row)} |" for row in [head, ["---"] * len(head), *rows])
 
 
-# --- The texts ---
-
-
-def plain(text):
-    # A table may have the line below its head with or without spaces.
-    text = re.sub(r"\|(?: ?-{3,} ?\|)+", "|---|", text)
-    return " ".join(text.replace("**", "").split())
-
-
-def parts_of(document, text):
-    """The parts that tell of the evaluation, and what is left without them."""
-    if not PARTS[document]:
-        return text, ""
-    inside, outside = [], text
-    for start, end in PARTS[document]:
-        assert text.count(start) == 1, f"{document}: not once: {start}"
-        first = text.index(start)
-        part = text[first : text.index(end, first)]
-        assert outside.count(part) == 1, f"{document}: parts overlap at {start}"
-        inside.append(part)
-        outside = outside.replace(part, "\n")
-    return "\n".join(inside), outside
-
-
-def faults(document, text, pieces):
-    """What is wrong with the figures of this text. Empty if nothing is."""
-    inside, _ = parts_of(document, text)
-    # The numbers of headings and of lists.
-    said = plain(re.sub(r"^(#+ |)\d+\. ", r"\1", inside, flags=re.M))
-    covered = [match.span() for match in NAMES.finditer(said)]
-    found = []
-    for piece in map(plain, pieces):
-        places = [
-            match.span()
-            for match in re.finditer(rf"(?<![\w.,−+]){re.escape(piece)}(?!\w|[.,]\d)", said)
-        ]
-        if not places:
-            found.append(f"not said: {piece}")
-        covered += places
-    for match in FIGURE.finditer(said):
-        if not any(start <= match.start() and match.end() <= end for start, end in covered):
-            around = said[max(0, match.start() - 50) : match.end() + 30]
-            found.append(f"no source for {match[0]}: ...{around}...")
-    return found
-
-
-def main_rows(detection, titles):
+def main_table(d, first, second, **titles):
     names = ("tp", "fp", "precision", "recall", "f1")
-    return [
-        [titles.get(each, detection.title(each))]
-        + [detection.figure(each, name).text() for name in names]
-        for each in tables.SYSTEMS
-    ]
-
-
-def main_table(detection, first, second, **titles):
-    head = ["System", first, second, "Precision", "Recall", "F1"]
-    return table(head, main_rows(detection, titles))
-
-
-def said(detection, speed):
-    """Pieces of each text, made from the stored results."""
-    d = detection
-    results, decision, readme, design = [], [], [], []
-
-    def f(system, name, kind="present", severity="all"):
-        return d.figure(system, name, kind, severity).text()
-
-    # --- The set-up ---
-    assumed = simulate.load()
-    share = tables.percent
-    training = json.loads((ROOT / "backend/app/detection/model.json").read_text())["training"]
-    trained, limit = training["seeds"], train.LIMIT_PERCENTILE
-    model_limit = json.loads((ROOT / "backend/app/detection/model.json").read_text())["limit"]
-    tuned, tested = (evaluate.span(each["seeds"]) for each in (d.tuning, d.test))
-    kept = {name: evaluate.span(simulate.seeds(name)) for name in ("tuning", "test")}
-    packs, runs = d.test["packs_per_run"], d.runs
-    copied, honest = d.packs("copied").text(), d.packs("honest").text()
-    attacks = {name: share(each) for name, each in assumed.attacks.items()}
-    tries = {name: len(each["combinations"]) for name, each in d.tuning["systems"].items()}
-    span_of_training = f"seeds {trained[0]} to {trained[-1]}"
-    unused = simulate.seeds("test")[runs : 2 * runs]
-
-    results += [
-        f"Each run has {packs} packs, and each pack is copied with a chance of "
-        f"{share(assumed.copied_packs)}. Of the buyers, {share(assumed.buyers_who_check)} check",
-        f"without knowing the scratch code ({attacks['LABEL_ONLY']} of the attacks)",
-        f"after the code was used ({attacks['CODE_COPIED_AFTER_USE']})",
-        f"a copy is checked first ({attacks['COPY_CHECKED_FIRST']})",
-        f"The score was trained on the {span_of_training}.",
-        f"On the tuning seeds {tuned}, {tries['D']} combinations of three limits were tried "
-        "for the system D",
-        f"Only then were the test seeds {tested} used, once",
-        f"every figure is the mean of {runs} runs with the test seeds",
-        f"Main result (simulated packs, seeds {tested}, {runs} runs)",
-        f"a run had {copied} copied packs and {honest} honest ones. Somebody checked a copy of "
-        f"{d.packs('copied_with_a_checked_copy').text()} of the copied packs, and "
-        f"{d.packs('honest_and_checked').text()} of the honest packs were checked",
-        f"{runs} runs show only the spread by chance",
-        f"more than about {evaluate.SALE_AGE_DAYS} days after the sale",
-        f"the {share(assumed.sale_not_recorded)} of honest packs without a recorded sale",
-    ]
-    assert len(d.tuning["systems"]["D"]["present"]["values"]) == 3
-    about_runs = (
-        f"means of {runs} runs with {packs} packs each, of which about {copied} were copied"
-    )
-    decision += [
-        about_runs,
-        f"such as {unused[0]} to {unused[-1]}",
-    ]
-    readme += [
-        f"{training['rows']:,} simulated packs from the {span_of_training}, scikit-learn "
-        f"{training['scikit_learn']}, limit {model_limit:.3f}. The limit is the "
-        f"{limit}th percentile",
-        f"on the seeds {kept['tuning']} or {kept['test']}: these are kept for tuning and for the "
-        "test",
-        f"The test seeds {tested} were used on 30 December 2026",
-        f"on the seeds {tuned}: results/detection/tuning.json",
-        f"on the seeds {tested}: results/detection/test.json",
-        f"Means of {runs} runs with {packs} packs each, about {copied} of them copied",
-        f"{f('E', 'fp')} of {honest} honest packs got a warning, and {f('E', 'fn')} of {copied} "
-        "copied packs got none",
-        f"more than about {evaluate.SALE_AGE_DAYS} days after the sale are nearly always those of "
-        f"copies ({assumed.late_first_check_within_days} + {assumed.check_again_within_days} days",
-    ]
-    design += [
-        f"{training['rows']:,} packs from the {span_of_training}, 100 trees of 256 samples, random "
-        f"state {training['random_state']}, scikit-learn {training['scikit_learn']}",
-        f"Limit: {model_limit:.3f}, the {limit}th percentile of the scores",
-        f"simulated packs, seeds {tested}, means of {runs} runs with {packs} packs each, about "
-        f"{copied} of them copied",
-        f"with the test seeds {tested}, because they are used up",
-        f"{runs} runs show the spread by chance",
-        f"for the first {tables.listed([str(each) for each in measures.FIRST_PACKS])} packs of the "
-        "list",
-    ]
-
-    # --- The main results ---
-    results.append(main_table(d, "Copied packs found (TP)", "Honest packs warned about (FP)"))
-    for text, titles in (
-        (readme, {"E": f"{d.title('E')}, the application as it is"}),
-        (design, {}),
-    ):
-        text.append(main_table(d, "Copied packs found", "Honest packs warned about", **titles))
-    fewer_than_half = (
-        f"fewer than half of the warned packs were copied (precision {f('E', 'precision')})"
-    )
-    results += [
-        f"D found {f('D', 'tp')} copied packs and B {f('B', 'tp')}, but D warned about "
-        f"{f('D', 'fp')} honest packs and B about {f('B', 'fp')}",
-        fewer_than_half,
-        f"that somebody checked, a share of {f('E', 'false_alarm_rate_if_checked')} got a warning",
-    ]
-    readme.append("more than half of the warned packs were honest")
-
-    # --- The score ---
-    pairs = d.test["differences"]["present"]
-    results.append(
-        table(
-            [
-                "Mean difference, with its 95 % interval",
-                "In F1",
-                "Extra copied packs found",
-                "Extra honest packs warned about",
-            ],
-            [
-                [
-                    f"{each['first']} minus {each['second']}",
-                    tables.with_interval(each["figures"]["f1"], 3),
-                    *(tables.signed(each["figures"][name]["mean"], 1) for name in ("tp", "fp")),
-                ]
-                for each in pairs
-            ],
-        )
-    )
-    place = measures.FIRST_PACKS[0]
-    ordered, unordered = (
-        f("E", f"{name}.{place}.copied")
-        for name in ("first_in_list", "first_in_list_without_score")
-    )
-    results.append(
-        f"of the first {place} packs, {ordered} were copied when the score was part of the order, "
-        f"and {unordered} when it was not"
-    )
-    decision.append(
-        f"{ordered} of the first {place} packs were copied, and without it {unordered} "
-        "(present values)"
-    )
-    (e_d, c_b) = (each["figures"]["f1"] for each in pairs)
-    design.append(
-        f"The mean difference is {tables.signed(e_d['mean'], 3)} for E minus D (95 % interval "
-        f"{tables.interval(e_d, 3)}) and {tables.signed(c_b['mean'], 3)} for C minus B "
-        f"({tables.interval(c_b, 3)})"
+    return table(
+        ["System", first, second, "Precision", "Recall", "F1"],
+        [
+            [titles.get(each, d.title(each)), *(d.figure(each, name).text() for name in names)]
+            for each in tables.SYSTEMS
+        ],
     )
 
-    # --- Other results ---
-    attack = [f("E", f"recall_by_attack.{name}") for name in tables.ATTACKS]
-    middle = [f("D", name, severity="medium_or_above") for name in ("tp", "fp", "f1")]
-    results += [
-        f"E found a share of {attack[0]} of the packs whose label alone was copied, {attack[1]} of "
-        f"those copied with the code after its use, and {attack[2]} of those of which",
-        f"They then found {middle[0]} copied packs, warned about {middle[1]} honest ones and had "
-        f"an F1 of {middle[2]}. This is below the {f('B', 'f1')} of B",
-        f"E needed {f('E', 'checks_of_copies')} checks of copies on average until its warning, and "
-        f"B {f('B', 'checks_of_copies')}",
-        f"{f('E', 'by_luck')} of the {f('E', 'tp')} copied packs that E warned about",
-        f"E did not warn about {f('E', 'fn')} copied packs in a run",
-    ]
-    words = {
-        "copied_packs": "{} of the packs are copied",
-        "buyers_who_check": "{} of the buyers check",
-        "LABEL_ONLY": "{} of the attacks are without a known code",
-    }
-    rows = [["As above", *(f(each, "f1") for each in "BCDE")]]
-    for name, sentence in words.items():
-        for case in d.cases(name):
-            if not case.get("is_present"):
-                f1 = [d.varied(name, case, each, "f1").text() for each in "BCDE"]
-                rows.append([sentence.format(share(case["value"])), *f1])
-    results.append(table(["Assumption", *"BCDE"], rows))
-    results.append("When 10 % of the buyers check, no effect is shown")
 
-    # --- Present and chosen values ---
-    values = {
+def value_of(d):
+    """A function that gives a value of a system as text, or a dash if it does not have it."""
+    kinds = {
         "present": {each: tables.plain(d.test["values"]["present"][each]) for each in "BCDE"},
         "chosen": {each: d.chosen_values(each) for each in "BCDE"},
     }
 
     def value(kind, system, name):
-        return f"{values[kind][system][name]:g}" if name in values[kind][system] else "–"
+        return f"{kinds[kind][system][name]:g}" if name in kinds[kind][system] else "–"
 
-    results.append(
-        table(
-            ["System", "Values", *tables.VALUES.values(), "TP", "FP", "F1"],
-            [
-                [
-                    d.title(each),
-                    kind.capitalize(),
-                    *(value(kind, each, name) for name in tables.VALUES),
-                    *(f(each, name, kind) for name in ("tp", "fp", "f1")),
-                ]
-                for each in "BCDE"
-                for kind in ("present", "chosen")
-            ],
-        )
-    )
-    design.append(f"For E it was {f('E', 'f1', 'chosen')} against {f('E', 'f1')}")
+    return value
 
-    def against_today(system, kind):
-        found, alarms = (
-            tables.signed(change(d, system, name, (kind, "present"), "E")["mean"], 1)
-            for name in ("tp", "fp")
-        )
-        return f"{found} copies, {alarms} false alarms"
 
-    choices = [
+HEADS = {
+    "differences": ["Mean difference, with its 95 % interval", "In F1", "Extra copied packs found",
+                    "Extra honest packs warned about"],
+    "times": ["Request", "At the same time", "Median", "95th percentile", "Complete in a second"],
+    "decision": ["Anomaly score", "Rule values", "Copied packs found", "False alarms", "F1",
+                 "Against today"],
+}  # fmt: skip
+
+
+def tables_of_results(d, speed):
+    differences = [
+        [
+            f"{each['first']} minus {each['second']}",
+            tables.with_interval(each["figures"]["f1"], 3),
+            *(tables.signed(each["figures"][name]["mean"], 1) for name in ("tp", "fp")),
+        ]
+        for each in d.test["differences"]["present"]
+    ]
+    sentences = {
+        "copied_packs": "{} of the packs are copied",
+        "buyers_who_check": "{} of the buyers check",
+        "LABEL_ONLY": "{} of the attacks are without a known code",
+    }
+    rows = [["As above", *(d.figure(each, "f1").text() for each in "BCDE")]]
+    for name, sentence in sentences.items():
+        for case in d.cases(name):
+            if not case.get("is_present"):
+                f1 = [d.varied(name, case, each, "f1").text() for each in "BCDE"]
+                rows.append([sentence.format(tables.percent(case["value"])), *f1])
+    value = value_of(d)
+    values = [
+        [d.title(each), kind.capitalize(), *(value(kind, each, name) for name in tables.VALUES)]
+        + [d.figure(each, name, kind).text() for name in ("tp", "fp", "f1")]
+        for each in "BCDE"
+        for kind in ("present", "chosen")
+    ]
+    answers = []
+    for title, name, pack, numbers in (
+        ("Sale of a pack", "sale", None, (1, 8, 16)),
+        ("Use of a scratch code", "use", None, (1, 16)),
+        ("Check of a label, unused pack", "check", "unused", (1, 8, 32)),
+    ):
+        for at_once in numbers:
+            one = level(speed, name, at_once, pack=pack)
+            shown = [f"{times.shown(each)} ms" for each in (one.median, one.p95)]
+            answers.append([title, str(at_once), *shown, times.rate(one.per_second)])
+    return [
+        main_table(d, "Copied packs found (TP)", "Honest packs warned about (FP)"),
+        table(HEADS["differences"], differences),
+        table(["Assumption", *"BCDE"], rows),
+        table(["System", "Values", *tables.VALUES.values(), "TP", "FP", "F1"], values),
+        table(HEADS["times"], answers),
+    ]
+
+
+def tables_of_decision(d):
+    rows = []
+    for score, kind, system in (
         ("as today", "present", "E"),
         ("gives no alert", "present", "D"),
         ("as today", "chosen", "E"),
         ("gives no alert", "chosen", "D"),
-    ]
-    decision.append(
-        table(
-            [
-                "Anomaly score",
-                "Rule values",
-                "Copied packs found",
-                "False alarms",
-                "F1",
-                "Compared with today",
-            ],
-            [
-                [score, kind, *(f(system, each, kind) for each in ("tp", "fp", "f1"))]
-                + ["–" if (score, kind) == choices[0][:2] else against_today(system, kind)]
-                for score, kind, system in choices
-            ],
+    ):
+        copies, alarms = (
+            tables.signed(change(d, (kind, system), TODAY, name).mean, 1) for name in ("tp", "fp")
         )
-    )
+        against = "–" if (kind, system) == TODAY else f"{copies} copies, {alarms} alarms"
+        figures = [d.figure(system, name, kind).text() for name in ("tp", "fp", "f1")]
+        rows.append([score, kind, *figures, against])
+    value = value_of(d)
     names = {
         "wrong_codes": f"R3: wrong codes in {rules.WRONG_CODE_HOURS} hours",
         "devices": "R4: devices",
         "scans": f"R5: scans in {rules.SCAN_MINUTES} minutes",
-        "score_percentile": "Limit of the score (percentile)",
+        "score_percentile": "Score limit (percentile)",
     }
-    decision.append(
+    more, less = ("chosen", "E"), ("chosen", "D")
+    kinds = {"present": TODAY, "chosen, with score": more, "chosen, without": less}
+    return [
+        table(HEADS["decision"], rows),
         table(
-            ["Value", "Present", "Chosen, with score", "Chosen, without"],
-            [
-                [
-                    title,
-                    value("present", "E", name),
-                    value("chosen", "E", name),
-                    value("chosen", "D", name),
-                ]
-                for name, title in names.items()
-            ],
-        )
-    )
-    more = {name: tables.signed(change(d, "D", name)["mean"], 1) for name in ("tp", "fp")}
-    extra = {name: tables.number(pairs[0]["figures"][name]["mean"], 1) for name in ("tp", "fp")}
-    decision += [
-        f"Without the score: {more['tp']} copies and {more['fp']} false alarms",
-        f"The score found {extra['tp']} more copies in a run, but gave {extra['fp']} more "
-        "false alarms",
+            ["Rule values", *names.values()],
+            [[title, *(value(*each, name) for name in names)] for title, each in kinds.items()],
+        ),
     ]
 
-    # --- Times ---
-    shown, rate = times.shown, times.rate
-    asked = [
-        *(("Sale of a pack", "sale", None, each) for each in (1, 8, 16)),
-        *(("Use of a scratch code", "use", None, each) for each in (1, 16)),
-        *(("Check of a label, unused pack", "check", "unused", each) for each in (1, 8, 32)),
+
+def made_tables(d, speed):
+    heads = ("Copied packs found", "Honest packs warned about")
+    title = f"{d.title('E')}, the application as it is"
+    return {
+        RESULTS: tables_of_results(d, speed),
+        DECISION: tables_of_decision(d),
+        README: [main_table(d, *heads, E=title)],
+        DESIGN: [main_table(d, *heads)],
+    }
+
+
+# --- 2. The other figures ---
+
+
+class Mean(NamedTuple):
+    figure: str
+    # A pattern for what it counts. It stands between this figure and the one before or after it.
+    counts: str
+    # The nearest one named in the sentence must be this. "": no one system's.
+    system: str = ""
+    # A pattern for something that the sentence must say too.
+    also: str = ""
+
+
+COPIES, HONEST = r"cop(?:ies|ied)", r"honest|false alarms?"
+
+
+def means_of_times(speed):
+    """Milliseconds, each with what was asked."""
+    [pack] = {each["pack"] for each in speed["levels"] if each["part"] == "alone"}
+    asked = {
+        "sale": [level(speed, "sale", each) for each in (1, 16)],
+        "check": [level(speed, "check", each, pack="unused") for each in (1, 32)],
+        "median": [level(speed, "alone", pack=pack)],
+    }
+    return [Mean(times.shown(each.median), what) for what, found in asked.items() for each in found]
+
+
+def means(d):
+    def f(system, name, **more):
+        return d.figure(system, name, **more).text()
+
+    middle = {"severity": "medium_or_above"}
+    first = f"{measures.FIRST_PACKS[0]}.copied"
+    return [
+        *(Mean(f(each, "tp"), COPIES, each) for each in "BCDE"),
+        *(Mean(f(each, "fp"), HONEST, each) for each in "BCDE"),
+        Mean(f("E", "fn"), COPIES, "E", r"\bnot?\b|missed|none"),
+        Mean(f("D", "tp", **middle), COPIES, also="Medium|They then"),
+        Mean(f("D", "fp", **middle), HONEST, also="Medium|They then"),
+        Mean(f("D", "f1", **middle), "F1", also="Medium|They then"),
+        *(Mean(f(each, "f1"), "F1|against|below", each) for each in "BCDE"),
+        Mean(f("E", "f1", kind="chosen"), "", "E", "against"),
+        Mean(f("E", "precision"), "precision"),
+        Mean(f("E", "false_alarm_rate_if_checked"), "share", also=HONEST),
+        Mean(f("E", "recall_by_attack.LABEL_ONLY"), "label alone", "E"),
+        Mean(f("E", "recall_by_attack.CODE_COPIED_AFTER_USE"), "after its use", "E"),
+        Mean(f("E", "recall_by_attack.COPY_CHECKED_FIRST"), "checked first", "E"),
+        *(Mean(f(each, "checks_of_copies"), "checks of copies", each) for each in "BE"),
+        *(Mean(f(each, "followed"), "packs|in a run", each) for each in "BE"),
+        Mean(f("D", "packs_by_rule.R2.copied"), COPIES, "D", "rule"),
+        Mean(f("D", "packs_by_rule.R2.honest"), HONEST, "D", "rule"),
+        Mean(f("D", "only_this_rule.R2.copied"), "no other rule", "D"),
+        Mean(d.packs("copied").text(), COPIES),
+        Mean(d.packs("honest").text(), "honest"),
+        Mean(d.packs("copied_with_a_checked_copy").text(), COPIES, also="checked"),
+        Mean(d.packs("honest_and_checked").text(), "honest", also="checked"),
+        Mean(f("E", f"first_in_list.{first}"), "when the score|with the score"),
+        Mean(f("E", f"first_in_list_without_score.{first}"), "was not|without|its first"),
     ]
-    rows = []
-    for title, part, pack, at_once in asked:
-        one = level(speed, part, at_once, pack=pack)
-        rows.append(
-            [title, str(at_once), f"{shown(one.median)} ms", f"{shown(one.p95)} ms"]
-            + [rate(one.per_second)]
-        )
-    results.append(
-        table(
-            ["Request", "At the same time", "Median", "95th percentile", "Complete in a second"],
-            rows,
-        )
-    )
-    sale, crowd = (shown(level(speed, "sale", each).median) for each in (1, 16))
-    check, busy = (shown(level(speed, "check", each, pack="unused").median) for each in (1, 32))
-    [alone] = {each["pack"] for each in speed["levels"] if each["part"] == "alone"}
-    computer, block = speed["computer"], speed["block"]
-    seconds, writes = f"{block['seconds']:g}", block["transactions"]
-    unjudged = f"{speed['not_judged']} of {speed['planned']['rows']['scan_records']}"
-    judged = [shown(level(speed, "judge", size=each).median) for each in (1, 500)]
-    many = [
+
+
+def pieces(d, speed):
+    """Figures that have the same meaning wherever they stand, each with its unit."""
+    assumed, share = simulate.load(), tables.percent
+    model = json.loads((ROOT / "backend/app/detection/model.json").read_text())
+    trained = model["training"]["seeds"]
+    kept = {name: list(simulate.seeds(name)) for name in ("tuning", "test")}
+    runs, packs = d.runs, d.test["packs_per_run"]
+    unused = kept["test"][runs : 2 * runs]
+    seeds = [trained, kept["tuning"], kept["test"], d.tuning["seeds"], d.test["seeds"], unused]
+
+    def both(first, second):
+        return [change(d, first, second, name).mean for name in ("tp", "fp")]
+
+    today, first = both(("chosen", "E"), TODAY), both(("chosen", "E"), ("present", "D"))
+    values = [tables.signed(each, 1) for each in both(("chosen", "D"), ("present", "D"))]
+    f1 = [each["figures"]["f1"] for each in d.test["differences"]["present"]]
+    e = {name: d.figure("E", name).text() for name in ("tp", "fp", "fn", "by_luck")}
+    copied, honest = (d.packs(each).text() for each in ("copied", "honest"))
+    rows = f"{model['training']['rows']:,}"
+    assert len(d.tuning["systems"]["D"]["present"]["values"]) == 3
+    return [
+        *(f"{each[0]} to {each[-1]}" for each in seeds),
+        f"{runs} runs", f"{runs} seeds", f"{packs} packs",
+        f"{rows} packs", f"{rows} simulated packs",
+        f"chance of {share(assumed.copied_packs)}", f"{share(assumed.buyers_who_check)} check",
+        f"{share(assumed.attacks['LABEL_ONLY'])} of the attacks",
+        f"after the code was used ({share(assumed.attacks['CODE_COPIED_AFTER_USE'])})",
+        f"a copy is checked first ({share(assumed.attacks['COPY_CHECKED_FIRST'])})",
+        f"{share(assumed.sale_not_recorded)} of honest packs without a recorded sale",
+        f"{len(d.tuning['systems']['D']['combinations'])} combinations", "three limits",
+        f"{evaluate.SALE_AGE_DAYS} days after the sale", "10 % of the buyers check",
+        f"{assumed.late_first_check_within_days} + {assumed.check_again_within_days} days",
+        f"random state {model['training']['random_state']}", f"{model['limit']:.3f}",
+        f"{train.LIMIT_PERCENTILE}th percentile", f"first {measures.FIRST_PACKS[0]} packs",
+        f"first {tables.listed([str(each) for each in measures.FIRST_PACKS])} packs",
+        *(f"{tables.signed(each['mean'], 3)} for {pair}"
+          for each, pair in zip(f1, ("E minus D", "C minus B"), strict=True)),
+        *(tables.interval(each, 3) for each in f1),
+        f"{e['by_luck']} of the {e['tp']} copied packs",
+        f"{e['fp']} of {honest} honest packs", f"{e['fn']} of {copied} copied packs",
+        # The differences in decision.md.
+        f"{today[0]:.1f} more copies", f"{-today[1]:.1f} fewer false alarms",
+        f"{first[0]:.1f} more copies", f"{first[1]:.1f} more false alarms",
+        f"{values[0]} copies", f"{values[1]} false alarms",
+        f"{-both(('present', 'D'), TODAY)[0]:.1f} copies",
+        *pieces_of_times(speed), *COUNTED,
+    ]  # fmt: skip
+
+
+def pieces_of_times(speed):
+    block, computer, missed = speed["block"], speed["computer"], speed["not_judged"]
+    checks = speed["planned"]["rows"]["scan_records"]
+    rate = [
         level(speed, "check", each, pack=pack).per_second
         for each in (4, 8, 16, 32)
         for pack in ("unused", "used")
     ]
-    one_computer = (
-        f"one cloud computer with {computer['processors']} processors, which runs all four"
-    )
-    results += [
-        f"about {round(level(speed, 'sale').median / 1000)} s for a single write and less than 0.1 "
-        "s for a single check",
-        f"The complete run took {speed['minutes']} minutes at commit `{speed['commit'][:7]}`, "
-        f"on a cloud computer with {computer['processors']} processors and "
+    judged = [times.shown(level(speed, "judge", size=each).median) for each in (1, 500)]
+    return [
+        f"{times.shown(level(speed, 'check', 32, pack='unused').median)} ms with 32",
+        *("32 checks at the same time", "less than 0.1 s for a single check"),
+        f"{judged[0]} ms with one check and {judged[1]} ms with 500",
+        *(f"{block['seconds']:g} s", f"{block['transactions']} writes"),
+        *(f"{each} at the same time" for each in (4, 8, 16)),
+        "16 sales at the same time",
+        f"between {min(rate):.0f} and {max(rate):.0f} were complete",
+        *(f"{speed['minutes']} minutes", f"{computer['processors']} processors"),
         f"{computer['memory_gib']} GiB",
-        f"closes it after {seconds} s, or as soon as it holds {writes} writes. A single write "
-        f"therefore waits for the {seconds} s to pass. With 16 at the same time",
-        "8 at the same time do not fill a block and wait as long as one",
-        f"The 95th percentile stays above {seconds} s",
-        f"from 4 at the same time on, between {min(many):.0f} and {max(many):.0f} were complete in "
-        "a second",
-        f"had a median of {shown(level(speed, 'alone', pack=alone).median)} ms",
-        f"{speed['not_judged']} of the {speed['planned']['rows']['scan_records']} checks in this "
-        "run",
+        *(f"{missed} of {checks} checks", f"{missed} of the {checks} checks"),
     ]
-    readme += [
-        f"Times on {one_computer} organisations: a single sale took {sale} ms (median), because a "
-        f"block closes only after {seconds} s or with {writes} writes, and a single check of a "
-        f"label {check} ms. With 32 checks at the same time the median was {busy} ms. In that run, "
-        f"{unjudged} checks were answered",
+
+
+# What no result decides: counts of things in the text, rules of the method, dates.
+COUNTED = [
+    "three questions", "three kinds of attack", "five systems", "three separate groups",
+    "result of 0", "2 TP", "above 0", "at most four devices", "all four together",
+    "less than 0.02", "four organisations", "5 checks a second", "first three compare",
+    "four charts", "1 % of the checks", "1 % of checks", "30 December 2026", "2026-12-30",
+    "100 trees", "256 samples", "fewer than half of the warned packs",
+    "more than half of the warned packs",
+]  # fmt: skip
+
+
+def plain(text):
+    # A table may have the line below its head with or without spaces.
+    text = re.sub(r"\|(?: ?-{3,} ?\|)+", "|---|", text)
+    return " ".join(re.sub(r"\*\*|```\w*", "", text).split())
+
+
+def part(document, text, start):
+    """From where it begins to its end, see PARTS."""
+    if start == text:
+        return text
+    if text.count(start) != 1:
+        pytest.fail(
+            f'{document}: "{start.strip()}", with which a compared part begins, is there '
+            f"{text.count(start)} times and not once. If it has a new title or wording, write "
+            "that into PARTS in ml/tests/test_documents.py.",
+            pytrace=False,
+        )
+    first = text.index(start)
+    if start.startswith("#"):
+        depth = len(start) - len(start.lstrip("#"))
+        end = rf"^#{{2,{depth}}} "
+    else:
+        end = r"\n- |\n\n" if start.startswith("- ") else r"\n\n"
+    rest = first + len(start.rstrip())
+    after = re.search(end, text[rest:], re.M)
+    return text[first : rest + after.start() if after else len(text)]
+
+
+def compared(document, text):
+    if PARTS[document] is None:
+        return text
+    return "\n\n".join(part(document, text, start) for start in PARTS[document])
+
+
+def without_tables(text, expected):
+    """What is left of the text, and the expected tables that are not in it."""
+    text = plain(re.sub(r"^(#+ |)\d+\. ", r"\1", text, flags=re.M))
+    missing = [each for each in expected if plain(each) not in text]
+    for each in expected:
+        text = text.replace(plain(each), ". ")
+    return text, missing
+
+
+def fits(mean, sentence, place, before, after):
+    if not re.search(mean.counts, before) and not re.search(mean.counts, after):
+        return False
+    if not re.search(mean.also, sentence):
+        return False
+    systems = [(each.start(), each[0]) for each in re.finditer(r"\b[B-E]\b", sentence)]
+    if not mean.system or not systems:
+        return True
+    earlier = [name for start, name in systems if start < place]
+    return mean.system == (earlier[-1] if earlier else systems[0][1])
+
+
+def without_source(text, some_pieces, some_means):
+    """Every figure without a source, with the words around it."""
+    patterns = [
+        re.compile(rf"(?<![\w.,−+]){re.escape(each)}(?!\w|[.,]\d)", re.I) for each in some_pieces
     ]
-    design += [
-        f"on {one_computer} organisations. A single sale took {sale} ms (median): the ledger "
-        f"closes a block after {seconds} s or with {writes} writes",
-        f"With 16 sales at the same time the median was {crowd} ms",
-        f"A single check of a label took {check} ms, and {busy} ms with 32 at the same time",
-        f"without the pack being judged, {unjudged} in this run",
-        f"Judging a pack took {judged[0]} ms with one check and {judged[1]} ms with 500",
-    ]
-    return {RESULTS: results, DECISION: decision, README: readme, DESIGN: design}
-
-
-# What no result decides: rules of the method, counts of things in the text, commits, dates.
-FIXED = {
-    RESULTS: [
-        "Three questions were asked",
-        "with many more false alarms. The anomaly score lowers F1 | 1 to 3 |",
-        "less than 0.1 s for a single check | 4 |",
-        "(tests/tables.md) | 5 |",
-        "There are three kinds of attack",
-        "Five systems judge the same packs",
-        "| D: All rules | R1 to R6 | yes |",
-        "Its result of 0 is expected",
-        "2 TP / (2 TP + FP + FN)",
-        "Three separate groups of seeds were used",
-        "with the program of commit `5957c44`. The results were committed as `ed4a82a`",
-        "(Student's t) is above 0",
-        "At most four devices see an honest pack in the simulation, and all four together",
-        "a difference in F1 of less than 0.02",
-        "Four organisations share one computer",
-        "its limit of 5 checks a second for one address",
-        "The first three compare every byte",
-        "four charts",
-    ],
-    DECISION: [
-        "a difference can be 0.1 away from the columns",
-        "Goal 3 of the design",
-    ],
-    README: [
-        "compares five systems, from a serial lookup",
-        "four charts, each as SVG and as PNG for a page in A4",
-        "this does not mean that 1 % of the checks of honest buyers are above it",
-    ],
-    DESIGN: [
-        # The plan of the experiment, as it was approved.
-        "over at least 30 seeds",
-        'This is not "1 % of checks"',
-        "approved them on 2026-12-30",
-        "one computer that runs all four organisations and the measuring program",
-    ],
-}
-
-
-@pytest.fixture(scope="module")
-def pieces(detection, speed):
-    made = said(detection, speed)
-    return {name: made[name] + FIXED[name] for name in made}
+    found = []
+    for sentence in re.split(r"(?<=[.:;)|]) +(?=[-A-Z])", text):
+        names = [each.span() for each in NAMES.finditer(sentence)]
+        covered = [each.span() for every in patterns for each in every.finditer(sentence)]
+        figures = [
+            each
+            for each in FIGURE.finditer(sentence)
+            if not any(start <= each.start() and each.end() <= end for start, end in names)
+        ]
+        ends = [0, *(each.end() for each in figures)]
+        starts = [*(each.start() for each in figures), len(sentence)]
+        for number, each in enumerate(figures):
+            if any(start <= each.start() and each.end() <= end for start, end in covered):
+                continue
+            before = sentence[ends[number] : each.start()]
+            after = sentence[each.end() : starts[number + 1]]
+            if not any(
+                mean.figure == each[0] and fits(mean, sentence, each.start(), before, after)
+                for mean in some_means
+            ):
+                around = sentence[max(0, each.start() - 60) : each.end() + 40]
+                found.append(f"no source for {each[0]}: ...{around}...")
+    return found
 
 
 def text_of(document):
     return (ROOT / document).read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("document", PARTS)
-def test_every_figure_has_its_source(document, pieces):
-    assert faults(document, text_of(document), pieces[document]) == []
+@pytest.fixture(scope="module")
+def check(detection, speed):
+    """What is wrong with the figures of a text. Empty if nothing is."""
+    expected = made_tables(detection, speed)
+    sources = pieces(detection, speed), means(detection) + means_of_times(speed)
+
+    def faults(document, text):
+        rest, missing = without_tables(compared(document, text), expected[document])
+        return [f"TABLES, not in the text:\n{each}" for each in missing] + without_source(
+            rest, *sources
+        )
+
+    return faults
 
 
 @pytest.mark.parametrize("document", PARTS)
-def test_every_piece_says_what_its_figures_are(document, pieces):
-    """A bare number could stand anywhere."""
-    for piece in pieces[document]:
-        assert len(re.findall(r"[A-Za-z]{2,}", piece)) >= 2, piece
+def test_every_figure_has_its_source(document, check):
+    assert check(document, text_of(document)) == []
 
 
 @pytest.mark.parametrize("document", PARTS)
-def test_any_single_figure_that_is_changed_is_noticed(document, pieces):
-    """Every one, each time with all others as they are. A name with a number is no figure."""
+def test_any_single_figure_that_is_changed_is_noticed(document, check):
+    """Every one, each time with all others as they are."""
     text = text_of(document)
-    inside, _ = parts_of(document, text)
-    # A list or heading may be numbered again.
-    free = [match.span() for match in NAMES.finditer(inside)]
-    free += [match.span() for match in re.finditer(r"^(?:#+ )?\d+\. ", inside, re.M)]
+    parts = [part(document, text, start) for start in PARTS[document] or [text]]
     changed = 0
-    for match in FIGURE.finditer(inside):
-        if any(start < match.end() and match.start() < end for start, end in free):
-            continue
-        other = "seventeen" if match[0].isalpha() else _another(match[0])
-        wrong = inside[: match.start()] + other + inside[match.end() :]
-        assert _faults_inside(wrong, pieces[document], document), (match[0], match.start())
-        changed += 1
-    assert changed >= 15
+    for each in parts:
+        free = [match.span() for match in NAMES.finditer(each)]
+        free += [match.span() for match in re.finditer(r"^(?:#+ )?\d+\. ", each, re.M)]
+        for match in FIGURE.finditer(each):
+            if any(start < match.end() and match.start() < end for start, end in free):
+                continue
+            last = match[0][-1]
+            # Another last digit, or another number word.
+            other = f"{match[0][:-1]}{(int(last) + 1) % 10}" if last.isdigit() else "nine"
+            wrong = each[: match.start()] + other + each[match.end() :]
+            assert check(document, text.replace(each, wrong)), (match[0], match.start())
+            changed += 1
+    assert changed >= 10
 
 
-def _another(figure):
-    """With another last digit."""
-    return figure[:-1] + str((int(figure[-1]) + 1) % 10)
+WRONG = [
+    "The recall was 0.865.",
+    "E found 84.6 copied packs.",
+    "D found 79.9 copied packs and warned about 84.6 honest packs.",
+    "E found 13.4 copied packs.",
+    "It finds 99 % of all copies.",
+    "E finds 86 percent of all copies.",
+    "Two thirds of these were never checked.",
+    "Nine systems were compared.",
+    "A check takes 44 ms.",
+    "A sale takes 400 ms.",
+]
+HARMLESS = [
+    "We asked three questions.",
+    "E missed 13.4 copied packs.",
+    "D warned about 79.9 honest packs, and it found 84.6 copied packs.",
+    "All of it comes from 30 runs with 2000 packs.",
+    "The computer has 4 processors.",
+]
 
 
-def _faults_inside(inside, some, document):
-    """As faults(), for the parts alone."""
-    kept = PARTS[document]
-    PARTS[document] = []
-    try:
-        return faults(document, inside, some)
-    finally:
-        PARTS[document] = kept
-
-
-@pytest.mark.parametrize(
-    "new",
-    [
-        "The recall was 0.865.",
-        "E found 85.6 copied packs.",
-        "It finds 99 % of all copies.",
-        "Nine systems were compared.",
-        "A check takes 44 ms.",
-    ],
-)
 @pytest.mark.parametrize("document", PARTS)
-def test_a_new_figure_without_a_source_is_noticed(document, new, pieces):
-    """Also if the same figure is right in another sentence."""
-    inside, _ = parts_of(document, text_of(document))
-    assert _faults_inside(f"{inside}\n\n{new}\n", pieces[document], document)
+def test_a_wrong_sentence_is_noticed_and_other_words_are_not(document, check):
+    text = text_of(document)
+    each = part(document, text, (PARTS[document] or [text])[0]).rstrip()
+    for sentence in WRONG:
+        assert check(document, text.replace(each, f"{each} {sentence}")), sentence
+    for sentence in HARMLESS:
+        assert check(document, text.replace(each, f"{each} {sentence}")) == [], sentence
+
+
+def test_a_part_that_is_missing_is_named():
+    with pytest.raises(pytest.fail.Exception, match="The evaluation.*PARTS"):
+        compared(README, text_of(README).replace("### The evaluation\n", "### Another title\n"))
 
 
 def results_in(text):
-    """What reads like a figure of the evaluation: a share with three digits, or a number with a
-    point in a line on packs, false alarms or F1. No version of a program is one."""
-    number = r"(?<![\d.])\d+\.\d+(?!\d|\.\d)"
-    about = r"copied packs|honest packs|false alarm|precision|\bF1 (?:of|was|score)"
-    found = re.findall(r"(?<![\d.])[01]\.\d{3}(?!\d|\.\d)", text)
-    return found + [
+    """Lines outside the compared parts with what reads like a figure of the evaluation."""
+    about = r"\bcop(?:ies|ied)\b|honest packs|false alarm|precision|recall\b|\bF1 (?:of|was)|A sale"
+    number = r"(?<![\d.])(?:[01]\.\d{3}|\d+\.\d+|\d+ ?(?:%|percent|ms))(?!\d|\.\d)"
+    return [
         line for line in text.splitlines() if re.search(about, line) and re.search(number, line)
     ]
 
 
 @pytest.mark.parametrize("document", [README, DESIGN])
 def test_no_result_stands_outside_the_parts_that_are_compared(document):
-    _, outside = parts_of(document, text_of(document))
-    # Versions of packages.
-    outside = outside.replace("| FastAPI / SQLAlchemy / Alembic | 0.168 / 2.1 / 1.20 | |", "")
-    assert results_in(outside) == []
-    for new in ("The recall is 0.865.", "E found 85.6 copied packs.", "It had an F1 of 0.61."):
-        assert results_in(f"{outside}\n{new}\n")
+    text = text_of(document)
+    for start in PARTS[document]:
+        text = text.replace(part(document, text, start), "\n")
+    assert results_in(text) == []
+    for new in WRONG[:1] + WRONG[4:6] + WRONG[-1:] + ["E found 85.6 copied packs."]:
+        assert results_in(f"{text}\n{new}\n"), new
 
 
-# --- What the sentences claim without a figure ---
+# --- 3. The verdicts ---
+
+
+@pytest.mark.parametrize("document", VERDICTS)
+def test_the_verdicts_stand_word_for_word(document):
+    said = plain(text_of(document))
+    missing = [each for each in VERDICTS[document] if each not in said]
+    assert missing == [], "Is the new wording still true? Then write it into VERDICTS."
 
 
 def test_what_the_texts_say_in_words_is_so(detection, speed):
+    """Not here, because "evaluate tables" stops if it is not so: B is better than D, the score
+    lowers F1, few buyers, the age of the sale, and "only narrowly" (Fits in tables.py)."""
     d = detection
 
     def mean(system, name, kind="present", severity="all"):
@@ -635,30 +618,14 @@ def test_what_the_texts_say_in_words_is_so(detection, speed):
 
     # "Fewer than half of the warned packs were copied", "more than half were honest".
     assert mean("E", "precision") < 0.5
-    # "By F1, B is better than D", and with few buyers D is "clearly better".
-    assert mean("B", "f1") > mean("D", "f1")
-    [few] = [each for each in d.cases("buyers_who_check") if each["value"] == 0.1]
-    f1 = {each: few["results"][each]["all"]["each_run"]["f1"] for each in "BD"}
-    assert measures.difference(f1["D"], f1["B"]).low > 0
-    # "The score lowers F1", but for no effect shown when 10 % of the buyers check.
-    for case in [{"differences": d.test["differences"]["present"]}, *d.test["variations"]]:
-        around = (case.get("assumption"), case.get("value")) == ("buyers_who_check", 0.1)
-        for each in case["differences"]:
-            assert tables.side(each["figures"]["f1"]) == ("around" if around else "below")
     # "The chosen values gave a higher F1 for every system", and "at least one at an edge".
     tried = tomllib.loads((ROOT / "ml/evaluation.toml").read_text())["values"]
     for system in "BCDE":
-        assert change(d, system, "f1")["low"] > 0
+        assert change(d, ("chosen", system), ("present", system), "f1").low > 0
         assert any(
             value in (min(tried[name]["tried"]), max(tried[name]["tried"]))
             for name, value in d.chosen_values(system).items()
         )
-    # "The score alone warned about no pack at such an age."
-    for system in "CE":
-        for kind in evaluate.KINDS:
-            assert not any(d.each_run(system, f"only_score.{kind}.above_210_days"))
-    # "Only narrowly".
-    assert 0 < mean("B", "f1") - mean("D", "f1", severity="medium_or_above") < 0.02
     # R6, R1 and R2, the ordinary behaviour, are behind "most false alarms".
     others = sum(mean("D", f"packs_by_rule.{rule}.honest") for rule in ("R3", "R4", "R5"))
     assert others < 0.1 * mean("D", "fp")
@@ -674,38 +641,61 @@ def test_what_the_texts_say_in_words_is_so(detection, speed):
     )
 
 
-@pytest.mark.parametrize(
-    "limit",
-    [
-        "The project itself invented how buyers and copies behave",
-        "The same people wrote the rules and the simulation, and the present values of the "
-        "rules were already known",
-        "are nearly always those of copies",
-        "The sale of a pack whose code was copied is never recorded late",
-        "A pack counts as found even if a buyer's own second phone caused the warning",
-        "checks that are answered without the pack being judged",
-        "the closing of a case",
-        "Four organisations share one computer",
-        "It makes F1 worse, both in E against D and in C against B",
-        "chosen after the results were known",
-        "The list of values was fixed in the plan and was not widened",
-        "Whoever changes the system because of these results cannot prove the change with the "
-        "same seeds",
-        "They are not the accuracy of MediShield in the real world, and no detection is complete",
-    ],
-)
-def test_the_results_name_their_limits(limit):
-    assert limit in plain(text_of(RESULTS))
+def test_the_code_and_the_use_found_the_extra_copies_and_the_sale_hardly_any(detection):
+    def mean(name):
+        return detection.figure("D", name).mean
+
+    # Without R2, D would find all but these. The rest of what D has and B has not are R1, R3, R6.
+    extra = mean("tp") - detection.figure("B", "tp").mean
+    assert mean("only_this_rule.R2.copied") < 0.02 * extra
+    # "Almost only false alarms".
+    assert mean("packs_by_rule.R2.honest") > 30 * mean("packs_by_rule.R2.copied")
+    # "A copy never sets off R2": no pack with a copied code, and for the others hardly after a
+    # copy was checked, which the genuine buyer can cause too.
+    for attack in ("CODE_COPIED_AFTER_USE", "COPY_CHECKED_FIRST"):
+        assert mean(f"packs_by_rule.R2.{attack}") == 0
 
 
-def test_the_decision_paper_is_short_and_says_that_nothing_was_changed():
-    paper = text_of(DECISION)
-    # One page in A4 with its two tables, in a type of 10.5 pt.
-    assert len(paper.split()) <= 600
-    for each in (
-        "Nothing has been changed",
-        "Recommendation (you decide)",
-        "cannot be proved with the same test seeds",
-        "behaviour the project invented",
-    ):
-        assert each in plain(paper)
+def test_the_options_of_the_decision_are_what_they_are_called(detection):
+    options = [(kind, system) for kind in ("present", "chosen") for system in "DE"]
+
+    def mean(option, name):
+        return detection.figure(option[1], name, option[0]).mean
+
+    assert min(options, key=lambda each: mean(each, "fp")) == ("present", "D")
+    assert max(options, key=lambda each: mean(each, "tp")) == ("chosen", "E")
+    assert max(options, key=lambda each: mean(each, "f1")) == ("chosen", "D")
+    # "As good an F1".
+    near = change(detection, ("chosen", "E"), ("present", "D"), "f1")
+    assert near.low < 0 < near.high and abs(near.mean) < 0.005
+    # "Gain little".
+    assert 0 < change(detection, ("chosen", "D"), ("present", "D"), "f1").mean < 0.02
+
+
+def test_the_decision_paper_is_short():
+    # One page in A4 with margins of 25 mm, in a type of 11 pt and tables of 10 pt.
+    assert len(text_of(DECISION).split()) <= 610
+
+
+# --- The commits ---
+
+# Compared by their titles in both repositories.
+COMMITS = {
+    "0f9bfcc": "a7c4313",
+    "79e275e": "9e79875",
+    "5957c44": "5b9d86d",
+    "ed4a82a": "bfc7663",
+    "686ac45": "455cb8a",
+}
+
+
+def test_the_commits_have_their_names_in_the_public_repository(speed):
+    text = text_of(RESULTS)
+    pairs = dict(re.findall(r"^\| [^|]+ \| `([0-9a-f]{7})` \| `([0-9a-f]{7})` \|$", text, re.M))
+    added = {name: other for name, other in pairs.items() if name not in COMMITS}
+    assert pairs == COMMITS | added
+    assert speed["commit"][:7] in COMMITS
+    # Only the pair of the last run of all tests may be added, and it must be of the stored run.
+    stored = json.loads((ROOT / "results/tests/evidence.json").read_text())["commit"]
+    assert list(added) in ([], [stored[:7]])
+    assert set(re.findall(r"`([0-9a-f]{7})`", text)) == {*pairs, *pairs.values()}

@@ -1,49 +1,47 @@
 # Decision: the anomaly score and the rule values
 
-For the project owner. **Nothing has been changed.** The application works as before. All figures here are about
-**simulated** packs, whose behaviour the project invented. They are means of 30 runs with 2000 packs each, of which
-about 99.0 were copied. [README.md](README.md) explains them.
+For the project owner. **Nothing has been changed.** All figures are about **simulated** packs, whose behaviour the
+project invented: means of 30 runs with 2000 packs each, about 99.0 of them copied ([README.md](README.md)).
 
-| Anomaly score | Rule values | Copied packs found | False alarms | F1 | Compared with today |
+| Anomaly score | Rule values | Copied packs found | False alarms | F1 | Against today |
 | --- | --- | --- | --- | --- | --- |
 | **as today** | **present** | 85.6 | 94.1 | 0.614 | – |
-| gives no alert | present | 84.6 | 79.9 | 0.642 | −1.0 copies, −14.2 false alarms |
-| as today | chosen | 88.6 | 88.6 | 0.641 | +3.0 copies, −5.5 false alarms |
-| gives no alert | chosen | 87.9 | 82.4 | 0.652 | +2.3 copies, −11.6 false alarms |
+| gives no alert | present | 84.6 | 79.9 | 0.642 | −1.0 copies, −14.2 alarms |
+| as today | chosen | 88.6 | 88.6 | 0.641 | +3.0 copies, −5.5 alarms |
+| gives no alert | chosen | 87.9 | 82.4 | 0.652 | +2.3 copies, −11.6 alarms |
 
-False alarms are honest packs with a warning. A higher F1 is better. Means are rounded, so a difference can be 0.1
-away from the columns. With the score in the order of the regulator's list, 7.2 of the first 10 packs were copied,
-and without it 9.4 (present values).
+| Rule values | R3: wrong codes in 24 hours | R4: devices | R5: scans in 10 minutes | Score limit (percentile) |
+| --- | --- | --- | --- | --- |
+| present | 3 | 4 | 6 | 99 |
+| chosen, with score | 2 | 3 | 8 | 99.5 |
+| chosen, without | 2 | 4 | 8 | – |
 
-| Value | Present | Chosen, with score | Chosen, without |
-| --- | --- | --- | --- |
-| R3: wrong codes in 24 hours | 3 | 2 | 2 |
-| R4: devices | 4 | 3 | 4 |
-| R5: scans in 10 minutes | 6 | 8 | 8 |
-| Limit of the score (percentile) | 99 | 99.5 | – |
+**F1 weighs a missed copy like a false alarm**, which is an honest pack with a warning. If missing a copy is
+worse for you, look at the copies first. (Means are rounded.)
 
-## Question 1: What happens to the anomaly score?
+## Who would choose which?
 
-- **Keep it as it is.** No work. The reports must say that it lowered F1 in the simulation.
-- **Change its use.** A page still shows the score, but it gives no alert and does not order the list. This needs changes
-  in the API, the pages, their tests and the documents. The model is not trained again.
-- **Remove it.** Same figures, more work: the model and its training go too. Goal 3 of the design names Isolation Forest
-  and must change. Check what your reports promise.
+- **Fewest false alarms:** no alert from the score, present values.
+- **Most copies found:** score as today, chosen values. Against today, 3.0 more copies and 5.5 fewer
+  false alarms. Against the first option, 4.0 more copies, 8.7 more false alarms and as good an F1.
+- **Highest F1:** no alert from the score, chosen values.
+- **No work:** keep everything, and report honestly that the score lowered F1.
 
-## Question 2: Which rule values?
+## What is the work?
 
-- **Keep the present ones.** No work.
-- **Take the chosen ones.** Without the score: +3.3 copies and +2.6 false alarms. This needs new values in the rules, new
-  tests and documents, and with the score a new model file. R3 and R4 also decide when a **buyer** reads "Unusual
-  activity". How often honest buyers would then read it was not measured.
+- **Score only shown:** no alert, no part in the order of the list (`services/alerts.py`); also texts and tests. The
+  regulator's page of a pack shows it only if a rule warned, as it is stored with alerts. Open `SCORE` alerts stay
+  until their case is closed.
+- **Score removed:** same figures, more work: also the model, its training, two database columns with constraints and
+  rights (new migration, `migrate.py`), and goal 3 of the design. Check what your reports promise.
+- **Chosen values:** `detection/rules.py`, tests and texts; with the score also `ml/train.py` and a new model file.
+  R3 and R4 also decide when a **buyer** reads "Unusual activity". How often honest buyers would was not measured.
+- After either of these two, the stored results can be repeated only from the old commit.
+- **Proof:** these test seeds cannot prove a change that was made because of them. That needs a new plan, then unused
+  seeds such as 3030 to 3059, set in the code (`ml/evaluate.py`).
 
 ## Recommendation (you decide)
 
-**Change the use of the score, and keep the present rule values.** The score found 1.0 more copies in a run, but
-gave 14.2 more false alarms and pushed copied packs down in the list. If it is only shown, the project keeps the
-method. The chosen rule values were a little better, but the gain is small, it rests on invented habits such as
-typing mistakes, and some of the values lie at the edge of what was tried. If you have no time for a change, keep
-everything and report the result honestly: that is a good outcome too.
-
-**A change that is made because of these results cannot be proved with the same test seeds.** Each change therefore
-needs a new evaluation: first write down the plan, then use seeds that nobody has looked at, such as 3030 to 3059.
+**Only show the score, and keep the present rule values.** This gives the fewest false alarms and a cleaner list: 9.4
+of its first 10 packs were copied, against 7.2 with the score in the order. It costs 1.0 copies in a run. Without the
+score, the chosen values gain little (+3.3 copies, +2.6 false alarms), and some lie at the edge of what was tried.

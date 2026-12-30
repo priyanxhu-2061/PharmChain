@@ -486,7 +486,7 @@ of the honest packs among them, **each at its last check**. The API gives a scor
 also at the first, so this does not mean that 1 % of the checks of honest buyers are above it.
 
 ```bash
-bash app.sh test-ml   # the first time, uv downloads the packages: about 260 MB on disk
+bash app.sh test-ml   # the first time, uv downloads the packages: about 350 MB on disk
 bash app.sh train     # writes both models again and prints their versions and the number of rows
 ```
 
@@ -510,8 +510,9 @@ until then. After it:
    alerts are never changed.
 
 Do not train because of a result on the seeds 2000 to 2099 or 3000 to 3099: these are kept for tuning
-and for the test, and `train.py` refuses them. The stored results belong to the stored model: after a new
-training, `evaluate test` refuses the stored choice.
+and for the test, and `train.py` refuses them. The stored results belong to the stored model and rules: after a new
+training, or a change in `backend/app/detection/` such as another limit of a rule, `evaluate test` refuses the
+stored choice.
 The test seeds 3000 to 3029 were used on 30 December 2026. **A change that is made because of their results
 cannot be proved with them**: it needs a new plan and seeds that nobody has looked at.
 
@@ -532,8 +533,9 @@ The results are stored already, so use `--check`, for example `bash app.sh evalu
 
 `test` refuses to run while anything is not committed, and if the choice was made with other code,
 settings or versions. It works the choice out again on the tuning seeds before it uses its own, and
-stops if the committed file is another. With `--check`, each command works its files out again, compares every byte and
-changes nothing.
+stops if the committed file is another. Python must be exactly 3.12.3 too, which uv takes from `ml/.python-version`: do not
+run `tune` again because another version was refused. With `--check`, each command works its files out again,
+compares every byte and changes nothing.
 
 `tables` simulates nothing. It writes `results/detection/tables.md`, which explains itself,
 `details.md` beside it with the smallest and the largest run of every figure, and four charts, each
@@ -543,8 +545,9 @@ computer only. On another one, both texts should be the same, but the bytes of a
 although it looks the same.
 
 The figures in the texts, in `results/README.md`, `results/decision.md`, here and in the design, are compared
-with the stored results by `ml/tests/test_documents.py`, a part of `test-ml`. A new figure needs its source
-there.
+with the stored results by `ml/tests/test_documents.py`, a part of `test-ml`. **After changing a text with a figure, run
+`bash app.sh test-ml`.** Other words around a figure are fine. A new figure, a new heading of a part that is compared, or
+another wording of the few sentences in `VERDICTS` must be changed in that file too; the message says which.
 
 ### Check a pack with a phone
 
@@ -1206,7 +1209,7 @@ again, because `app.sh test` compares them with the files.
 [`results/tests/tables.md`](results/tests/tables.md).
 
 ```bash
-bash app.sh evidence                   # runs everything; needs up and seed, and a terminal
+bash app.sh evidence                   # runs everything; run "up" just before, and "seed" once; needs a terminal
 bash app.sh evidence --tables          # makes the tables again from the stored run; runs no test
 bash app.sh evidence --tables --check  # only compares them, and writes nothing
 ```
@@ -1226,7 +1229,8 @@ follow one after another.
 has passed only if every test that it names ran and passed. A skipped test counts as not run. If a test
 failed or did not run, the tables say so at the top, and the command ends with an error. The tables also
 have the open ports of all containers, and what `npm audit` and `pip-audit` knew about the packages that
-day: "not done" means that the service gave no answer.
+day: "not done" means that the service gave no answer. An audit that was not done or found something is no error
+of the command. It is named at the end and at the top of the tables, so look there.
 
 `test/evidence.toml` names the tests of each line. Read a test before you name it there, and claim only what
 it shows. After a change there, run `evidence --tables`: `app.sh test` checks that each named test exists and
@@ -1235,7 +1239,9 @@ run", the tables say at the top that the run is not complete, and `evidence --ta
 error until the next `evidence`. A test that was changed under the same name keeps its stored result; the
 commit in the tables says which version ran.
 
-`evidence` refuses to start if the running contract is not that of this folder. A finished run replaces the
+`evidence` refuses to start if the running contract, or the code of the running API (`backend/app` and
+`backend/alembic`), is not that of this folder. **The web server and the gateways are not compared: run `up` first**, or the
+tables may name a version that did not run. A finished run replaces the
 stored results, also if a test failed; Git keeps the old ones if they were committed.
 
 Not part of it: `network/test/network.test.sh`, which stops parts of the network, and
