@@ -11,8 +11,10 @@ import pytest
 import charts
 import evaluate
 import measures
+import replay
 import simulate
 import tables
+from app.detection.rules import judge
 from charts import Chart
 from tables import Results
 
@@ -261,8 +263,11 @@ def test_a_list_that_is_shorter_says_so(files):
     put(part, "first_in_list_without_score.10.packs", [8, 9, 10])
     put(part, "first_in_list_without_score.20.copied", [15, 15, 15])
     put(part, "first_in_list_without_score.20.packs", [20, 20, 20])
-    row = rows(section(text_of(tuned, tested), "Copied packs at the top"))[0]
+    short, full = both_pages((tuned, tested))
+    row = rows(section(short, "Copied packs at the top"))[0]
     assert row[2:4] == ["7.0 ± 0.0 of 9.0", "15.0 ± 0.0"]
+    row = rows(section(full, "Copied packs at the top"))[0]
+    assert row[2:4] == ["7.0 ± 0.0 [7 to 7] of 9.0", "15.0 ± 0.0 [15 to 15]"]
 
 
 def test_with_and_without_the_score_are_two_rows_only_where_there_is_one(files):
@@ -643,7 +648,12 @@ def test_the_text_on_devices_is_true_of_the_simulation(files):
     """At most four, and only if all of it happens to one pack."""
     body = section(text_of(*files), "What this does not show")
     assert "at most four devices" in body
-    assert "favours R4" in body and "B and C" in body and "The same people" in body
+    systems = {name: set(each.rules) for name, each in replay.load().systems.items()}
+    assert [name for name in systems if "R4" in systems[name]] == list("BCDE")
+    for rule in ("R1", "R2", "R6"):
+        assert [name for name in systems if rule in systems[name]] == ["D", "E"]
+    assert "The same people" in body
+    assert "favours R4, which counts devices and which B, C, D and E all have" in body
     packs = simulate.run(certain(), 1010)
     assert {len({check.device for check in each.pack.checks}) for each in packs} == {4}
     usual = simulate.load()
@@ -651,9 +661,52 @@ def test_the_text_on_devices_is_true_of_the_simulation(files):
     assert together * usual.family_scans * usual.scanned_before_sale < 0.001
 
 
+def test_what_weighs_against_d_and_e_has_the_shares_of_the_assumptions(files, monkeypatch):
+    def body():
+        return section(text_of(*files), "What this does not show")
+
+    said = "{} have a family member who scans the label too (R6), and {} check again with a new"
+    assert "weigh against D and E, which alone have R1, R2 and R6" in body()
+    assert said.format("10 %", "5 %") in body()
+    assert "Of the honest packs, 4 % have no recorded sale when the buyer checks (R2)" in body()
+    assert "the real ones may be higher or lower" in body()
+    others = replace(
+        simulate.load(),
+        family_scans=0.3,
+        buyers_who_check_again=0.5,
+        new_device_when_checking_again=0.4,
+        sale_not_recorded=0.07,
+    )
+    monkeypatch.setattr(simulate, "load", lambda: others)
+    assert said.format("30 %", "20 %") in body()
+    assert "Of the honest packs, 7 % have" in body()
+
+
+@pytest.mark.parametrize(
+    ("habit", "expected"),
+    [
+        ({}, set()),
+        ({"family_scans": 1}, {"R6"}),
+        ({"new_device_when_checking_again": 1}, {"R1", "R6"}),
+        ({"sale_not_recorded": 1, "sale_recorded_later": 0}, {"R2"}),
+    ],
+)
+def test_the_habits_of_honest_buyers_set_off_the_rules_that_the_text_names(habit, expected):
+    none = {
+        "family_scans": 0,
+        "new_device_when_checking_again": 0,
+        "sale_not_recorded": 0,
+        "scanned_before_sale": 0,
+    }
+    packs = simulate.run(certain(**none | habit), 1010)
+    found = [{each.rule for each in judge(one.pack, one.pack.checks[-1].at)} for one in packs]
+    assert all(each & {"R1", "R2", "R6"} == expected for each in found)
+
+
 def test_the_text_on_late_checks_is_true_of_the_simulation(files):
     body = section(text_of(*files), "Packs that only the score")
-    assert "about 210 days" in body
+    assert "the buyer of a pack without copies makes the last check at most about 210 days" in body
+    assert "Copies are sold over the time after that sale, so they can be checked later" in body
     usual = simulate.load()
     longest = usual.late_first_check_within_days + usual.check_again_within_days
     assert longest == evaluate.SALE_AGE_DAYS == 210
@@ -664,6 +717,16 @@ def test_the_text_on_late_checks_is_true_of_the_simulation(files):
     copied = certain(late_first_checks=1, sale_not_recorded=0, copied_packs=1)
     packs = simulate.run(copied, 1010)
     assert max((each.pack.checks[-1].at - each.pack.sale_at).days for each in packs) > 210
+    # So does the buyer of the genuine pack, if a copy was used first. Hence "without copies".
+    first = {simulate.LABEL_ONLY: 0, simulate.CODE_COPIED_AFTER_USE: 0}
+    packs = simulate.run(replace(copied, attacks=first | {simulate.COPY_CHECKED_FIRST: 1}), 1010)
+    genuine = [
+        (check.at - each.pack.sale_at).days
+        for each in packs
+        for check in each.pack.checks
+        if check.device in ("buyer", "buyer, new device")
+    ]
+    assert max(genuine) > 210
 
 
 # --- details.md ---

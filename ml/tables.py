@@ -13,6 +13,7 @@ from math import floor, log10
 import charts
 import evaluate
 import measures
+import simulate
 from charts import Bar, Chart, Panel
 from replay import SCORE, SEVERITY
 
@@ -485,6 +486,9 @@ def details(results: Results) -> list[str]:
 
 def introduction(results: Results) -> list[str]:
     packs = results.packs
+    # Read for the text only.
+    assumed = simulate.load()
+    new_device = assumed.buyers_who_check_again * assumed.new_device_when_checking_again
     rows = [
         [
             results.title(name),
@@ -524,8 +528,15 @@ def introduction(results: Results) -> list[str]:
         "honest pack: that of its buyer, a new one of the same buyer, that of one family member, "
         "and that of somebody before the sale. The project assumed that each of the last three is "
         "seldom, so all four together are very rare. Every copy can add devices of its own. This "
-        "favours R4, which counts devices, and so B and C, which have only R4, R5 and, in C, the "
-        "score. Real honest packs may pass through more hands.",
+        "favours R4, which counts devices and which B, C, D and E all have. B and C rest on it "
+        "more, because they have only R4, R5 and, in C, the score. Real honest packs may pass "
+        "through more hands.",
+        "Other assumptions weigh against D and E, which alone have R1, R2 and R6. Of the buyers "
+        f"who check, {percent(assumed.family_scans)} have a family member who scans the label too "
+        f"(R6), and {percent(new_device)} check again with a new device (R1 and R6). Of the honest "
+        f"packs, {percent(assumed.sale_not_recorded)} have no recorded sale when the buyer checks "
+        "(R2). Each of these can set off the rules named with it although nothing was copied. "
+        "These shares, too, are the project's own guess, and the real ones may be higher or lower.",
     ]
 
 
@@ -987,10 +998,11 @@ def found_by_the_score_alone(results: Results) -> list[str]:
     return [
         heading(results, "Packs that only the score warned about, with the present values"),
         "The score knows how long ago a pack was sold, and no rule does. In the simulation, the "
-        f"buyer of a pack makes the last check at most about {evaluate.SALE_AGE_DAYS} days after "
-        "the sale. Copies are sold over the time after that sale, so they can be checked later "
-        "still. Checks after that time are therefore nearly always those of copies, which favours "
-        "the score. The project assumed this, and real buyers need not behave so.",
+        "buyer of a pack without copies makes the last check at most about "
+        f"{evaluate.SALE_AGE_DAYS} days after the sale. Copies are sold over the time after "
+        "that sale, so they can be checked later still. Checks after that time are therefore "
+        "nearly always those of copies, which favours the score. The project assumed this, and "
+        "real buyers need not behave so.",
         score_table(results, Figure.with_deviation),
     ]
 
