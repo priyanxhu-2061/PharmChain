@@ -114,6 +114,7 @@ bash app.sh evaluate tune   # measures the detection on simulated packs; see the
 bash app.sh measure --short  # measures times; ADDS PACKS FOR EVER, see "Times of the running system"
 bash test/app.test.sh   # checks the running system; needs up and seed
 bash app.sh test-ui     # browser tests on the running system; needs up and seed
+bash app.sh evidence    # all tests, linked to the requirements; ADDS DATA FOR EVER, asks first
 bash app.sh down        # stop and remove the containers; the database is kept
 bash app.sh clean       # delete the containers and the database; asks first
 ```
@@ -1152,6 +1153,42 @@ the largest. Look first at the column "Other answers": only complete and right a
 single write waits up to 2 s for its block. The figures are those of one computer that runs all four
 organisations, and most requests went past the web server and its limit. After each run, make the tables
 again, because `app.sh test` compares them with the files.
+
+### Requirements and their tests
+
+`bash app.sh evidence` runs all tests of the project and writes which of them show which requirement
+(F1 to F10, N1 to N6) and which of the seven security cases of the design. The answer is in
+[`results/tests/tables.md`](results/tests/tables.md).
+
+```bash
+bash app.sh evidence                   # runs everything; needs up and seed, and a terminal
+bash app.sh evidence --tables          # makes the tables again from the stored run; runs no test
+bash app.sh evidence --tables --check  # only compares them, and writes nothing
+```
+
+**It leaves data behind for ever.** The tests on the running system add medicines, batches and about 40
+packs, with their shipments, sales, checks, alerts and cases, and four users that are deactivated at the
+end. They also replace the API container a few times, stop a gateway and suspend the distributor for a
+moment, and open port 5174 to the network for about half a minute. So the command says this first, and goes
+on only when you type `evidence`. Run nothing else beside it. It asks for the passwords of the four first
+admins, as `test-ui` does, and only the browser tests get them. Ctrl-C ends it: the tests that run at that
+moment still clean up, so wait for the end. Nothing is stored then.
+
+Tests that cannot disturb each other run at the same time, at most two suites. Those on the running system
+follow one after another.
+
+**How to read the output.** Each line says what its tests show, and what nobody tested here and why. A line
+has passed only if every test that it names ran and passed. A skipped test counts as not run. If a test
+failed or did not run, the tables say so at the top, and the command ends with an error. The tables also
+have the open ports of all containers, and what `npm audit` and `pip-audit` knew about the packages that
+day: "not done" means that the service gave no answer.
+
+`test/evidence.toml` names the tests of each line. Read a test before you name it there, and claim only what
+it shows. `app.sh test` checks that each named test exists and that the tables belong to the stored run.
+After a change of the named tests, run `evidence` again.
+
+Not part of it: `network/test/network.test.sh`, which stops parts of the network, and
+`app.sh evaluate test --check`, which repeats the measured detection.
 
 ## Limitations
 

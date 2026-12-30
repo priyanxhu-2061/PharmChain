@@ -314,6 +314,20 @@ absent -qF -f "$tmp/file-secrets" "$tmp/inspect" ||
   fail "docker inspect shows a database password, the pepper or a private key"
 echo "ok: docker inspect shows no database password, no pepper and no private key"
 
+# Every change of every commit that this copy of the project has, merges and files that Git calls
+# binary included. "file-secrets" holds the values, and for a key each line of it.
+{
+  cat "$tmp/file-secrets"
+  for org in "${ORGS[@]}"; do
+    grep -hv '^-----' "network/organizations/$(org_domain "$org")/users/gateway/msp/keystore/key.pem"
+  done
+} >"$tmp/git-secrets"
+git log --all --patch -m --text >"$tmp/history" || fail "could not read the commits"
+grep -qF 'compose.yaml' "$tmp/history" || fail "the commits read do not even hold compose.yaml"
+absent -qaF -f "$tmp/git-secrets" "$tmp/history" || fail "a key, a password or the pepper is in a commit"
+rm "$tmp/history"
+echo "ok: no commit holds a password, the pepper or a private key of this installation"
+
 # Looks through every file the gateway's user can read, and the environment, for PEM private
 # keys, and prints a SHA-256 of each one's contents and where it is. The same for the pepper, whose
 # SHA-256 is the argument. So a renamed copy is found too, also inside a larger file. Not found: a key that is encrypted, compressed or not in PEM form (such as DER),
@@ -2067,6 +2081,21 @@ absent -qiF -f <(sed -n 's/^\(wrong-code\|device\) //p' "$tmp/session-secrets") 
   fail "a wrong code or a device secret is in the database"
 absent -qF -f "$tmp/file-secrets" "$tmp/dump" || fail "a key, a password or the pepper is in the database"
 echo "ok: the database holds no scratch code, no device secret, no pepper, no password in plain text and no key"
+
+# The blocks as the regulator's peer keeps them. What a transaction says is in them as plain text.
+docker exec "peer0.$(org_domain regulator)" sh -c \
+  "cat /var/hyperledger/production/ledgersData/chains/chains/$CHANNEL/blockfile_*" >"$tmp/blocks" ||
+  fail "could not read the blocks of the ledger"
+grep -qaF "${a[0]}" "$tmp/blocks" || fail "the blocks read do not even hold a pack of this run"
+absent -qaiF -f <(sed -n 's/^\(code\|wrong-code\|device\|device-hash\) //p' "$tmp/session-secrets") "$tmp/blocks" ||
+  fail "a scratch code, or a device's secret or hash, is on the ledger"
+absent -qaF -f "$tmp/file-secrets" "$tmp/blocks" || fail "a key, a password or the pepper is on the ledger"
+# Reasons and notes that this run typed in, and any email address.
+absent -qaF -e "test request" -e "test rejection" -e "test: " -e "case notes" "$tmp/blocks" ||
+  fail "a reason or a note is on the ledger as plain text"
+LC_ALL=C absent -qaE '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[a-z]{2,})+' "$tmp/blocks" || fail "an email address is on the ledger"
+rm "$tmp/blocks"
+echo "ok: the blocks of the ledger hold no scratch code, no device, no key, no password, no email address and no typed reason"
 
 # Last, so that the logs hold everything done above. Every container of both projects.
 {
