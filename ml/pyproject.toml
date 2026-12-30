@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "MediShield: simulated checks of packs, and the training of the anomaly score"
 requires-python = ">=3.12,<3.13"
 # Exact versions are in uv.lock. Another version of scikit-learn can give another model.
-dependencies = ["scikit-learn==1.10.0"]
+dependencies = ["matplotlib==3.11.2", "scikit-learn==1.10.0"]
 
 [dependency-groups]
 dev = [

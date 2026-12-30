@@ -1244,7 +1244,7 @@ def app_sh(folder, *arguments):
     return ran, note.read_text() if note.exists() else None
 
 
-def test_tables_do_not_exist_yet_or_are_made_by_their_own_module(monkeypatch):
+def test_tables_are_made_by_their_own_module_or_it_is_missing(monkeypatch):
     monkeypatch.setattr(evaluate, "find_spec", lambda name: None)
     assert "do not exist yet" in refusal("tables")
     asked = []
