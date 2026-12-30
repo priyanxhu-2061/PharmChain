@@ -1,0 +1,496 @@
+{
+ "format": 1,
+ "date": "2026-12-30 20:25 UTC",
+ "minutes": 14,
+ "commit": "27e7f81560f9cc67057cbace8047e4f2ac8ec936",
+ "changed_files": false,
+ "computer": {
+  "processor": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "processors": 4,
+  "memory_gib": 15.7,
+  "kernel": "6.18.44-fc-v5796"
+ },
+ "versions": {
+  "Docker": "29.10.1",
+  "Hyperledger Fabric": "2.5.17",
+  "PostgreSQL": "17.12",
+  "Python": "3.12.16 (API), 3.12.3 (its tests)",
+  "Node.js": "22.24.0",
+  "Playwright": "1.63.0"
+ },
+ "suites": {
+  "api": {
+   "command": "bash app.sh test",
+   "seconds": 370,
+   "passed": 1782,
+   "failed": [],
+   "skipped": [],
+   "ended_well": true
+  },
+  "ml": {
+   "command": "bash app.sh test-ml",
+   "seconds": 92,
+   "passed": 490,
+   "failed": [],
+   "skipped": [],
+   "ended_well": true
+  },
+  "gateway": {
+   "command": "(cd gateway && npm test)",
+   "seconds": 16,
+   "passed": 56,
+   "failed": [],
+   "skipped": [],
+   "ended_well": true
+  },
+  "contract": {
+   "command": "(cd chaincode && npm test)",
+   "seconds": 2,
+   "passed": 114,
+   "failed": [],
+   "skipped": [],
+   "ended_well": true
+  },
+  "pages": {
+   "command": "(cd frontend && npm test)",
+   "seconds": 43,
+   "passed": 824,
+   "failed": [],
+   "skipped": [],
+   "ended_well": true
+  },
+  "network": {
+   "command": "(cd e2e && npm test)",
+   "seconds": 78,
+   "passed": 7,
+   "failed": [],
+   "skipped": [],
+   "ended_well": true
+  },
+  "system": {
+   "command": "bash test/app.test.sh",
+   "seconds": 257,
+   "passed": 59,
+   "failed": [],
+   "skipped": [],
+   "ended_well": true
+  },
+  "browser": {
+   "command": "bash app.sh test-ui",
+   "seconds": 111,
+   "passed": 21,
+   "failed": [],
+   "skipped": [],
+   "ended_well": true
+  }
+ },
+ "results": {
+  "chaincode/test/organisation.test.ts: a new organisation starts PENDING": "passed",
+  "chaincode/test/organisation.test.ts: an organisation cannot claim another role": "passed",
+  "chaincode/test/organisation.test.ts: only the regulator approves": "passed",
+  "chaincode/test/organisation.test.ts: only the regulator suspends": "passed",
+  "chaincode/test/organisation.test.ts: a suspended organisation can be approved again": "passed",
+  "backend/tests/test_organisations.py: test_the_regulator_approves_and_suspends": "passed",
+  "backend/tests/test_organisations.py: test_only_the_regulator_approves_or_suspends": "passed",
+  "test/app.test.sh: the regulator suspends and re-approves the distributor, and the ledger shows each": "passed",
+  "backend/tests/test_auth.py: test_login_sets_a_locked_down_cookie_and_keeps_the_token_out_of_the_body": "passed",
+  "backend/tests/test_auth.py: test_wrong_password_unknown_email_and_inactive_user_answer_alike": "passed",
+  "backend/tests/test_auth.py: test_a_role_guard_lets_only_the_named_roles_through": "passed",
+  "backend/tests/test_users.py: test_another_organisations_user_gives_404": "passed",
+  "backend/tests/test_medicines.py: test_other_roles_read_but_cannot_create": "passed",
+  "backend/tests/test_batches.py: test_distributors_and_pharmacies_use_no_batches": "passed",
+  "backend/tests/test_shipments.py: test_only_a_manufacturer_or_distributor_ships": "passed",
+  "backend/tests/test_sales.py: test_only_a_pharmacy_sells_and_lists_sales": "passed",
+  "test/app.test.sh: login through port 5173 sets the Secure, HttpOnly, SameSite=Strict cookie, and requests arrive whole": "passed",
+  "test/app.test.sh: a pharmacy user registering a batch gets 403": "passed",
+  "test/app.test.sh: alerts, checks and cases are for the regulator only": "passed",
+  "frontend/e2e/access.spec.ts: manufacturer: the menu has the pages of this role only, and the others send away": "passed",
+  "frontend/e2e/access.spec.ts: distributor: the menu has the pages of this role only, and the others send away": "passed",
+  "frontend/e2e/access.spec.ts: pharmacy: the menu has the pages of this role only, and the others send away": "passed",
+  "frontend/e2e/access.spec.ts: regulator: the menu has the pages of this role only, and the others send away": "passed",
+  "chaincode/test/medicine.test.ts: a manufacturer registers a batch and units": "passed",
+  "backend/tests/test_medicines.py: test_manufacturer_creates": "passed",
+  "backend/tests/test_batches.py: test_a_committed_batch_returns_201_and_the_ledger_got_the_hash_of_the_row": "passed",
+  "backend/tests/test_units.py: test_committed_units_match_their_labels_and_the_ledger": "passed",
+  "test/app.test.sh: a manufacturer admin logs in, creates a medicine and registers a batch": "passed",
+  "test/app.test.sh: units get labels that verify with the key read from the ledger, and changed ones do not": "passed",
+  "frontend/e2e/path.spec.ts: three packs are made, labelled, shipped twice, and one is sold, once": "passed",
+  "chaincode/test/shipment.test.ts: a unit moves manufacturer to distributor to pharmacy": "passed",
+  "chaincode/test/shipment.test.ts: only the named receiver can accept": "passed",
+  "chaincode/test/shipment.test.ts: rejection returns units to the sender state": "passed",
+  "backend/tests/test_shipments.py: test_units_move_from_manufacturer_to_distributor_to_pharmacy": "passed",
+  "backend/tests/test_shipments.py: test_rejected_and_cancelled_units_return_to_the_sender": "passed",
+  "backend/tests/test_shipments.py: test_only_the_receiver_answers_and_only_the_sender_cancels": "passed",
+  "test/app.test.sh: a pack goes from the manufacturer over the distributor to the pharmacy and is sold, and the ledger's history shows each step": "passed",
+  "test/app.test.sh: a second sale gives ALREADY_SOLD, and rejected packs are the manufacturer's again": "passed",
+  "chaincode/test/verification.test.ts: a pharmacy sells once": "passed",
+  "chaincode/test/verification.test.ts: a distributor cannot record a sale": "passed",
+  "chaincode/test/verification.test.ts: a pharmacy can only sell a unit it owns and holds": "passed",
+  "backend/tests/test_sales.py: test_a_committed_sale_marks_the_pack_sold": "passed",
+  "backend/tests/test_sales.py: test_two_sales_of_one_pack_at_the_same_moment": "passed",
+  "chaincode/test/recall.test.ts: a manufacturer requests and the regulator approves": "passed",
+  "chaincode/test/recall.test.ts: the regulator can request a recall": "passed",
+  "chaincode/test/recall.test.ts: only a manufacturer or the regulator can request a recall": "passed",
+  "chaincode/test/recall.test.ts: only the regulator can decide a recall": "passed",
+  "backend/tests/test_recalls.py: test_a_committed_request_is_open_and_the_ledger_got_the_reason_hash": "passed",
+  "backend/tests/test_recalls.py: test_the_regulator_decides": "passed",
+  "backend/tests/test_recalls.py: test_only_the_regulator_decides": "passed",
+  "test/app.test.sh: a recall is requested and rejected on the ledger": "passed",
+  "test/app.test.sh: a recalled pack is not accepted, shipped or sold, but can be rejected; a shipment is cancelled": "passed",
+  "frontend/e2e/recall.spec.ts: the regulator recalls a batch, and the pharmacy can no longer sell its packs": "passed",
+  "backend/tests/test_verify.py: test_a_right_label_shows_the_pack_and_asks_for_the_code": "passed",
+  "backend/tests/test_redeem.py: test_the_right_code_passes_once": "passed",
+  "backend/tests/test_redeem.py: test_another_device_is_told_that_the_code_was_used": "passed",
+  "backend/tests/test_redeem.py: test_a_wrong_code_tells_nothing_about_the_sale": "passed",
+  "frontend/src/verify/Result.test.tsx: no text promises anything about the medicine": "passed",
+  "test/app.test.sh: through the web server, a scratch code passes once, and a second device is told that it was used": "passed",
+  "test/app.test.sh: port 5174 gives the check of a pack, its files and the authority, and nothing else; new labels open it": "passed",
+  "frontend/e2e/consumer.spec.ts: a pack goes from the manufacturer to a buyer, and its code passes once": "passed",
+  "frontend/e2e/consumer.spec.ts: a pack of a recalled batch is refused, and its code is not used": "passed",
+  "backend/tests/test_forest.py: test_matches_scikit_learn": "passed",
+  "backend/tests/test_alerts.py: test_each_rule_raises_one_alert": "passed",
+  "backend/tests/test_alerts.py: test_above_the_limit_the_score_raises_an_alert": "passed",
+  "backend/tests/test_alerts.py: test_a_pack_that_nothing_is_wrong_with_has_no_alert": "passed",
+  "test/app.test.sh: a second device and a missing sale raise alerts, and a reference leads to its check": "passed",
+  "frontend/e2e/alerts.spec.ts: a second use of a code raises an alert, and a case settles it, with the mouse": "passed",
+  "backend/tests/test_investigations.py: test_a_case_is_opened_also_without_an_alert": "passed",
+  "backend/tests/test_investigations.py: test_closing_settles_the_open_alerts_of_this_pack": "passed",
+  "backend/tests/test_investigations.py: test_a_closed_case_stays_as_it_is": "passed",
+  "backend/tests/test_alerts_api.py: test_only_the_regulator_gets_an_answer": "passed",
+  "test/app.test.sh: a case is closed once and settles the alerts, and a later use raises a new one": "passed",
+  "frontend/e2e/alerts.spec.ts: a second use of a code raises an alert, and a case settles it, with the keyboard alone": "passed",
+  "frontend/src/verify/offline/limited.test.ts: nothing of a label with a wrong signature is told, also if its batch is recalled": "passed",
+  "frontend/src/verify/offline/LimitedResult.test.tsx: a label that got no answer is compared with the stored list, and the page says how little that is": "passed",
+  "backend/tests/test_offline_bundle.py: test_it_lists_batches_with_an_approved_and_settled_recall_only": "passed",
+  "test/app.test.sh: the list for phones holds the label key of the manufacturer and the recalled batch, and no other batch of this run": "passed",
+  "frontend/e2e/consumer.spec.ts: without a connection the page opens again, says that its check is limited, and asks for no code": "passed",
+  "chaincode/test/medicine.test.ts: a pharmacy cannot register a batch": "passed",
+  "chaincode/test/shipment.test.ts: only a manufacturer or distributor can ship": "passed",
+  "e2e/test/network.test.ts: a real distributor certificate cannot register a batch": "passed",
+  "backend/tests/test_units.py: test_no_scratch_code_is_kept_or_logged": "passed",
+  "backend/tests/test_redeem.py: test_the_code_and_the_device_secret_are_kept_nowhere": "passed",
+  "test/app.test.sh: no commit holds a password, the pepper or a private key of this installation": "passed",
+  "test/app.test.sh: the blocks of the ledger hold no scratch code, no device, no key, no password, no email address and no typed reason": "passed",
+  "test/app.test.sh: the database holds no scratch code, no device secret, no pepper, no password in plain text and no key": "passed",
+  "backend/tests/test_shipments.py: test_a_committed_shipment_puts_its_units_in_transit": "passed",
+  "ml/tests/test_simulate.py: test_the_same_seed_gives_the_same_packs_and_another_seed_others": "passed",
+  "ml/tests/test_train.py: test_the_stored_model_is_what_training_gives_now": "passed",
+  "ml/tests/test_evaluate.py: test_tune_and_test_write_their_files_and_check_finds_them_equal": "passed",
+  "ml/tests/test_evaluate.py: test_a_file_says_what_it_is_and_what_it_was_made_with": "passed",
+  "ml/tests/test_tables.py: test_the_stored_tables_belong_to_the_stored_results": "passed",
+  "backend/tests/test_measure.py: test_a_time_runs_from_sending_to_the_whole_answer": "passed",
+  "backend/tests/test_measure.py: test_an_answer_that_is_not_complete_and_right_is_counted_and_is_no_time": "passed",
+  "backend/tests/test_measure.py: test_a_short_run_does_exactly_what_it_said": "passed",
+  "backend/tests/test_measure.py: test_the_stored_tables_belong_to_the_stored_results": "passed",
+  "frontend/e2e/access.spec.ts: the start of the check passes the same checks": "passed",
+  "frontend/e2e/consumer.spec.ts: every screen of the check passes axe and has no sideways scroll": "passed",
+  "frontend/e2e/consumer.spec.ts: the scanner passes the same checks, and opens no address that it reads": "passed",
+  "gateway/test/token.test.ts: refuses another organisation's token": "passed",
+  "test/app.test.sh: a session token is refused; each gateway token works at its own gateway only": "passed",
+  "test/app.test.sh: the manufacturer's token gives WRONG_ORGANISATION at the regulator's gateway": "passed",
+  "e2e/test/network.test.ts: a real pharmacy certificate cannot sell a pack it does not own": "passed",
+  "e2e/test/network.test.ts: only the sender can cancel a shipment, and the pack can then be shipped again": "passed",
+  "backend/tests/test_stock.py: test_an_edit_in_postgresql_is_noticed": "passed",
+  "backend/tests/test_verify.py: test_a_changed_record_does_not_match_and_is_not_shown": "passed",
+  "test/app.test.sh: an edit made directly in PostgreSQL gives recordMatches false (and was undone)": "passed",
+  "backend/tests/test_sales.py: test_a_second_sale_is_refused_by_the_contract_and_the_first_stays": "passed",
+  "backend/tests/test_redeem.py: test_two_devices_at_the_same_moment": "passed",
+  "backend/tests/test_redeem.py: test_many_at_once_without_any_order": "passed",
+  "e2e/test/network.test.ts: ten simultaneous redemptions: exactly one commits": "passed",
+  "test/app.test.sh: two devices at the same moment make one use on the ledger, and only one passes": "passed",
+  "chaincode/test/verification.test.ts: the regulator redeems a sold pack once": "passed",
+  "backend/tests/test_auth.py: test_the_sixth_attempt_after_five_failures_gives_429": "passed",
+  "backend/tests/test_redeem.py: test_after_ten_wrong_codes_even_the_right_one_must_wait": "passed",
+  "test/app.test.sh: both servers allow 5 checks a second and 20 at once for an address, answer 429 above that, and let the staff work": "passed",
+  "test/app.test.sh: in both servers, a caller who hangs up counts until the API is done": "passed",
+  "test/app.test.sh: X-Forwarded-For does not get around the limit on failed logins": "passed"
+ },
+ "added": {
+  "medicines": 13,
+  "medicine_batches": 16,
+  "unit_groups": 16,
+  "medicine_units": 32,
+  "scratch_verifiers": 32,
+  "shipments": 26,
+  "shipment_items": 48,
+  "sales": 12,
+  "redemptions": 9,
+  "scan_records": 61,
+  "blockchain_transactions": 130,
+  "audit_logs": 179,
+  "suspicious_activities": 21,
+  "users": 4,
+  "investigations": 14,
+  "alerts that no case has settled": 0,
+  "blocks on the ledger": 96
+ },
+ "audits": [
+  {
+   "what": "gateway",
+   "tool": "npm audit 10.9.9",
+   "date": "2026-12-30 20:39 UTC",
+   "packages": 105,
+   "found": [],
+   "not_done": null
+  },
+  {
+   "what": "frontend (pages)",
+   "tool": "npm audit 10.9.9",
+   "date": "2026-12-30 20:39 UTC",
+   "packages": 15,
+   "found": [],
+   "not_done": null
+  },
+  {
+   "what": "chaincode (contract)",
+   "tool": "npm audit 10.9.9",
+   "date": "2026-12-30 20:39 UTC",
+   "packages": 82,
+   "found": [],
+   "not_done": null
+  },
+  {
+   "what": "backend (API)",
+   "tool": "pip-audit 2.10.1",
+   "date": "2026-12-30 20:39 UTC",
+   "packages": 31,
+   "found": [],
+   "not_done": null
+  }
+ ],
+ "containers": [
+  {
+   "name": "ca.distributor.medishield.example",
+   "running": true,
+   "published": [
+    {
+     "address": "127.0.0.1",
+     "port": "9054",
+     "inside": "9054/tcp"
+    }
+   ],
+   "inside_only": [
+    "7054/tcp"
+   ]
+  },
+  {
+   "name": "ca.manufacturer.medishield.example",
+   "running": true,
+   "published": [
+    {
+     "address": "127.0.0.1",
+     "port": "8054",
+     "inside": "8054/tcp"
+    }
+   ],
+   "inside_only": [
+    "7054/tcp"
+   ]
+  },
+  {
+   "name": "ca.orderer.medishield.example",
+   "running": true,
+   "published": [
+    {
+     "address": "127.0.0.1",
+     "port": "11054",
+     "inside": "11054/tcp"
+    }
+   ],
+   "inside_only": [
+    "7054/tcp"
+   ]
+  },
+  {
+   "name": "ca.pharmacy.medishield.example",
+   "running": true,
+   "published": [
+    {
+     "address": "127.0.0.1",
+     "port": "10054",
+     "inside": "10054/tcp"
+    }
+   ],
+   "inside_only": [
+    "7054/tcp"
+   ]
+  },
+  {
+   "name": "ca.regulator.medishield.example",
+   "running": true,
+   "published": [
+    {
+     "address": "127.0.0.1",
+     "port": "7054",
+     "inside": "7054/tcp"
+    }
+   ],
+   "inside_only": []
+  },
+  {
+   "name": "distributor-medishield",
+   "running": true,
+   "published": [],
+   "inside_only": []
+  },
+  {
+   "name": "manufacturer-medishield",
+   "running": true,
+   "published": [],
+   "inside_only": []
+  },
+  {
+   "name": "medishield-app-api-1",
+   "running": true,
+   "published": [
+    {
+     "address": "127.0.0.1",
+     "port": "8000",
+     "inside": "8000/tcp"
+    }
+   ],
+   "inside_only": []
+  },
+  {
+   "name": "medishield-app-db-1",
+   "running": true,
+   "published": [],
+   "inside_only": [
+    "5432/tcp"
+   ]
+  },
+  {
+   "name": "medishield-app-db-test-1",
+   "running": true,
+   "published": [
+    {
+     "address": "127.0.0.1",
+     "port": "5433",
+     "inside": "5432/tcp"
+    }
+   ],
+   "inside_only": []
+  },
+  {
+   "name": "medishield-app-gateway-distributor-1",
+   "running": true,
+   "published": [],
+   "inside_only": []
+  },
+  {
+   "name": "medishield-app-gateway-manufacturer-1",
+   "running": true,
+   "published": [],
+   "inside_only": []
+  },
+  {
+   "name": "medishield-app-gateway-pharmacy-1",
+   "running": true,
+   "published": [],
+   "inside_only": []
+  },
+  {
+   "name": "medishield-app-gateway-regulator-1",
+   "running": true,
+   "published": [],
+   "inside_only": []
+  },
+  {
+   "name": "medishield-app-web-1",
+   "running": true,
+   "published": [
+    {
+     "address": "127.0.0.1",
+     "port": "5173",
+     "inside": "8443/tcp"
+    }
+   ],
+   "inside_only": [
+    "80/tcp"
+   ]
+  },
+  {
+   "name": "orderer.medishield.example",
+   "running": true,
+   "published": [
+    {
+     "address": "127.0.0.1",
+     "port": "7050",
+     "inside": "7050/tcp"
+    },
+    {
+     "address": "127.0.0.1",
+     "port": "7053",
+     "inside": "7053/tcp"
+    }
+   ],
+   "inside_only": []
+  },
+  {
+   "name": "peer0.distributor.medishield.example",
+   "running": true,
+   "published": [
+    {
+     "address": "127.0.0.1",
+     "port": "9051",
+     "inside": "9051/tcp"
+    }
+   ],
+   "inside_only": [
+    "7051/tcp"
+   ]
+  },
+  {
+   "name": "peer0.manufacturer.medishield.example",
+   "running": true,
+   "published": [
+    {
+     "address": "127.0.0.1",
+     "port": "8051",
+     "inside": "8051/tcp"
+    }
+   ],
+   "inside_only": [
+    "7051/tcp"
+   ]
+  },
+  {
+   "name": "peer0.pharmacy.medishield.example",
+   "running": true,
+   "published": [
+    {
+     "address": "127.0.0.1",
+     "port": "10051",
+     "inside": "10051/tcp"
+    }
+   ],
+   "inside_only": [
+    "7051/tcp"
+   ]
+  },
+  {
+   "name": "peer0.regulator.medishield.example",
+   "running": true,
+   "published": [
+    {
+     "address": "127.0.0.1",
+     "port": "7051",
+     "inside": "7051/tcp"
+    }
+   ],
+   "inside_only": []
+  },
+  {
+   "name": "pharmacy-medishield",
+   "running": true,
+   "published": [],
+   "inside_only": []
+  },
+  {
+   "name": "regulator-medishield",
+   "running": true,
+   "published": [],
+   "inside_only": []
+  }
+ ]
+}

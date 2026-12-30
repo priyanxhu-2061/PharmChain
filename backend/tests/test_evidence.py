@@ -61,6 +61,10 @@ def test_each_security_case_has_a_test_on_the_running_system():
             assert tables.RUNNING in {test.level for test in line.tests}, line.id
 
 
+def test_the_stored_tables_belong_to_the_stored_results():
+    assert tables.write(check=True) == []
+
+
 # --- Reading the file ---
 
 
