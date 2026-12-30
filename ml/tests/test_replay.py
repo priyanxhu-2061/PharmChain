@@ -6,7 +6,7 @@ import json
 import re
 from dataclasses import replace
 from datetime import datetime, timedelta
-from itertools import product
+from itertools import pairwise, product
 
 import pytest
 
@@ -20,10 +20,12 @@ from app.detection.checks import Check, Pack
 from replay import SCORE, SEVERITY
 
 SETTINGS = replay.load()
-MODEL = forest.load(forest.MODEL)
-SCAN_ONLY = forest.load(replay.SCAN_ONLY_MODEL)
+MODEL, SCAN_ONLY = replay.load_model(sees_codes=True), replay.load_model(sees_codes=False)
 ASSUMED = simulate.load()
-PRESENT = measures.Values(rules.WRONG_CODES, rules.DEVICES, rules.SCANS, MODEL.limit)
+PRESENT, PRESENT_SCAN_ONLY = (
+    measures.Values(rules.WRONG_CODES, rules.DEVICES, rules.SCANS, model.limit)
+    for model in (MODEL, SCAN_ONLY)
+)
 D, E = SETTINGS.systems["D"], SETTINGS.systems["E"]
 START = simulate.START
 MINUTE, HOUR = timedelta(minutes=1), timedelta(hours=1)
@@ -45,19 +47,24 @@ def cut(simulated: simulate.Simulated, number: int) -> simulate.Simulated:
 # --- The same as the application ---
 
 
-def scores(pack: Pack) -> list[float]:
-    return [MODEL.score(features.of(pack, check.at)) for check in pack.checks]
+def scores(pack: Pack, model: replay.Model = MODEL) -> list[float]:
+    return [model.forest.score(features.of(pack, check.at)) for check in pack.checks]
 
 
-def stored(pack: Pack, limits: list[float], scored: list[float]) -> list[dict]:
+def stored(
+    pack: Pack, limits: list[float], scored: list[float], severities=("HIGH", "MEDIUM", "LOW")
+) -> list[dict]:
     """The open alerts at the end, for each limit of the score, as judge_pack() and raise_alerts()
-    keep them. Written out again here, with the application's own judge()."""
+    keep them. Written out again here, with the application's own judge(). `severities`: only these
+    alerts are kept."""
     kept = [{} for _ in limits]
     for check, score in zip(pack.checks, scored, strict=True):
         found = [(f.rule, f.severity, f.evidence) for f in rules.judge(pack, check.at)]
         for limit, alerts in zip(limits, kept, strict=True):
             unusual = [(SCORE, "LOW", {})] if score > limit else []
             for rule, severity, evidence in found + unusual:
+                if severity not in severities:
+                    continue
                 alert = alerts.setdefault(rule, {"severity": severity, "changes": []})
                 if alert.get("evidence") != evidence:
                     alert["evidence"] = evidence
@@ -90,10 +97,10 @@ def test_with_the_present_values_the_warnings_are_those_of_the_application():
         reached = replay.peaks(each, MODEL)
         for number in range(1, len(each.pack.checks) + 1):
             part = cut(each, number).pack
-            (alerts,) = stored(part, [MODEL.limit], scores(part))
+            (alerts,) = stored(part, [MODEL.limit.score], scores(part))
             same(measures.warned(replay.peaks(cut(each, number), MODEL), E, PRESENT), alerts)
             seen |= set(alerts)
-        (alerts,) = stored(each.pack, [MODEL.limit], scores(each.pack))
+        (alerts,) = stored(each.pack, [MODEL.limit.score], scores(each.pack))
         same(measures.warned(reached, E, PRESENT), alerts)
     assert len(seen) >= 4
 
@@ -101,7 +108,7 @@ def test_with_the_present_values_the_warnings_are_those_of_the_application():
 def test_every_combination_of_values_gives_what_judging_with_it_would(monkeypatch):
     tried = {name: value.tried for name, value in SETTINGS.values.items()}
     percentiles = train.limits(MODEL, tried["score_percentile"])
-    limits = list(percentiles.values())
+    limits = [limit.score for limit in percentiles.values()]
     reached = [replay.peaks(each, MODEL) for each in BUSY]
     scored = [scores(each.pack) for each in BUSY]
     seen = set()
@@ -111,12 +118,39 @@ def test_every_combination_of_values_gives_what_judging_with_it_would(monkeypatc
         monkeypatch.setattr(rules, "DEVICES", devices)
         monkeypatch.setattr(rules, "SCANS", scans)
         for each, peaks, known in zip(BUSY, reached, scored, strict=True):
-            for limit, alerts in zip(limits, stored(each.pack, limits, known), strict=True):
+            for limit, alerts in zip(
+                percentiles.values(), stored(each.pack, limits, known), strict=True
+            ):
                 same(
                     measures.warned(peaks, E, measures.Values(wrong, devices, scans, limit)), alerts
                 )
                 seen |= set(alerts)
     assert seen == set(SEVERITY)
+
+
+@pytest.mark.parametrize("system", "BCDE")
+@pytest.mark.parametrize("least", ["LOW", "MEDIUM", "HIGH"])
+def test_every_system_and_severity_gives_what_the_application_would(system, least):
+    """A system without codes is the application on a pack that never had any. One without a score
+    is the application with a limit that no score is above."""
+    compared = SETTINGS.systems[system]
+    model, values = (MODEL, PRESENT) if compared.sees_codes else (SCAN_ONLY, PRESENT_SCAN_ONLY)
+    limit = model.limit.score if SCORE in compared.rules else 1.0
+    severities = {"LOW": ("HIGH", "MEDIUM", "LOW"), "MEDIUM": ("HIGH", "MEDIUM"), "HIGH": ("HIGH",)}
+    seen = set()
+    for each in FEW + BUSY:
+        pack = each.pack
+        if not compared.sees_codes:
+            scans = [check for check in pack.checks if check.stage == "SCAN"]
+            pack = Pack(scans, pack.sale_at, None, None)
+        (alerts,) = stored(pack, [limit], scores(pack, model), severities[least])
+        if SCORE not in compared.rules:
+            for alert in alerts.values():
+                alert["score"] = None
+        same(measures.warned(replay.peaks(each, model), compared, values, least), alerts)
+        seen |= set(alerts)
+    # Each rule that can warn did so, so the comparison is not empty.
+    assert seen == {rule for rule in compared.rules if SEVERITY[rule] in severities[least]}
 
 
 @pytest.mark.parametrize("rule", ["R3", "R5"])
@@ -155,9 +189,9 @@ def test_a_rule_can_fall_and_rise_again_without_new_evidence():
 def test_what_was_reached_at_a_check_does_not_depend_on_later_ones(sees_codes):
     model = MODEL if sees_codes else SCAN_ONLY
     for each in FEW + BUSY[:20]:
-        full = replay.peaks(each, model, sees_codes)
+        full = replay.peaks(each, model)
         for number, last in enumerate(each.pack.checks, 1):
-            until = replay.peaks(cut(each, number), model, sees_codes)
+            until = replay.peaks(cut(each, number), model)
             assert until.changes == {
                 rule: tuple(change for change in changes if change[0] <= last.at)
                 for rule, changes in full.changes.items()
@@ -215,15 +249,15 @@ def test_packs_that_differ_only_in_codes_and_use_are_the_same_without_codes():
         for other in others:
             assert replay.without_codes(other) == replay.without_codes(pack)
             changed += other != pack
-            assert replay.judged(replay.without_codes(other), SCAN_ONLY) == (
-                replay.peaks(each, SCAN_ONLY, sees_codes=False).changes
+            assert replay.judged(replay.without_codes(other), SCAN_ONLY.forest) == (
+                replay.peaks(each, SCAN_ONLY).changes
             )
     assert changed > 100
 
 
 def test_without_codes_no_rule_that_needs_one_ever_counts_anything():
     for each in BUSY:
-        highest = replay.peaks(each, SCAN_ONLY, sees_codes=False).highest
+        highest = replay.peaks(each, SCAN_ONLY).highest
         assert not any(highest[rule] for rule in replay.CODE_RULES)
         assert highest["R4"] >= bool(each.pack.checks)
 
@@ -239,7 +273,30 @@ def test_the_names_of_the_devices_change_nothing():
             checks=[replace(check, device=numbers[check.device]) for check in each.pack.checks],
             used_by=numbers.get(each.pack.used_by),
         )
-        assert replay.judged(renamed, MODEL) == replay.judged(each.pack, MODEL)
+        assert replay.judged(renamed, MODEL.forest) == replay.judged(each.pack, MODEL.forest)
+
+
+# --- Model, limit and system belong together ---
+
+
+def test_a_model_for_the_other_way_of_seeing_is_refused():
+    # Otherwise system C could be given the scores of the application's model.
+    for file, sees_codes in ((forest.MODEL, False), (replay.SCAN_ONLY_MODEL, True)):
+        with pytest.raises(ValueError, match="other way"):
+            replay.Model(forest.load(file), sees_codes)
+
+
+def test_a_limit_of_the_other_model_is_refused():
+    packs = {
+        "C": (replay.peaks(FEW[0], SCAN_ONLY), PRESENT),
+        "E": (replay.peaks(FEW[0], MODEL), PRESENT_SCAN_ONLY),
+    }
+    for name, (peaks, values) in packs.items():
+        system = SETTINGS.systems[name]
+        with pytest.raises(ValueError, match="another model"):
+            measures.warned(peaks, system, values)
+        with pytest.raises(ValueError, match="another model"):
+            measures.tally([peaks], system, values)
 
 
 # --- Which checks are those of a copy ---
@@ -271,7 +328,7 @@ def test_the_checks_of_copies_are_found_by_name():
 
 def test_only_a_copied_pack_has_checks_of_copies_and_all_are_counted_for_every_system():
     for each in FEW + BUSY:
-        seen, unseen = replay.peaks(each, MODEL), replay.peaks(each, SCAN_ONLY, sees_codes=False)
+        seen, unseen = replay.peaks(each, MODEL), replay.peaks(each, SCAN_ONLY)
         assert seen.copy_checks == unseen.copy_checks
         assert seen.checked == unseen.checked == bool(each.pack.checks)
         assert each.copied or not seen.copy_checks
@@ -361,9 +418,35 @@ def test_the_stored_vectors_are_what_the_code_gives_now(tmp_path):
     assert (tmp_path / "vectors.json").read_bytes() == vectors.FILE.read_bytes()
 
 
+def test_the_vectors_hold_the_moments_that_matter():
+    """Read from the file alone, and not as vectors.py finds them."""
+    between = refused = early = falls = 0
+    for pack in json.loads(vectors.FILE.read_text())["packs"]:
+        checks = pack["checks"]
+        times = [datetime.fromisoformat(check["at"]) for check in checks]
+        if pack["sale_at"]:
+            before = [at < datetime.fromisoformat(pack["sale_at"]) for at in times]
+            between += any(before) and not all(before)
+            refused += any(check["result"] == "NO_SALE" for check in checks) and not all(before)
+        if pack["used_at"]:
+            used = checks.index(next(each for each in checks if each["result"] == "PASSED"))
+            early += any(each["device"] != pack["used_by"] for each in checks[:used])
+        for one, following in pairwise(checks):
+            for rule, alert in following["open"].items():
+                old = one["open"].get(rule)
+                if old and rule != SCORE and alert["value"] < old["value"]:
+                    assert alert["times"] == old["times"] + 1
+                    falls += 1
+    assert between and refused and early and falls
+
+
 def test_the_vectors_hold_every_attack_and_every_rule():
     file = json.loads(vectors.FILE.read_text())
-    assert (file["seed"], file["model"], len(file["packs"])) == (1000, MODEL.version, 20)
+    assert (file["seed"], file["model"], len(file["packs"])) == (
+        1000,
+        MODEL.forest.version,
+        20,
+    )
     assert {each["attack"] for each in file["packs"]} == {None, *ASSUMED.attacks}
     raised = {rule for pack in file["packs"] for check in pack["checks"] for rule in check["open"]}
     assert raised == set(SEVERITY)

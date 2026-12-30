@@ -10,10 +10,11 @@ import measures
 import replay
 import simulate
 from measures import Counts, Listed, Values, difference, figures, spread, tally, warned
-from replay import SCORE, SEVERITY, Peaks
+from replay import SCORE, SEVERITY, Peaks, ScoreLimit
 
 SYSTEMS = replay.load().systems
-VALUES = Values(wrong_codes=3, devices=4, scans=6, score_limit=0.6)
+MODEL = "a made-up model"
+VALUES = Values(wrong_codes=3, devices=4, scans=6, score_limit=ScoreLimit(0.6, MODEL))
 START, DAY = simulate.START, timedelta(days=1)
 LABEL, USED, FIRST = (
     simulate.LABEL_ONLY,
@@ -30,6 +31,7 @@ def pack(attack=None, copies=(), checked=True, sees_codes=True, **reached) -> Pe
         for rule in SEVERITY
     }
     return Peaks(
+        model=MODEL,
         sees_codes=sees_codes,
         copied=attack is not None,
         attack=attack,
@@ -92,10 +94,18 @@ def test_a_pack_that_was_seen_in_another_way_is_refused():
 
 def test_a_percentile_is_no_limit_of_a_score():
     with pytest.raises(ValueError, match="percentile"):
-        replace(VALUES, score_limit=99)
+        ScoreLimit(99, MODEL)
     with pytest.raises(ValueError, match="no limit"):
         warned(pack(), SYSTEMS["E"], replace(VALUES, score_limit=None))
     assert warned(pack(), SYSTEMS["D"], replace(VALUES, score_limit=None)) is None
+
+
+def test_a_limit_of_another_model_is_refused():
+    other = replace(VALUES, score_limit=ScoreLimit(0.6, "another"))
+    with pytest.raises(ValueError, match="another model"):
+        warned(pack(), SYSTEMS["E"], other)
+    with pytest.raises(ValueError, match="another model"):
+        tally([pack()], SYSTEMS["E"], other)
 
 
 def test_warnings_of_at_least_a_severity():

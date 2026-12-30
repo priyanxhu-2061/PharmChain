@@ -3,7 +3,7 @@ says how well the model tells copied packs from others: that is measured with ot
 """
 
 import json
-from dataclasses import replace
+from dataclasses import asdict, replace
 from importlib.metadata import version
 
 import pytest
@@ -150,24 +150,39 @@ def test_no_tree_of_the_scan_only_model_asks_about_codes_or_use():
     assert asked == set(features.NAMES) - {"wrong_codes", "scans_after_use"}
 
 
+def honest_scores(model: replay.Model) -> list[float]:
+    packs = train.seen(train.checked_packs(simulate.load(), train.SEEDS), model.sees_codes)
+    return [model.forest.score(train.row(each)) for each in packs if not each.copied]
+
+
 @pytest.mark.parametrize("sees_codes", [True, False])
 def test_the_limit_for_each_percentile(sees_codes):
-    model = forest.load(train.MODEL if sees_codes else replay.SCAN_ONLY_MODEL)
-    limits = train.limits(model, [90, 95, 99, 99.5], sees_codes)
+    model = replay.load_model(sees_codes)
+    limits = train.limits(model, [90, 95, 99, 99.5])
     assert list(limits) == [90, 95, 99, 99.5]
     assert limits[99] == model.limit  # to the last digit: the present system is the same
-    assert list(limits.values()) == sorted(set(limits.values()))
-    honest = [
-        model.score(train.row(each))
-        for each in train.seen(train.checked_packs(simulate.load(), train.SEEDS), sees_codes)
-        if not each.copied
-    ]
+    assert {limit.model for limit in limits.values()} == {model.forest.version}
+    each = [limit.score for limit in limits.values()]
+    assert each == sorted(set(each))
     # Many packs have the very same score, because a tree has few answers. So the share above a
     # limit can be smaller than its name says, but with those on it, it is not.
-    assert sum(score > limits[90] for score in honest) <= len(honest) / 10 + 1
-    assert sum(score >= limits[90] for score in honest) >= len(honest) / 10 - 1
+    honest = honest_scores(model)
+    assert sum(score > each[0] for score in honest) <= len(honest) / 10 + 1
+    assert sum(score >= each[0] for score in honest) >= len(honest) / 10 - 1
 
 
-def test_limits_for_a_model_that_sees_otherwise_are_refused():
+@pytest.mark.parametrize("sees_codes", [True, False])
+def test_a_limit_survives_being_written_to_a_file_and_read_back(sees_codes):
+    model = replay.load_model(sees_codes)
+    limits = train.limits(model, [90, 95, 97, 99, 99.5])
+    for limit in limits.values():
+        assert replay.ScoreLimit(**json.loads(json.dumps(asdict(limit)))) == limit
+    # Why it matters: packs lie exactly on this one, and a limit rounded down is below them all.
+    assert limits[90].score in honest_scores(model)
+
+
+def test_limits_for_a_model_of_other_packs_are_refused():
+    model = replay.load_model(sees_codes=True)
+    other = replay.Model(replace(model.forest, limit=0.7), sees_codes=True)
     with pytest.raises(ValueError, match="not made"):
-        train.limits(forest.load(train.MODEL), [90], sees_codes=False)
+        train.limits(other, [90])

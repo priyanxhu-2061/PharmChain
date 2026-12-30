@@ -163,13 +163,54 @@ def since(start: datetime, checks: Iterable[Check]) -> list[Check]:
     return [check for check in checks if check.at >= start]
 
 
+# --- The two models ---
+
+
+@dataclass(frozen=True)
+class ScoreLimit:
+    """A score above it is a warning. It counts for one model only, so it goes with its version."""
+
+    score: float
+    model: str
+
+    def __post_init__(self) -> None:
+        if not 0 < self.score < 1:
+            raise ValueError(f"no score, perhaps a percentile: {self.score}")
+
+
+@dataclass(frozen=True)
+class Model:
+    """A forest, and whether it was made from packs with codes. Refuses the wrong one of the two."""
+
+    forest: forest.Forest
+    sees_codes: bool
+
+    def __post_init__(self) -> None:
+        # Without codes these are always 0, and no tree can ask about them. With codes, some do.
+        columns = {features.NAMES.index(name) for name in ("wrong_codes", "scans_after_use")}
+        asks = any(not columns.isdisjoint(tree.feature) for tree in self.forest.trees)
+        if asks != self.sees_codes:
+            raise ValueError("the model was made for the other way of seeing a pack")
+
+    @property
+    def limit(self) -> ScoreLimit:
+        """The present one."""
+        return ScoreLimit(self.forest.limit, self.forest.version)
+
+
+def load_model(sees_codes: bool) -> Model:
+    return Model(forest.load(forest.MODEL if sees_codes else SCAN_ONLY_MODEL), sees_codes)
+
+
 # --- What was reached, and when ---
 
 
 @dataclass(frozen=True)
 class Peaks:
-    """All that measures.py needs to know of one pack, for one model and one way of seeing it."""
+    """All that measures.py needs to know of one pack, for one model and its way of seeing it."""
 
+    # The version of the model.
+    model: str
     sees_codes: bool
     copied: bool
     attack: str | None
@@ -185,12 +226,13 @@ class Peaks:
     highest: dict[str, float]
 
 
-def peaks(simulated: simulate.Simulated, model: forest.Forest, sees_codes: bool = True) -> Peaks:
-    """`model` must be made for the same way of seeing: the API's own one, or SCAN_ONLY_MODEL."""
+def peaks(simulated: simulate.Simulated, model: Model) -> Peaks:
+    """The model says whether the codes are seen."""
     pack = simulated.pack
-    changes = judged(pack if sees_codes else without_codes(pack), model)
+    changes = judged(pack if model.sees_codes else without_codes(pack), model.forest)
     return Peaks(
-        sees_codes=sees_codes,
+        model=model.forest.version,
+        sees_codes=model.sees_codes,
         copied=simulated.copied,
         attack=simulated.attack,
         checked=bool(pack.checks),

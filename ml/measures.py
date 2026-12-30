@@ -14,7 +14,7 @@ from statistics import fmean, stdev
 from scipy.stats import t as student
 
 import simulate
-from replay import SCORE, SEVERITY, Peaks, System
+from replay import SCORE, SEVERITY, Peaks, ScoreLimit, System
 
 # As in services/alerts.py, the highest first.
 SEVERITIES = ("HIGH", "MEDIUM", "LOW")
@@ -33,13 +33,8 @@ class Values:
     wrong_codes: int
     devices: int
     scans: int
-    # A score, not its percentile: train.limits() gives the one for the other. Each model has its
-    # own. None for a system without a score.
-    score_limit: float | None = None
-
-    def __post_init__(self) -> None:
-        if self.score_limit is not None and not 0 < self.score_limit < 1:
-            raise ValueError(f"no score, perhaps a percentile: {self.score_limit}")
+    # From train.limits() or Model.limit. None for a system without a score.
+    score_limit: ScoreLimit | None = None
 
 
 @dataclass(frozen=True)
@@ -69,7 +64,7 @@ class Warning:
 def warned(peaks: Peaks, system: System, values: Values, least: str = "LOW") -> Warning | None:
     """None if the system never warned about this pack. `least`: only rules of this severity or a
     higher one count."""
-    check_view(peaks, system)
+    check_match(peaks, system, values)
     rules = {
         rule: raised(rule, peaks.changes[rule], limit)
         for rule, limit in limits(system, values, least).items()
@@ -88,9 +83,13 @@ def warned(peaks: Peaks, system: System, values: Values, least: str = "LOW") -> 
     )
 
 
-def check_view(peaks: Peaks, system: System) -> None:
+def check_match(peaks: Peaks, system: System, values: Values) -> None:
+    """The one place where system, model and limit are compared. A wrong mix would give figures that
+    look right."""
     if peaks.sees_codes != system.sees_codes:
         raise ValueError(f"the pack was replayed in another way than {system.title} sees it")
+    if values.score_limit is not None and values.score_limit.model != peaks.model:
+        raise ValueError(f"the limit of the score for {system.title} is that of another model")
 
 
 def limits(system: System, values: Values, least: str) -> dict[str, float]:
@@ -104,7 +103,7 @@ def limits(system: System, values: Values, least: str) -> dict[str, float]:
         "R4": values.devices,
         "R5": values.scans,
         "R6": 1,
-        SCORE: values.score_limit,
+        SCORE: values.score_limit.score if values.score_limit else None,
     }
     counts = SEVERITIES[: SEVERITIES.index(least) + 1]
     return {rule: every[rule] for rule in system.rules if SEVERITY[rule] in counts}
@@ -217,7 +216,7 @@ def tally(packs: Sequence[Peaks], system: System, values: Values, least: str = "
     needed = limits(system, values, least).items()
     counted = {(copied, found): 0 for copied in (True, False) for found in (True, False)}
     for peaks in packs:
-        check_view(peaks, system)
+        check_match(peaks, system, values)
         highest = peaks.highest
         found = any(reaches(rule, highest[rule], limit) for rule, limit in needed)
         counted[peaks.copied, found] += 1

@@ -18,7 +18,7 @@ from sklearn.ensemble import IsolationForest
 
 import simulate
 from app.detection import features, forest
-from replay import SCAN_ONLY_MODEL, without_codes
+from replay import SCAN_ONLY_MODEL, Model, ScoreLimit, without_codes
 
 MODEL = forest.MODEL
 VECTORS = Path(__file__).parents[1] / "docs" / "score-vectors.json"
@@ -112,17 +112,21 @@ def train_scan_only(model_file: Path) -> int:
     return len(packs)
 
 
-def limits(
-    model: forest.Forest, percentiles: Sequence[float], sees_codes: bool = True
-) -> dict[float, float]:
+def limits(model: Model, percentiles: Sequence[float]) -> dict[float, ScoreLimit]:
     """The limit of the score for each percentile, over the honest packs of the training, each at
-    its last check. The one of LIMIT_PERCENTILE is that of the model, to the last digit."""
-    packs = seen(checked_packs(simulate.load(), SEEDS), sees_codes)
-    honest = [model.score(row(each)) for each in packs if not each.copied]
-    if abs(float(numpy.percentile(honest, LIMIT_PERCENTILE)) - model.limit) > 1e-9:
+    its last check. The one of LIMIT_PERCENTILE is that of the model, to the last digit.
+
+    Never round a limit, also not in a file: many packs can have exactly this score. They are not
+    above it, but all of them would be above one that is rounded down. json writes every digit."""
+    packs = seen(checked_packs(simulate.load(), SEEDS), model.sees_codes)
+    honest = [model.forest.score(row(each)) for each in packs if not each.copied]
+    if abs(float(numpy.percentile(honest, LIMIT_PERCENTILE)) - model.limit.score) > 1e-9:
         raise ValueError("the model was not made from these packs")
+    version = model.forest.version
     return {
-        each: model.limit if each == LIMIT_PERCENTILE else float(numpy.percentile(honest, each))
+        each: model.limit
+        if each == LIMIT_PERCENTILE
+        else ScoreLimit(float(numpy.percentile(honest, each)), version)
         for each in percentiles
     }
 
