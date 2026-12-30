@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the MediShield application on top of the Fabric network:
-# app.sh up [--no-build] [--phone ADDRESS]|seed|reconcile|test|test-ml|test-ui|train|down|clean
+# app.sh up [--no-build] [--phone ADDRESS]|seed|reconcile|test|test-ml|test-ui|train|evaluate|down|clean
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -410,6 +410,14 @@ test_ml() {
 # Writes backend/app/detection/model.json, docs/score-vectors.json and ml/scan-only-model.json again.
 train() { in_ml python train.py; }
 
+# evaluate tune|test|tables [--check] : what each part of the detection finds in simulated packs
+# (results/detection). There is no option for other seeds.
+evaluate() {
+  [[ $# == 1 || ($# == 2 && $2 == --check) ]] || usage
+  [[ $1 == tune || $1 == test || $1 == tables ]] || usage
+  in_ml python evaluate.py "$@"
+}
+
 # Browser tests (frontend/e2e) on the running application, as the admins of the four organisations.
 # UI_EMAIL_<ORGANISATION> names another admin than the first one. A password comes from
 # UI_PASSWORD_<ORGANISATION> or is asked for. The tests get it in their environment, never on a
@@ -463,9 +471,11 @@ clean() {
 }
 
 usage() {
-  echo "usage: app.sh up [--no-build] [--phone ADDRESS]|seed|reconcile|test|test-ml|test-ui|train|down|clean" >&2
+  echo "usage: app.sh up [--no-build] [--phone ADDRESS]|seed|reconcile|test|test-ml|test-ui|train|evaluate|down|clean" >&2
   echo "  --phone ADDRESS  also opens the check of a pack to phones on the same network. ADDRESS is this" >&2
   echo "                   computer's own there, such as 192.168.1.20. A plain \"up\" closes it again." >&2
+  echo "  evaluate tune|test|tables [--check]  measures the detection on simulated packs. See README.md," >&2
+  echo "                   \"The anomaly score\"." >&2
   exit 2
 }
 
@@ -475,6 +485,10 @@ case "${1-}" in
     up "$@"
     ;;
   seed | reconcile | train | down | clean) "$1" ;;
+  evaluate)
+    shift
+    evaluate "$@"
+    ;;
   test) run_tests ;;
   test-ml) test_ml ;;
   test-ui)

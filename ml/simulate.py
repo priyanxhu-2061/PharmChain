@@ -79,7 +79,11 @@ class Step:
 
 def load(path: Path = FILE) -> Assumptions:
     # A missing or unknown name is a TypeError.
-    assumed = Assumptions(**tomllib.loads(path.read_text())["simulation"])
+    return checked(Assumptions(**tomllib.loads(path.read_text())["simulation"]))
+
+
+def checked(assumed: Assumptions) -> Assumptions:
+    """The same numbers. A ValueError if they cannot be."""
     if set(assumed.attacks) != {LABEL_ONLY, CODE_COPIED_AFTER_USE, COPY_CHECKED_FIRST}:
         raise ValueError(f"unknown or missing attacks: {sorted(assumed.attacks)}")
     shares = {

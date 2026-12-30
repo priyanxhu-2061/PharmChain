@@ -110,6 +110,7 @@ bash app.sh reconcile   # settle writes whose outcome nobody learned
 bash app.sh test        # backend tests, on a throwaway database
 bash app.sh test-ml     # tests of the simulator and the training; needs no Docker
 bash app.sh train       # trains the anomaly score again; see "The anomaly score" first
+bash app.sh evaluate tune   # measures the detection on simulated packs; see there too
 bash test/app.test.sh   # checks the running system; needs up and seed
 bash app.sh test-ui     # browser tests on the running system; needs up and seed
 bash app.sh down        # stop and remove the containers; the database is kept
@@ -504,6 +505,19 @@ until then. After it:
 
 Do not train because of a result on the seeds 2000 to 2099 or 3000 to 3099: these are kept for tuning
 and for the test in Phase 7, and `train.py` refuses them.
+
+**The evaluation** compares five systems, from a serial lookup to the application as it is, on
+simulated packs only (`ml/evaluation.toml`). It needs no Docker and changes nothing in the application:
+
+```bash
+bash app.sh evaluate tune     # chooses values on the seeds 2000 to 2029: results/detection/tuning.json
+bash app.sh evaluate test     # the results on the seeds 3000 to 3029: results/detection/test.json
+bash app.sh evaluate tables   # tables and charts from these two files
+```
+
+`test` refuses to run while anything is not committed, and if the choice was made with other code,
+settings or versions. With `--check`, each command works its files out again, compares every byte and
+changes nothing.
 
 ### Check a pack with a phone
 
