@@ -283,6 +283,7 @@ same commits in the same order, but it names objects by SHA-256, so each commit 
 | Program of the test | `5957c44` | `5b9d86d` |
 | Results of the test committed | `ed4a82a` | `bfc7663` |
 | Program of the times | `686ac45` | `455cb8a` |
+| Program of the last run of all tests | `bc74be1` | `b27f32b` |
 
 For the run of all tests, [tests/tables.md](tests/tables.md) names the commit of the working copy. Its name in the public
 repository is known only after that commit is published, so it is in this table only if it was added later.

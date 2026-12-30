@@ -25,41 +25,25 @@ The levels:
   and not that the system gives such an answer.
 - **Git history**: a search in all commits of this copy of the project. Nothing is started.
 
-**This run is not complete evidence:**
-
-- F1: did not run: chaincode/test/medicine.test.ts: a suspended manufacturer cannot register
-- F1: did not run: chaincode/test/shipment.test.ts: a suspended organisation cannot ship, accept or reject
-- F1: did not run: chaincode/test/verification.test.ts: a suspended pharmacy cannot record a sale
-- F2: did not run: backend/tests/test_batches.py: test_a_manufacturer_sees_only_its_own_batches
-- F2: did not run: backend/tests/test_shipments.py: test_another_organisations_pack_is_answered_like_an_unknown_one
-- F2: did not run: backend/tests/test_sales.py: test_another_pharmacy_sees_none_of_them
-- F8: did not run: frontend/e2e/alerts.spec.ts: a buyer is told of the wrong codes of others, and not of an own mistake
-- N1: did not run: chaincode/test/verification.test.ts: a pharmacy cannot redeem
-- N1: did not run: backend/tests/test_units.py: test_only_a_manufacturer_registers_units
-- N2: did not run: test/app.test.sh: no commit holds a password of the database or a certificate authority, an enrolment secret, the pepper or a private key of this installation
-- N2: did not run: test/app.test.sh: the blocks of the ledger hold no password, enrolment secret, pepper or private key of the installation, no email address, and no scratch code, device or typed reason of this run
-- N3: did not run: test/app.test.sh: the blocks of the ledger hold no password, enrolment secret, pepper or private key of the installation, no email address, and no scratch code, device or typed reason of this run
-- S7: did not run: test/app.test.sh: both servers stop some of 40 checks sent one after another, and one more while 20 are open, with 429, and let the staff work
-
 ## Requirements and security cases
 
 F1 to F10 and N1 to N6 are the requirements of the design (section 2), and S1 to S7 its security cases (section 12).
 
 |  | Requirement | What the tests show | Not tested here | Tests | Result |
 | --- | --- | --- | --- | --- | --- |
-| F1 | Organisations register; the regulator approves or suspends them | The contract registers an organisation as pending, and only with the role that is meant for it. Only the regulator approves and suspends: the API and the contract both refuse the others. The real ledger shows a suspension and a new approval. On a pretended ledger, a suspended organisation can no longer register batches or packs, ship, accept, reject or sell. | The registration on the real ledger: it happens when the contract is first deployed, and this run changes nothing there. No page offers it. What a suspended organisation can no longer do, on the running system: the distributor is suspended for a moment only, and tries nothing in that time. | 11 | **did not run** |
-| F2 | Users log in and act only within their organisation's role | A user signs in with a password and gets a session cookie that scripts cannot read. The API refuses what belongs to another role. User accounts, batches, packs and sales of another organisation are not found or not listed; of other data this line shows it for none. The pages of other roles send the user away. | - | 18 | **did not run** |
+| F1 | Organisations register; the regulator approves or suspends them | The contract registers an organisation as pending, and only with the role that is meant for it. Only the regulator approves and suspends: the API and the contract both refuse the others. The real ledger shows a suspension and a new approval. On a pretended ledger, a suspended organisation can no longer register batches or packs, ship, accept, reject or sell. | The registration on the real ledger: it happens when the contract is first deployed, and this run changes nothing there. No page offers it. What a suspended organisation can no longer do, on the running system: the distributor is suspended for a moment only, and tries nothing in that time. | 11 | passed |
+| F2 | Users log in and act only within their organisation's role | A user signs in with a password and gets a session cookie that scripts cannot read. The API refuses what belongs to another role. User accounts, batches, packs and sales of another organisation are not found or not listed; of other data this line shows it for none. The pages of other roles send the user away. | - | 18 | passed |
 | F3 | Manufacturers register medicines, batches and units, and print labels | A manufacturer adds a medicine, registers a batch and makes packs, on screen and on the real ledger. The sheet of labels is saved as a PDF, and the QR codes read back from it are those of the packs. A label verifies with the key on the ledger, and a changed one does not. | Labels on paper: no printer was at hand. | 7 | passed |
 | F4 | Organisations ship, accept and reject units | Packs go from the manufacturer over the distributor to the pharmacy, on screen and on the real ledger. Only the named receiver accepts or rejects, and rejected packs are the sender's again. Rejecting is tested through the API, not on screen. | - | 9 | passed |
 | F5 | Pharmacies record one sale per unit | The pharmacy that holds a pack records its sale. The contract refuses a second sale, and the API and the page pass its answer on. Of two sales at the same moment one counts: this is shown with a pretended ledger only. | - | 7 | passed |
 | F6 | Manufacturer or regulator requests a recall; regulator approves | Both can ask for a recall, and only the regulator decides. After the approval a pack of the batch is not accepted, shipped or sold. On the real ledger and on screen: a request, its approval, and through the API also a rejection. | - | 10 | passed |
 | F7 | Consumers scan a QR code, enter a scratch code and receive a clear result | A browser with a simulated camera reads the QR code of the label sheet. The right code passes once; the same device, another device, a wrong code, a missing sale and a recall each get their own result. A search in the texts of the page finds none of a few words that would promise too much, such as “genuine” or “safe”. | A real phone with its camera and a printed label: none was at hand. The steps are in README.md, "Test with a real phone", and are still open. Whether buyers understand the results: nobody was asked. | 9 | passed |
-| F8 | The system raises rule warnings and anomaly scores | Each of the seven rules raises its alert. A score above the limit raises one too; for this test the limit is lowered to 0.01. The API's own reader of the model gives the scores of scikit-learn. On the running system, a second use of a code, a missing sale and several wrong codes raise alerts (rules R1, R2 and R3). | The rules R4 to R7 and the score on the running system: they are tested with rows that the test itself writes into a test database. How many real copies the warnings find: there are no such data. Figures about simulated packs are in results/detection/. | 7 | **did not run** |
+| F8 | The system raises rule warnings and anomaly scores | Each of the seven rules raises its alert. A score above the limit raises one too; for this test the limit is lowered to 0.01. The API's own reader of the model gives the scores of scikit-learn. On the running system, a second use of a code, a missing sale and several wrong codes raise alerts (rules R1, R2 and R3). | The rules R4 to R7 and the score on the running system: they are tested with rows that the test itself writes into a test database. How many real copies the warnings find: there are no such data. Figures about simulated packs are in results/detection/. | 7 | passed |
 | F9 | The regulator investigates and records a decision | The regulator opens a case, closes it with one of three decisions and a reason, and that settles the alerts of the pack. A closed case stays as it is, and of two closings at once one counts. Nobody else can do or read any of it. | - | 8 | passed |
 | F10 | Limited offline check of signed label data | Without a connection the page opens again, checks the signature, the expiry date and the stored list of recalls, says that the check is limited, and asks for no code. Nothing is told of a label with a wrong signature. | A real phone without a connection: none was at hand. It must first trust the certificate, and here the browser was told to accept it. | 5 | passed |
-| N1 | Authorisation is checked in both the API and the chaincode | For batches, packs, shipments with their acceptance and rejection, sales, recalls and the approval of organisations, the API and the contract each refuse the wrong role. The use of a code is recorded by the regulator only: the contract refuses the others. A buyer has no account, so the API has no role to check there. On the running system both are shown for the registration of a batch: the API refuses a user of the pharmacy, and the contract refuses a call that did not come through the API. | - | 16 | **did not run** |
-| N2 | Private keys, peppers and plaintext scratch codes never enter source control or the ledger | These secrets of this installation, as it is now, are in no commit of this copy of the project and in no block of the real ledger: the two passwords of the database, the passwords of the certificate authorities, the enrolment secrets, the pepper, the keys for tokens, labels and both web servers, and the keys of peers, orderer, administrators and gateways. They are searched for as they are written in their files. The blocks also hold none of the scratch codes that the same test had made, and neither the blocks nor the database hold the passwords of its four users in plain text. The API keeps no scratch code and sends none to a gateway. | The own signing keys of the certificate authorities: they are in the Docker volumes of the authorities, and this test does not read them there. Passwords of all other users: the system keeps only their hashes, so there is nothing to search for. None is searched for in the commits. Scratch codes of earlier packs, on the ledger and in the commits: nobody has them any more: the system shows a code once and keeps only its verifier. | 5 | **did not run** |
-| N3 | No personal data on the ledger | The blocks of the real ledger hold no email address and none of the reasons and notes that the same test typed. The API sends a hash in place of a reason, and leaves out the note of a shipment. | - | 6 | **did not run** |
+| N1 | Authorisation is checked in both the API and the chaincode | For batches, packs, shipments with their acceptance and rejection, sales, recalls and the approval of organisations, the API and the contract each refuse the wrong role. The use of a code is recorded by the regulator only: the contract refuses the others. A buyer has no account, so the API has no role to check there. On the running system both are shown for the registration of a batch: the API refuses a user of the pharmacy, and the contract refuses a call that did not come through the API. | - | 16 | passed |
+| N2 | Private keys, peppers and plaintext scratch codes never enter source control or the ledger | These secrets of this installation, as it is now, are in no commit of this copy of the project and in no block of the real ledger: the two passwords of the database, the passwords of the certificate authorities, the enrolment secrets, the pepper, the keys for tokens, labels and both web servers, and the keys of peers, orderer, administrators and gateways. They are searched for as they are written in their files. The blocks also hold none of the scratch codes that the same test had made, and neither the blocks nor the database hold the passwords of its four users in plain text. The API keeps no scratch code and sends none to a gateway. | The own signing keys of the certificate authorities: they are in the Docker volumes of the authorities, and this test does not read them there. Passwords of all other users: the system keeps only their hashes, so there is nothing to search for. None is searched for in the commits. Scratch codes of earlier packs, on the ledger and in the commits: nobody has them any more: the system shows a code once and keeps only its verifier. | 5 | passed |
+| N3 | No personal data on the ledger | The blocks of the real ledger hold no email address and none of the reasons and notes that the same test typed. The API sends a hash in place of a reason, and leaves out the note of a shipment. | - | 6 | passed |
 | N4 | All evaluation runs are reproducible from a recorded seed and configuration | The same seed gives the same packs. Training again gives the settings of the stored model, and its limit and the scores of sample packs, but for rounding in the last digits. The trees are not compared one by one. On training seeds, a repeated evaluation gives the same bytes. Each result names its seeds, settings, code and versions, and the stored tables are those of the stored results. | The stored results of the evaluation, worked out again with their own seeds: that is a command of its own: bash app.sh evaluate tune --check, and test --check. The same bytes on another computer: none was at hand. | 5 | passed |
 | N5 | Latency and throughput are measured and reported; no target is claimed in advance | The program that measures counts a time up to the complete answer, and only for right answers. The stored tables are those of the stored times. | The times themselves: a measurement adds packs that stay on the ledger for ever, so it is not repeated here. The measured times are in results/performance/. That no target is claimed in advance: this is about the documents, and no test reads them. | 4 | passed |
 | N6 | Consumer pages work from 375 px width, by keyboard, with text contrast of at least 4.5:1 | At 375, 768, 1024 and 1440 px no screen of the check scrolls sideways. At 375 and 1440 px the tool axe finds no fault, contrast included. Most of the result screens are shown with invented answers, because some of them cannot be brought about at will. A pack is checked with the keyboard alone, at 1440 px, on the running system. | A contrast of 4.5:1 for large text: axe asks for 3:1 there, as WCAG does. What axe cannot judge by itself, a screen reader, and a real phone: a person with the device would have to do it. | 5 | passed |
@@ -69,7 +53,7 @@ F1 to F10 and N1 to N6 are the requirements of the design (section 2), and S1 to
 | S4 | duplicate sale | The pharmacy sells a pack on the real ledger and then sells it again: the contract refuses. The same on screen, from a second window that was opened before the first sale. | - | 4 | passed |
 | S5 | two redemptions at once | Ten uses of one pack are sent to the real contract at the same time, and exactly one is committed. Through the web server, two devices that are started together send the right code: the ledger holds one use, and one device passes. One may arrive after the other there. With a pretended ledger, both are made to overlap. | - | 4 | passed |
 | S6 | code replay | A scratch code that was used is entered again on the running system, by the same device and by another one. It does not pass again: the same device is told that it checked the pack before, and the other is warned of a possible copy. The ledger still holds one use. | - | 4 | passed |
-| S7 | rate limits | Of 40 checks sent one after another from one address, the running web servers, also the one for phones, let at least 15 pass and stop some with 429. While 20 checks from an address are open, one more is stopped. After five wrong passwords for an email address the running API refuses the sixth try. With a pretended ledger, even the right scratch code must wait after ten wrong ones for a pack. | The rate of 5 checks a second: it is in the settings of the web server, with a burst of 20, and no test measures it. The limit of ten wrong scratch codes on the running system: it is tested with a pretended ledger only. Many addresses that attack at the same time: the limits are for one address each, and this run has one computer. | 5 | **did not run** |
+| S7 | rate limits | Of 40 checks sent one after another from one address, the running web servers, also the one for phones, let at least 15 pass and stop some with 429. While 20 checks from an address are open, one more is stopped. After five wrong passwords for an email address the running API refuses the sixth try. With a pretended ledger, even the right scratch code must wait after ten wrong ones for a pack. | The rate of 5 checks a second: it is in the settings of the web server, with a burst of 20, and no test measures it. The limit of ten wrong scratch codes on the running system: it is tested with a pretended ledger only. Many addresses that attack at the same time: the limits are for one address each, and this run has one computer. | 5 | passed |
 
 ## The tests of each line
 
@@ -80,9 +64,9 @@ F1 to F10 and N1 to N6 are the requirements of the design (section 2), and S1 to
 | F1 | unit | `chaincode/test/organisation.test.ts` | only the regulator approves | passed |
 | F1 | unit | `chaincode/test/organisation.test.ts` | only the regulator suspends | passed |
 | F1 | unit | `chaincode/test/organisation.test.ts` | a suspended organisation can be approved again | passed |
-| F1 | unit | `chaincode/test/medicine.test.ts` | a suspended manufacturer cannot register | **did not run** |
-| F1 | unit | `chaincode/test/shipment.test.ts` | a suspended organisation cannot ship, accept or reject | **did not run** |
-| F1 | unit | `chaincode/test/verification.test.ts` | a suspended pharmacy cannot record a sale | **did not run** |
+| F1 | unit | `chaincode/test/medicine.test.ts` | a suspended manufacturer cannot register | passed |
+| F1 | unit | `chaincode/test/shipment.test.ts` | a suspended organisation cannot ship, accept or reject | passed |
+| F1 | unit | `chaincode/test/verification.test.ts` | a suspended pharmacy cannot record a sale | passed |
 | F1 | API with a pretended ledger | `backend/tests/test_organisations.py` | test_the_regulator_approves_and_suspends | passed |
 | F1 | API with a pretended ledger | `backend/tests/test_organisations.py` | test_only_the_regulator_approves_or_suspends | passed |
 | F1 | running system | `test/app.test.sh` | the regulator suspends and re-approves the distributor, and the ledger shows each | passed |
@@ -90,9 +74,9 @@ F1 to F10 and N1 to N6 are the requirements of the design (section 2), and S1 to
 | F2 | API with a pretended ledger | `backend/tests/test_auth.py` | test_wrong_password_unknown_email_and_inactive_user_answer_alike | passed |
 | F2 | API with a pretended ledger | `backend/tests/test_auth.py` | test_a_role_guard_lets_only_the_named_roles_through | passed |
 | F2 | API with a pretended ledger | `backend/tests/test_users.py` | test_another_organisations_user_gives_404 | passed |
-| F2 | API with a pretended ledger | `backend/tests/test_batches.py` | test_a_manufacturer_sees_only_its_own_batches | **did not run** |
-| F2 | API with a pretended ledger | `backend/tests/test_shipments.py` | test_another_organisations_pack_is_answered_like_an_unknown_one | **did not run** |
-| F2 | API with a pretended ledger | `backend/tests/test_sales.py` | test_another_pharmacy_sees_none_of_them | **did not run** |
+| F2 | API with a pretended ledger | `backend/tests/test_batches.py` | test_a_manufacturer_sees_only_its_own_batches | passed |
+| F2 | API with a pretended ledger | `backend/tests/test_shipments.py` | test_another_organisations_pack_is_answered_like_an_unknown_one | passed |
+| F2 | API with a pretended ledger | `backend/tests/test_sales.py` | test_another_pharmacy_sees_none_of_them | passed |
 | F2 | API with a pretended ledger | `backend/tests/test_medicines.py` | test_other_roles_read_but_cannot_create | passed |
 | F2 | API with a pretended ledger | `backend/tests/test_batches.py` | test_distributors_and_pharmacies_use_no_batches | passed |
 | F2 | API with a pretended ledger | `backend/tests/test_shipments.py` | test_only_a_manufacturer_or_distributor_ships | passed |
@@ -152,7 +136,7 @@ F1 to F10 and N1 to N6 are the requirements of the design (section 2), and S1 to
 | F8 | part of the API with a database | `backend/tests/test_alerts.py` | test_a_pack_that_nothing_is_wrong_with_has_no_alert | passed |
 | F8 | running system | `test/app.test.sh` | a second device and a missing sale raise alerts, and a reference leads to its check | passed |
 | F8 | browser, on the running system | `frontend/e2e/alerts.spec.ts` | a second use of a code raises an alert, and a case settles it, with the mouse | passed |
-| F8 | browser, on the running system | `frontend/e2e/alerts.spec.ts` | a buyer is told of the wrong codes of others, and not of an own mistake | **did not run** |
+| F8 | browser, on the running system | `frontend/e2e/alerts.spec.ts` | a buyer is told of the wrong codes of others, and not of an own mistake | passed |
 | F9 | API with a pretended ledger | `backend/tests/test_investigations.py` | test_a_case_is_opened_also_without_an_alert | passed |
 | F9 | API with a pretended ledger | `backend/tests/test_investigations.py` | test_closing_settles_the_open_alerts_of_this_pack | passed |
 | F9 | API with a pretended ledger | `backend/tests/test_investigations.py` | test_a_closed_case_stays_as_it_is | passed |
@@ -169,12 +153,12 @@ F1 to F10 and N1 to N6 are the requirements of the design (section 2), and S1 to
 | N1 | unit | `chaincode/test/medicine.test.ts` | a pharmacy cannot register a batch | passed |
 | N1 | unit | `chaincode/test/shipment.test.ts` | only a manufacturer or distributor can ship | passed |
 | N1 | unit | `chaincode/test/shipment.test.ts` | only the named receiver can accept | passed |
-| N1 | unit | `chaincode/test/verification.test.ts` | a pharmacy cannot redeem | **did not run** |
+| N1 | unit | `chaincode/test/verification.test.ts` | a pharmacy cannot redeem | passed |
 | N1 | unit | `chaincode/test/verification.test.ts` | a distributor cannot record a sale | passed |
 | N1 | unit | `chaincode/test/recall.test.ts` | only the regulator can decide a recall | passed |
 | N1 | unit | `chaincode/test/organisation.test.ts` | only the regulator approves | passed |
 | N1 | API with a pretended ledger | `backend/tests/test_batches.py` | test_distributors_and_pharmacies_use_no_batches | passed |
-| N1 | API with a pretended ledger | `backend/tests/test_units.py` | test_only_a_manufacturer_registers_units | **did not run** |
+| N1 | API with a pretended ledger | `backend/tests/test_units.py` | test_only_a_manufacturer_registers_units | passed |
 | N1 | API with a pretended ledger | `backend/tests/test_shipments.py` | test_only_a_manufacturer_or_distributor_ships | passed |
 | N1 | API with a pretended ledger | `backend/tests/test_shipments.py` | test_only_the_receiver_answers_and_only_the_sender_cancels | passed |
 | N1 | API with a pretended ledger | `backend/tests/test_sales.py` | test_only_a_pharmacy_sells_and_lists_sales | passed |
@@ -184,15 +168,15 @@ F1 to F10 and N1 to N6 are the requirements of the design (section 2), and S1 to
 | N1 | running system | `e2e/test/network.test.ts` | a real distributor certificate cannot register a batch | passed |
 | N2 | API with a pretended ledger | `backend/tests/test_units.py` | test_no_scratch_code_is_kept_or_logged | passed |
 | N2 | API with a pretended ledger | `backend/tests/test_redeem.py` | test_the_code_and_the_device_secret_are_kept_nowhere | passed |
-| N2 | Git history | `test/app.test.sh` | no commit holds a password of the database or a certificate authority, an enrolment secret, the pepper or a private key of this installation | **did not run** |
-| N2 | running system | `test/app.test.sh` | the blocks of the ledger hold no password, enrolment secret, pepper or private key of the installation, no email address, and no scratch code, device or typed reason of this run | **did not run** |
+| N2 | Git history | `test/app.test.sh` | no commit holds a password of the database or a certificate authority, an enrolment secret, the pepper or a private key of this installation | passed |
+| N2 | running system | `test/app.test.sh` | the blocks of the ledger hold no password, enrolment secret, pepper or private key of the installation, no email address, and no scratch code, device or typed reason of this run | passed |
 | N2 | running system | `test/app.test.sh` | the database holds no scratch code, no device secret, no pepper, no password in plain text and no key | passed |
 | N3 | unit | `chaincode/test/medicine.test.ts` | a manufacturer registers a batch and units | passed |
 | N3 | API with a pretended ledger | `backend/tests/test_shipments.py` | test_a_committed_shipment_puts_its_units_in_transit | passed |
 | N3 | API with a pretended ledger | `backend/tests/test_shipments.py` | test_rejected_and_cancelled_units_return_to_the_sender | passed |
 | N3 | API with a pretended ledger | `backend/tests/test_recalls.py` | test_a_committed_request_is_open_and_the_ledger_got_the_reason_hash | passed |
 | N3 | API with a pretended ledger | `backend/tests/test_redeem.py` | test_the_right_code_passes_once | passed |
-| N3 | running system | `test/app.test.sh` | the blocks of the ledger hold no password, enrolment secret, pepper or private key of the installation, no email address, and no scratch code, device or typed reason of this run | **did not run** |
+| N3 | running system | `test/app.test.sh` | the blocks of the ledger hold no password, enrolment secret, pepper or private key of the installation, no email address, and no scratch code, device or typed reason of this run | passed |
 | N4 | unit | `ml/tests/test_simulate.py` | test_the_same_seed_gives_the_same_packs_and_another_seed_others | passed |
 | N4 | unit | `ml/tests/test_train.py` | test_the_stored_model_is_what_training_gives_now | passed |
 | N4 | unit | `ml/tests/test_evaluate.py` | test_tune_and_test_write_their_files_and_check_finds_them_equal | passed |
@@ -230,7 +214,7 @@ F1 to F10 and N1 to N6 are the requirements of the design (section 2), and S1 to
 | S6 | browser, on the running system | `frontend/e2e/consumer.spec.ts` | a pack goes from the manufacturer to a buyer, and its code passes once | passed |
 | S7 | API with a pretended ledger | `backend/tests/test_auth.py` | test_the_sixth_attempt_after_five_failures_gives_429 | passed |
 | S7 | API with a pretended ledger | `backend/tests/test_redeem.py` | test_after_ten_wrong_codes_even_the_right_one_must_wait | passed |
-| S7 | running system | `test/app.test.sh` | both servers stop some of 40 checks sent one after another, and one more while 20 are open, with 429, and let the staff work | **did not run** |
+| S7 | running system | `test/app.test.sh` | both servers stop some of 40 checks sent one after another, and one more while 20 are open, with 429, and let the staff work | passed |
 | S7 | web server alone | `test/app.test.sh` | in both servers, a caller who hangs up counts until the API is done | passed |
 | S7 | running system | `test/app.test.sh` | X-Forwarded-For does not get around the limit on failed logins | passed |
 
@@ -250,8 +234,8 @@ F1 to F10 and N1 to N6 are the requirements of the design (section 2), and S1 to
 
 |  |  |
 | --- | --- |
-| Date | 2026-12-30 20:25 UTC |
-| Version of the project | commit 27e7f81560f9cc67057cbace8047e4f2ac8ec936 |
+| Date | 2026-12-30 22:04 UTC |
+| Version of the project | commit bc74be1dbaaecfb86d2f952e56cec9b6086962a9 |
 | Computer | Intel(R) Xeon(R) Processor @ 2.10GHz, 4 processors, 15.7 GiB, kernel 6.18.44-fc-v5796 |
 | Docker | 29.10.1 |
 | Hyperledger Fabric | 2.5.17 |
@@ -259,23 +243,29 @@ F1 to F10 and N1 to N6 are the requirements of the design (section 2), and S1 to
 | Python | 3.12.16 (API), 3.12.3 (its tests) |
 | Node.js | 22.24.0 |
 | Playwright | 1.63.0 |
-| Contract | not checked whether the running contract is that of this version |
-| API | not compared with this version |
+| Contract | medishield-chaincode:069ff4163911, compared before the run: in the containers of all four organisations, the compiled files and the list of packages are those of this version |
+| API | 82 files of backend/app and backend/alembic, compared before the run: its container holds those of this version |
 | Web server and gateways | not compared: whether they are those of this version is known only to whoever ran `bash app.sh up` before |
-| Time | 14 minutes |
+| Time | 15 minutes |
 
 All tests of each suite, named above or not:
 
 | Suite | Command | Passed | Failed | Skipped | Ended well | Seconds |
 | --- | --- | --- | --- | --- | --- | --- |
-| api | `bash app.sh test` | 1782 | 0 | 0 | yes | 370 |
-| ml | `bash app.sh test-ml` | 490 | 0 | 0 | yes | 92 |
+| api | `bash app.sh test` | 1813 | 0 | 0 | yes | 425 |
+| ml | `bash app.sh test-ml` | 515 | 0 | 0 | yes | 112 |
 | gateway | `(cd gateway && npm test)` | 56 | 0 | 0 | yes | 16 |
 | contract | `(cd chaincode && npm test)` | 114 | 0 | 0 | yes | 2 |
-| pages | `(cd frontend && npm test)` | 824 | 0 | 0 | yes | 43 |
-| network | `(cd e2e && npm test)` | 7 | 0 | 0 | yes | 78 |
+| pages | `(cd frontend && npm test)` | 824 | 0 | 0 | yes | 52 |
+| network | `(cd e2e && npm test)` | 7 | 0 | 0 | yes | 79 |
 | system | `bash test/app.test.sh` | 59 | 0 | 0 | yes | 257 |
 | browser | `bash app.sh test-ui` | 21 | 0 | 0 | yes | 111 |
+
+Left out by this command:
+
+- backend/tests/test_evidence.py: test_the_stored_tables_belong_to_the_stored_results
+
+The run replaces the files that it compares. `bash app.sh test` runs it.
 
 ## Known vulnerabilities of the packages
 
@@ -283,10 +273,10 @@ Only what the public lists knew at that time, and only the packages that the fin
 
 | Packages of | Tool | Date | Looked at | Vulnerabilities |
 | --- | --- | --- | --- | --- |
-| gateway | npm audit 10.9.9 | 2026-12-30 20:39 UTC | 105 | none known |
-| frontend (pages) | npm audit 10.9.9 | 2026-12-30 20:39 UTC | 15 | none known |
-| chaincode (contract) | npm audit 10.9.9 | 2026-12-30 20:39 UTC | 82 | none known |
-| backend (API) | pip-audit 2.10.1 | 2026-12-30 20:39 UTC | 31 | none known |
+| gateway | npm audit 10.9.9 | 2026-12-30 22:18 UTC | 105 | none known |
+| frontend (pages) | npm audit 10.9.9 | 2026-12-30 22:18 UTC | 15 | none known |
+| chaincode (contract) | npm audit 10.9.9 | 2026-12-30 22:18 UTC | 82 | none known |
+| backend (API) | pip-audit 2.10.1 | 2026-12-30 22:18 UTC | 31 | none known |
 
 ## Containers and their open ports
 
@@ -339,4 +329,4 @@ More rows in the database, and more blocks on the ledger, at the end than at the
 | users | 4 |
 | investigations | 14 |
 | alerts that no case has settled | 0 |
-| blocks on the ledger | 96 |
+| blocks on the ledger | 95 |

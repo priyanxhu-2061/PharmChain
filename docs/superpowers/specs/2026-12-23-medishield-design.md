@@ -631,7 +631,7 @@ No dates are given, because the deadline, team size and available hours are not 
 | 4b. Dashboards (implemented) | React application and the printable label sheet | The same path on screen |
 | 5. Consumer (built and tested here; the test with a real phone is open) | Consumer page, scanning, redemption, access from a phone, offline check | A phone redeems a printed label once; the second attempt is flagged |
 | 6. Detection (implemented) | Simulator, rules, model, review dashboard | An alert can be investigated and closed |
-| 7. Evaluation (implemented; exit test open: the last run of all tests is still to be made) | Functional, security, detection and performance runs | Results regenerate from the recorded seeds |
+| 7. Evaluation (implemented) | Functional, security, detection and performance runs | Results regenerate from the recorded seeds |
 | 8. Finalisation (next) | Report, diagrams, demonstration, viva preparation | Full rehearsal on the demonstration machine |
 
 Phase 2 carries the most technical risk. **If time runs short, cut in this order:** offline check, dashboard charts, distributor-specific screens. Do not cut chaincode authorisation, one-time redemption or the evaluation.

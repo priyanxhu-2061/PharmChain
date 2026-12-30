@@ -36,7 +36,7 @@ worse for you, look at the copies first. (Means are rounded.)
   rights (new migration, `migrate.py`), and goal 3 of the design. Check what your reports promise.
 - **Chosen values:** `detection/rules.py`, tests and texts; with the score also `ml/train.py` and a new model file.
   R3 and R4 also decide when a **buyer** reads "Unusual activity". How often honest buyers would was not measured.
-- After either of these two, the stored results can be repeated only from the old commit.
+- After a removal or with the chosen values, the stored results can be repeated only from the old commit.
 - **Proof:** these test seeds cannot prove a change that was made because of them. That needs a new plan, then unused
   seeds such as 3030 to 3059, set in the code (`ml/evaluate.py`).
 

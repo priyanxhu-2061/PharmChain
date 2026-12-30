@@ -1,8 +1,8 @@
 {
  "format": 1,
- "date": "2026-12-30 20:25 UTC",
- "minutes": 14,
- "commit": "27e7f81560f9cc67057cbace8047e4f2ac8ec936",
+ "date": "2026-12-30 22:04 UTC",
+ "minutes": 15,
+ "commit": "bc74be1dbaaecfb86d2f952e56cec9b6086962a9",
  "changed_files": false,
  "computer": {
   "processor": "Intel(R) Xeon(R) Processor @ 2.10GHz",
@@ -18,21 +18,27 @@
   "Node.js": "22.24.0",
   "Playwright": "1.63.0"
  },
+ "contract": "medishield-chaincode:069ff4163911",
+ "api": "82 files of backend/app and backend/alembic",
  "suites": {
   "api": {
    "command": "bash app.sh test",
-   "seconds": 370,
-   "passed": 1782,
+   "seconds": 425,
+   "passed": 1813,
    "failed": [],
    "skipped": [],
+   "left_out": [
+    "backend/tests/test_evidence.py: test_the_stored_tables_belong_to_the_stored_results"
+   ],
    "ended_well": true
   },
   "ml": {
    "command": "bash app.sh test-ml",
-   "seconds": 92,
-   "passed": 490,
+   "seconds": 112,
+   "passed": 515,
    "failed": [],
    "skipped": [],
+   "left_out": [],
    "ended_well": true
   },
   "gateway": {
@@ -41,6 +47,7 @@
    "passed": 56,
    "failed": [],
    "skipped": [],
+   "left_out": [],
    "ended_well": true
   },
   "contract": {
@@ -49,22 +56,25 @@
    "passed": 114,
    "failed": [],
    "skipped": [],
+   "left_out": [],
    "ended_well": true
   },
   "pages": {
    "command": "(cd frontend && npm test)",
-   "seconds": 43,
+   "seconds": 52,
    "passed": 824,
    "failed": [],
    "skipped": [],
+   "left_out": [],
    "ended_well": true
   },
   "network": {
    "command": "(cd e2e && npm test)",
-   "seconds": 78,
+   "seconds": 79,
    "passed": 7,
    "failed": [],
    "skipped": [],
+   "left_out": [],
    "ended_well": true
   },
   "system": {
@@ -73,6 +83,7 @@
    "passed": 59,
    "failed": [],
    "skipped": [],
+   "left_out": [],
    "ended_well": true
   },
   "browser": {
@@ -81,6 +92,7 @@
    "passed": 21,
    "failed": [],
    "skipped": [],
+   "left_out": [],
    "ended_well": true
   }
  },
@@ -90,6 +102,9 @@
   "chaincode/test/organisation.test.ts: only the regulator approves": "passed",
   "chaincode/test/organisation.test.ts: only the regulator suspends": "passed",
   "chaincode/test/organisation.test.ts: a suspended organisation can be approved again": "passed",
+  "chaincode/test/medicine.test.ts: a suspended manufacturer cannot register": "passed",
+  "chaincode/test/shipment.test.ts: a suspended organisation cannot ship, accept or reject": "passed",
+  "chaincode/test/verification.test.ts: a suspended pharmacy cannot record a sale": "passed",
   "backend/tests/test_organisations.py: test_the_regulator_approves_and_suspends": "passed",
   "backend/tests/test_organisations.py: test_only_the_regulator_approves_or_suspends": "passed",
   "test/app.test.sh: the regulator suspends and re-approves the distributor, and the ledger shows each": "passed",
@@ -97,6 +112,9 @@
   "backend/tests/test_auth.py: test_wrong_password_unknown_email_and_inactive_user_answer_alike": "passed",
   "backend/tests/test_auth.py: test_a_role_guard_lets_only_the_named_roles_through": "passed",
   "backend/tests/test_users.py: test_another_organisations_user_gives_404": "passed",
+  "backend/tests/test_batches.py: test_a_manufacturer_sees_only_its_own_batches": "passed",
+  "backend/tests/test_shipments.py: test_another_organisations_pack_is_answered_like_an_unknown_one": "passed",
+  "backend/tests/test_sales.py: test_another_pharmacy_sees_none_of_them": "passed",
   "backend/tests/test_medicines.py: test_other_roles_read_but_cannot_create": "passed",
   "backend/tests/test_batches.py: test_distributors_and_pharmacies_use_no_batches": "passed",
   "backend/tests/test_shipments.py: test_only_a_manufacturer_or_distributor_ships": "passed",
@@ -153,6 +171,7 @@
   "backend/tests/test_alerts.py: test_a_pack_that_nothing_is_wrong_with_has_no_alert": "passed",
   "test/app.test.sh: a second device and a missing sale raise alerts, and a reference leads to its check": "passed",
   "frontend/e2e/alerts.spec.ts: a second use of a code raises an alert, and a case settles it, with the mouse": "passed",
+  "frontend/e2e/alerts.spec.ts: a buyer is told of the wrong codes of others, and not of an own mistake": "passed",
   "backend/tests/test_investigations.py: test_a_case_is_opened_also_without_an_alert": "passed",
   "backend/tests/test_investigations.py: test_closing_settles_the_open_alerts_of_this_pack": "passed",
   "backend/tests/test_investigations.py: test_a_closed_case_stays_as_it_is": "passed",
@@ -166,11 +185,13 @@
   "frontend/e2e/consumer.spec.ts: without a connection the page opens again, says that its check is limited, and asks for no code": "passed",
   "chaincode/test/medicine.test.ts: a pharmacy cannot register a batch": "passed",
   "chaincode/test/shipment.test.ts: only a manufacturer or distributor can ship": "passed",
+  "chaincode/test/verification.test.ts: a pharmacy cannot redeem": "passed",
+  "backend/tests/test_units.py: test_only_a_manufacturer_registers_units": "passed",
   "e2e/test/network.test.ts: a real distributor certificate cannot register a batch": "passed",
   "backend/tests/test_units.py: test_no_scratch_code_is_kept_or_logged": "passed",
   "backend/tests/test_redeem.py: test_the_code_and_the_device_secret_are_kept_nowhere": "passed",
-  "test/app.test.sh: no commit holds a password, the pepper or a private key of this installation": "passed",
-  "test/app.test.sh: the blocks of the ledger hold no scratch code, no device, no key, no password, no email address and no typed reason": "passed",
+  "test/app.test.sh: no commit holds a password of the database or a certificate authority, an enrolment secret, the pepper or a private key of this installation": "passed",
+  "test/app.test.sh: the blocks of the ledger hold no password, enrolment secret, pepper or private key of the installation, no email address, and no scratch code, device or typed reason of this run": "passed",
   "test/app.test.sh: the database holds no scratch code, no device secret, no pepper, no password in plain text and no key": "passed",
   "backend/tests/test_shipments.py: test_a_committed_shipment_puts_its_units_in_transit": "passed",
   "ml/tests/test_simulate.py: test_the_same_seed_gives_the_same_packs_and_another_seed_others": "passed",
@@ -201,7 +222,7 @@
   "chaincode/test/verification.test.ts: the regulator redeems a sold pack once": "passed",
   "backend/tests/test_auth.py: test_the_sixth_attempt_after_five_failures_gives_429": "passed",
   "backend/tests/test_redeem.py: test_after_ten_wrong_codes_even_the_right_one_must_wait": "passed",
-  "test/app.test.sh: both servers allow 5 checks a second and 20 at once for an address, answer 429 above that, and let the staff work": "passed",
+  "test/app.test.sh: both servers stop some of 40 checks sent one after another, and one more while 20 are open, with 429, and let the staff work": "passed",
   "test/app.test.sh: in both servers, a caller who hangs up counts until the API is done": "passed",
   "test/app.test.sh: X-Forwarded-For does not get around the limit on failed logins": "passed"
  },
@@ -222,13 +243,13 @@
   "users": 4,
   "investigations": 14,
   "alerts that no case has settled": 0,
-  "blocks on the ledger": 96
+  "blocks on the ledger": 95
  },
  "audits": [
   {
    "what": "gateway",
    "tool": "npm audit 10.9.9",
-   "date": "2026-12-30 20:39 UTC",
+   "date": "2026-12-30 22:18 UTC",
    "packages": 105,
    "found": [],
    "not_done": null
@@ -236,7 +257,7 @@
   {
    "what": "frontend (pages)",
    "tool": "npm audit 10.9.9",
-   "date": "2026-12-30 20:39 UTC",
+   "date": "2026-12-30 22:18 UTC",
    "packages": 15,
    "found": [],
    "not_done": null
@@ -244,7 +265,7 @@
   {
    "what": "chaincode (contract)",
    "tool": "npm audit 10.9.9",
-   "date": "2026-12-30 20:39 UTC",
+   "date": "2026-12-30 22:18 UTC",
    "packages": 82,
    "found": [],
    "not_done": null
@@ -252,7 +273,7 @@
   {
    "what": "backend (API)",
    "tool": "pip-audit 2.10.1",
-   "date": "2026-12-30 20:39 UTC",
+   "date": "2026-12-30 22:18 UTC",
    "packages": 31,
    "found": [],
    "not_done": null
