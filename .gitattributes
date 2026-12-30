@@ -11,3 +11,4 @@ backend/app/detection/* text eol=lf
 # As they were written: no line end is changed.
 results/detection/* -text
 results/detection/*.png binary
+results/performance/* -text

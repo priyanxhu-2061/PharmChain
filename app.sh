@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the MediShield application on top of the Fabric network:
-# app.sh up [--no-build] [--phone ADDRESS]|seed|reconcile|test|test-ml|test-ui|train|evaluate|down|clean
+# app.sh up [--no-build] [--phone ADDRESS]|seed|reconcile|test|test-ml|test-ui|train|evaluate|measure|down|clean
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -418,6 +418,23 @@ evaluate() {
   in_ml python evaluate.py "$@"
 }
 
+# measure [--short] [--name NAME] | --tables [--check] : how fast the running system answers
+# (results/performance). It adds packs to the ledger that can never be removed, says how many, and asks
+# first. --tables makes the tables from what is stored, without any request.
+measure() {
+  command -v uv >/dev/null || fail "uv is missing. See README.md."
+  if [[ " $* " != *" --tables "* ]]; then
+    check_docker
+    check_fabric
+    [[ -n $(app_compose ps --status running --quiet api) ]] ||
+      fail "The application is not running. Run: bash app.sh up"
+    # Judging a pack is measured there, never in the real database.
+    app_compose --profile test up -d --wait --wait-timeout 120 db-test
+  fi
+  cd "$ROOT/backend"
+  PYTHONPATH="$ROOT/backend" uv run --locked python "$ROOT/test/measure.py" "$@"
+}
+
 # Browser tests (frontend/e2e) on the running application, as the admins of the four organisations.
 # UI_EMAIL_<ORGANISATION> names another admin than the first one. A password comes from
 # UI_PASSWORD_<ORGANISATION> or is asked for. The tests get it in their environment, never on a
@@ -471,11 +488,14 @@ clean() {
 }
 
 usage() {
-  echo "usage: app.sh up [--no-build] [--phone ADDRESS]|seed|reconcile|test|test-ml|test-ui|train|evaluate|down|clean" >&2
+  echo "usage: app.sh up [--no-build] [--phone ADDRESS]|seed|reconcile|test|test-ml|test-ui|train|evaluate|measure|down|clean" >&2
   echo "  --phone ADDRESS  also opens the check of a pack to phones on the same network. ADDRESS is this" >&2
   echo "                   computer's own there, such as 192.168.1.20. A plain \"up\" closes it again." >&2
   echo "  evaluate tune|test|tables [--check]  measures the detection on simulated packs. See README.md," >&2
   echo "                   \"The anomaly score\"." >&2
+  echo "  measure [--short] [--name NAME]  measures how fast the running system answers. It adds packs that" >&2
+  echo "                   stay on the ledger for ever, and asks first. \"measure --tables [--check]\" makes" >&2
+  echo "                   the tables. See README.md, \"Times of the running system\"." >&2
   exit 2
 }
 
@@ -488,6 +508,10 @@ case "${1-}" in
   evaluate)
     shift
     evaluate "$@"
+    ;;
+  measure)
+    shift
+    measure "$@"
     ;;
   test) run_tests ;;
   test-ml) test_ml ;;

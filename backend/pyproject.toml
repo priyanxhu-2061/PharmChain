@@ -31,7 +31,8 @@ package = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["."]
+# ../test holds measure.py, which tests/test_measure.py tests.
+pythonpath = [".", "../test"]
 
 [tool.ruff]
 line-length = 100

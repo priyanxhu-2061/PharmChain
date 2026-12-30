@@ -111,6 +111,7 @@ bash app.sh test        # backend tests, on a throwaway database
 bash app.sh test-ml     # tests of the simulator and the training; needs no Docker
 bash app.sh train       # trains the anomaly score again; see "The anomaly score" first
 bash app.sh evaluate tune   # measures the detection on simulated packs; see there too
+bash app.sh measure --short  # measures times; ADDS PACKS FOR EVER, see "Times of the running system"
 bash test/app.test.sh   # checks the running system; needs up and seed
 bash app.sh test-ui     # browser tests on the running system; needs up and seed
 bash app.sh down        # stop and remove the containers; the database is kept
@@ -1103,6 +1104,46 @@ One `docker stats --no-stream` reading at 11:40 UTC, just after that run, withou
 | total, 21 containers | about 1240 MiB |
 
 The test database used another 325 MiB.
+
+### Times of the running system
+
+`bash app.sh measure` measures how fast the running system on this computer answers: the registration,
+shipment and acceptance of packs, sales, uses of scratch codes and checks of labels, some of them by up to
+32 at the same time.
+
+**It writes to the real ledger and the real database, and packs on the ledger can never be removed.** Only
+deleting the whole system does that (`network.sh clean` and `app.sh clean`). The packs belong to one medicine
+and one batch named `PERF-` and the date. The program says how much it adds, and goes on only after you
+have typed `measure`:
+
+| | Packs | Transactions | Checks | Time, estimated |
+|---|---|---|---|---|
+| `--short`, a trial | 123 | 75 | 144 | about 2 minutes |
+| complete | 1611 | 632 | 2307 | about 11 minutes |
+
+```bash
+bash app.sh measure --short --name laptop-8cpu   # a trial of every part
+bash app.sh measure --name laptop-8cpu           # the complete run
+bash app.sh measure --tables                     # tables from all stored results; no request is sent
+```
+
+Run it in a terminal, after `up` and `seed`, and use the computer for nothing else meanwhile. It asks for
+the passwords of the four first admins and takes the same variables as "Browser tests". `--name` stands for
+the computer in the results: choose one that tells nothing about you. Without it, the name is `cloud-4cpu`,
+the project's cloud computer.
+
+The checks are spread over packs and pretended buyers so that no rule and no score raises an alert. This is
+worked out beforehand with the application's own rules, and the open alerts are counted before and after.
+If the system is not healthy, nothing is written. Ctrl-C ends the run in order: what was measured is kept in
+a file with `incomplete` in its name, and the packs made until then stay.
+
+**How to read the output.** `results/performance/<name>.json` holds every single time. `tables.md` beside
+it, which only `--tables` writes, has the median, the 95th percentile (from 20 answers on), the smallest and
+the largest. Look first at the column "Other answers": only complete and right answers have a time. Then at
+"Processors at work": if the measuring program itself was busy, the system may be faster than shown. A
+single write waits up to 2 s for its block. The figures are those of one computer that runs all four
+organisations, and most requests went past the web server and its limit. After each run, make the tables
+again, because `app.sh test` compares them with the files.
 
 ## Limitations
 
