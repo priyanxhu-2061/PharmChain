@@ -1,0 +1,906 @@
+{
+ "format": 1,
+ "name": "cloud-4cpu",
+ "kind": "short",
+ "complete": true,
+ "stopped": null,
+ "date": "2026-12-30 19:47 UTC",
+ "minutes": 1.4,
+ "commit": "686ac454132e9e3f196a69fcd71a0001c528b446",
+ "changed_files": false,
+ "batch": "PERF-20261230-194714",
+ "computer": {
+  "processor": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "processors": 4,
+  "memory_gib": 15.7,
+  "kernel": "6.18.44-fc-v5796"
+ },
+ "versions": {
+  "docker": "29.10.1",
+  "fabric": "2.5.17",
+  "postgresql": "17.12",
+  "python_api": "3.12.16",
+  "python_program": "3.12.3"
+ },
+ "block": {
+  "seconds": 2.0,
+  "transactions": 10
+ },
+ "load_before": 0.63,
+ "planned": {
+  "packs": 123,
+  "transactions": 75,
+  "rows": {
+   "medicines": 1,
+   "medicine_batches": 1,
+   "unit_groups": 6,
+   "medicine_units": 123,
+   "scratch_verifiers": 123,
+   "shipments": 5,
+   "shipment_items": 150,
+   "sales": 29,
+   "redemptions": 29,
+   "scan_records": 144,
+   "blockchain_transactions": 75,
+   "audit_logs": 76,
+   "suspicious_activities": 0
+  }
+ },
+ "before": {
+  "heights": {
+   "regulator": 1344,
+   "manufacturer": 1344,
+   "distributor": 1344,
+   "pharmacy": 1344
+  },
+  "rows": {
+   "medicines": 242,
+   "medicine_batches": 323,
+   "unit_groups": 307,
+   "medicine_units": 722,
+   "scratch_verifiers": 722,
+   "shipments": 519,
+   "shipment_items": 1042,
+   "sales": 208,
+   "redemptions": 115,
+   "scan_records": 671,
+   "blockchain_transactions": 2633,
+   "audit_logs": 3418,
+   "suspicious_activities": 128
+  },
+  "transactions": {
+   "COMMITTED": 2270,
+   "PENDING": 0
+  }
+ },
+ "after": {
+  "heights": {
+   "regulator": 1379,
+   "manufacturer": 1379,
+   "distributor": 1379,
+   "pharmacy": 1379
+  },
+  "rows": {
+   "medicines": 243,
+   "medicine_batches": 324,
+   "unit_groups": 313,
+   "medicine_units": 845,
+   "scratch_verifiers": 845,
+   "shipments": 524,
+   "shipment_items": 1192,
+   "sales": 237,
+   "redemptions": 144,
+   "scan_records": 815,
+   "blockchain_transactions": 2708,
+   "audit_logs": 3494,
+   "suspicious_activities": 128
+  },
+  "transactions": {
+   "COMMITTED": 2345,
+   "PENDING": 0
+  }
+ },
+ "alerts": {
+  "before": 82,
+  "after": 82,
+  "of_this_run": 0
+ },
+ "waiting": 0,
+ "not_judged": 0,
+ "levels": [
+  {
+   "part": "register",
+   "at_once": 1,
+   "size": 1,
+   "pack": null,
+   "rounds": [
+    {
+     "planned": 1,
+     "sent": 1,
+     "times_ms": [
+      2081.815
+     ],
+     "others": {},
+     "seconds": 2.0818,
+     "program_processor_seconds": 0.0013,
+     "computer_processor_seconds": 0.48
+    },
+    {
+     "planned": 1,
+     "sent": 1,
+     "times_ms": [
+      2076.236
+     ],
+     "others": {},
+     "seconds": 2.0762,
+     "program_processor_seconds": 0.0016,
+     "computer_processor_seconds": 0.68
+    }
+   ]
+  },
+  {
+   "part": "register",
+   "at_once": 1,
+   "size": 10,
+   "pack": null,
+   "rounds": [
+    {
+     "planned": 1,
+     "sent": 1,
+     "times_ms": [
+      2120.302
+     ],
+     "others": {},
+     "seconds": 2.1203,
+     "program_processor_seconds": 0.0012,
+     "computer_processor_seconds": 0.46
+    },
+    {
+     "planned": 1,
+     "sent": 1,
+     "times_ms": [
+      2114.437
+     ],
+     "others": {},
+     "seconds": 2.1144,
+     "program_processor_seconds": 0.0014,
+     "computer_processor_seconds": 0.57
+    }
+   ]
+  },
+  {
+   "part": "register",
+   "at_once": 1,
+   "size": 100,
+   "pack": null,
+   "rounds": [
+    {
+     "planned": 1,
+     "sent": 1,
+     "times_ms": [
+      2398.053
+     ],
+     "others": {},
+     "seconds": 2.3981,
+     "program_processor_seconds": 0.0006,
+     "computer_processor_seconds": 1.08
+    }
+   ]
+  },
+  {
+   "part": "ship",
+   "at_once": 1,
+   "size": 10,
+   "pack": null,
+   "rounds": [
+    {
+     "planned": 1,
+     "sent": 1,
+     "times_ms": [
+      2110.259
+     ],
+     "others": {},
+     "seconds": 2.1103,
+     "program_processor_seconds": 0.0005,
+     "computer_processor_seconds": 0.61
+    },
+    {
+     "planned": 1,
+     "sent": 1,
+     "times_ms": [
+      2101.098
+     ],
+     "others": {},
+     "seconds": 2.1011,
+     "program_processor_seconds": 0.0014,
+     "computer_processor_seconds": 0.45
+    }
+   ]
+  },
+  {
+   "part": "ship",
+   "at_once": 1,
+   "size": 100,
+   "pack": null,
+   "rounds": [
+    {
+     "planned": 1,
+     "sent": 1,
+     "times_ms": [
+      2426.006
+     ],
+     "others": {},
+     "seconds": 2.426,
+     "program_processor_seconds": 0.0021,
+     "computer_processor_seconds": 1.17
+    }
+   ]
+  },
+  {
+   "part": "accept",
+   "at_once": 1,
+   "size": 10,
+   "pack": null,
+   "rounds": [
+    {
+     "planned": 1,
+     "sent": 1,
+     "times_ms": [
+      2107.847
+     ],
+     "others": {},
+     "seconds": 2.1078,
+     "program_processor_seconds": 0.0015,
+     "computer_processor_seconds": 0.52
+    },
+    {
+     "planned": 1,
+     "sent": 1,
+     "times_ms": [
+      2107.726
+     ],
+     "others": {},
+     "seconds": 2.1077,
+     "program_processor_seconds": 0.0016,
+     "computer_processor_seconds": 0.73
+    }
+   ]
+  },
+  {
+   "part": "accept",
+   "at_once": 1,
+   "size": 100,
+   "pack": null,
+   "rounds": [
+    {
+     "planned": 1,
+     "sent": 1,
+     "times_ms": [
+      2418.953
+     ],
+     "others": {},
+     "seconds": 2.419,
+     "program_processor_seconds": 0.001,
+     "computer_processor_seconds": 1.4
+    }
+   ]
+  },
+  {
+   "part": "sale",
+   "at_once": 1,
+   "size": null,
+   "pack": null,
+   "rounds": [
+    {
+     "planned": 2,
+     "sent": 2,
+     "times_ms": [
+      2069.842,
+      2063.648
+     ],
+     "others": {},
+     "seconds": 4.1335,
+     "program_processor_seconds": 0.0017,
+     "computer_processor_seconds": 1.06
+    },
+    {
+     "planned": 2,
+     "sent": 2,
+     "times_ms": [
+      2067.923,
+      2070.636
+     ],
+     "others": {},
+     "seconds": 4.1386,
+     "program_processor_seconds": 0.003,
+     "computer_processor_seconds": 1.15
+    }
+   ]
+  },
+  {
+   "part": "sale",
+   "at_once": 4,
+   "size": null,
+   "pack": null,
+   "rounds": [
+    {
+     "planned": 4,
+     "sent": 4,
+     "times_ms": [
+      2111.619,
+      2113.266,
+      2115.663,
+      2114.809
+     ],
+     "others": {},
+     "seconds": 2.1167,
+     "program_processor_seconds": 0.0056,
+     "computer_processor_seconds": 0.93
+    },
+    {
+     "planned": 4,
+     "sent": 4,
+     "times_ms": [
+      2263.993,
+      2264.774,
+      2269.871,
+      2268.797
+     ],
+     "others": {},
+     "seconds": 2.2704,
+     "program_processor_seconds": 0.0078,
+     "computer_processor_seconds": 0.81
+    }
+   ]
+  },
+  {
+   "part": "sale",
+   "at_once": 8,
+   "size": null,
+   "pack": null,
+   "rounds": [
+    {
+     "planned": 8,
+     "sent": 8,
+     "times_ms": [
+      2186.804,
+      2191.002,
+      2196.011,
+      2205.612,
+      2207.282,
+      2209.482,
+      2214.402,
+      2215.042
+     ],
+     "others": {},
+     "seconds": 2.2154,
+     "program_processor_seconds": 0.0102,
+     "computer_processor_seconds": 0.86
+    },
+    {
+     "planned": 8,
+     "sent": 8,
+     "times_ms": [
+      2213.115,
+      2212.228,
+      2218.999,
+      2222.883,
+      2226.036,
+      2225.897,
+      2225.571,
+      2230.712
+     ],
+     "others": {},
+     "seconds": 2.2314,
+     "program_processor_seconds": 0.0126,
+     "computer_processor_seconds": 1.2
+    }
+   ]
+  },
+  {
+   "part": "use",
+   "at_once": 1,
+   "size": null,
+   "pack": null,
+   "rounds": [
+    {
+     "planned": 2,
+     "sent": 2,
+     "times_ms": [
+      2128.568,
+      2128.153
+     ],
+     "others": {},
+     "seconds": 4.2568,
+     "program_processor_seconds": 0.0027,
+     "computer_processor_seconds": 1.47
+    },
+    {
+     "planned": 2,
+     "sent": 2,
+     "times_ms": [
+      2133.18,
+      2138.49
+     ],
+     "others": {},
+     "seconds": 4.2717,
+     "program_processor_seconds": 0.0019,
+     "computer_processor_seconds": 1.69
+    }
+   ]
+  },
+  {
+   "part": "use",
+   "at_once": 4,
+   "size": null,
+   "pack": null,
+   "rounds": [
+    {
+     "planned": 4,
+     "sent": 4,
+     "times_ms": [
+      2252.735,
+      2259.988,
+      2263.36,
+      2267.731
+     ],
+     "others": {},
+     "seconds": 2.2681,
+     "program_processor_seconds": 0.0068,
+     "computer_processor_seconds": 0.88
+    },
+    {
+     "planned": 4,
+     "sent": 4,
+     "times_ms": [
+      2207.041,
+      2212.887,
+      2214.65,
+      2214.692
+     ],
+     "others": {},
+     "seconds": 2.2157,
+     "program_processor_seconds": 0.0064,
+     "computer_processor_seconds": 1.0
+    }
+   ]
+  },
+  {
+   "part": "use",
+   "at_once": 8,
+   "size": null,
+   "pack": null,
+   "rounds": [
+    {
+     "planned": 8,
+     "sent": 8,
+     "times_ms": [
+      2320.732,
+      2320.368,
+      2338.22,
+      2343.421,
+      2347.821,
+      2353.48,
+      2353.952,
+      2356.011
+     ],
+     "others": {},
+     "seconds": 2.3587,
+     "program_processor_seconds": 0.0123,
+     "computer_processor_seconds": 1.74
+    },
+    {
+     "planned": 8,
+     "sent": 8,
+     "times_ms": [
+      2387.243,
+      2389.431,
+      2386.3,
+      2399.174,
+      2414.684,
+      2418.902,
+      2424.197,
+      2425.486
+     ],
+     "others": {},
+     "seconds": 2.4255,
+     "program_processor_seconds": 0.0103,
+     "computer_processor_seconds": 1.48
+    }
+   ]
+  },
+  {
+   "part": "check",
+   "at_once": 1,
+   "size": null,
+   "pack": "unused",
+   "rounds": [
+    {
+     "planned": 10,
+     "sent": 10,
+     "times_ms": [
+      54.117,
+      52.982,
+      48.592,
+      53.785,
+      51.401,
+      49.85,
+      49.034,
+      52.286,
+      51.584,
+      54.64
+     ],
+     "others": {},
+     "seconds": 0.5188,
+     "program_processor_seconds": 0.015,
+     "computer_processor_seconds": 0.68
+    },
+    {
+     "planned": 10,
+     "sent": 10,
+     "times_ms": [
+      49.489,
+      44.847,
+      47.815,
+      45.674,
+      45.952,
+      46.327,
+      50.498,
+      50.314,
+      53.244,
+      47.593
+     ],
+     "others": {},
+     "seconds": 0.4822,
+     "program_processor_seconds": 0.0115,
+     "computer_processor_seconds": 0.6
+    }
+   ]
+  },
+  {
+   "part": "check",
+   "at_once": 16,
+   "size": null,
+   "pack": "unused",
+   "rounds": [
+    {
+     "planned": 16,
+     "sent": 16,
+     "times_ms": [
+      204.028,
+      298.313,
+      313.714,
+      316.183,
+      318.891,
+      327.736,
+      331.994,
+      342.834,
+      347.894,
+      356.221,
+      355.611,
+      377.521,
+      388.25,
+      390.063,
+      382.753,
+      394.508
+     ],
+     "others": {},
+     "seconds": 0.3973,
+     "program_processor_seconds": 0.0246,
+     "computer_processor_seconds": 1.18
+    },
+    {
+     "planned": 16,
+     "sent": 16,
+     "times_ms": [
+      215.263,
+      257.234,
+      262.214,
+      278.714,
+      293.993,
+      282.045,
+      303.718,
+      316.998,
+      315.608,
+      333.516,
+      339.711,
+      353.673,
+      351.844,
+      352.173,
+      361.191,
+      366.42
+     ],
+     "others": {},
+     "seconds": 0.3772,
+     "program_processor_seconds": 0.0271,
+     "computer_processor_seconds": 1.06
+    }
+   ]
+  },
+  {
+   "part": "check",
+   "at_once": 1,
+   "size": null,
+   "pack": "used",
+   "rounds": [
+    {
+     "planned": 10,
+     "sent": 10,
+     "times_ms": [
+      56.382,
+      55.886,
+      56.942,
+      52.145,
+      55.338,
+      53.447,
+      53.229,
+      51.979,
+      58.395,
+      56.009
+     ],
+     "others": {},
+     "seconds": 0.5502,
+     "program_processor_seconds": 0.0136,
+     "computer_processor_seconds": 0.73
+    },
+    {
+     "planned": 10,
+     "sent": 10,
+     "times_ms": [
+      50.437,
+      49.79,
+      55.593,
+      46.797,
+      47.386,
+      45.597,
+      46.856,
+      53.098,
+      46.046,
+      53.331
+     ],
+     "others": {},
+     "seconds": 0.4953,
+     "program_processor_seconds": 0.012,
+     "computer_processor_seconds": 0.64
+    }
+   ]
+  },
+  {
+   "part": "check",
+   "at_once": 16,
+   "size": null,
+   "pack": "used",
+   "rounds": [
+    {
+     "planned": 16,
+     "sent": 16,
+     "times_ms": [
+      171.455,
+      284.364,
+      299.211,
+      309.551,
+      313.024,
+      303.957,
+      325.607,
+      341.038,
+      344.62,
+      354.359,
+      368.161,
+      377.266,
+      391.014,
+      391.085,
+      402.9,
+      400.974
+     ],
+     "others": {},
+     "seconds": 0.4093,
+     "program_processor_seconds": 0.0281,
+     "computer_processor_seconds": 1.19
+    },
+    {
+     "planned": 16,
+     "sent": 16,
+     "times_ms": [
+      314.24,
+      322.78,
+      372.344,
+      381.394,
+      397.374,
+      397.487,
+      410.981,
+      408.508,
+      423.269,
+      428.106,
+      444.54,
+      448.089,
+      452.924,
+      458.099,
+      469.739,
+      466.043
+     ],
+     "others": {},
+     "seconds": 0.4757,
+     "program_processor_seconds": 0.0244,
+     "computer_processor_seconds": 1.25
+    }
+   ]
+  },
+  {
+   "part": "alone",
+   "at_once": 1,
+   "size": null,
+   "pack": "unused",
+   "rounds": [
+    {
+     "planned": 3,
+     "sent": 3,
+     "times_ms": [
+      54.579,
+      59.829,
+      57.261
+     ],
+     "others": {},
+     "seconds": 0.6576,
+     "program_processor_seconds": 0.0061,
+     "computer_processor_seconds": 0.29
+    },
+    {
+     "planned": 2,
+     "sent": 2,
+     "times_ms": [
+      45.837,
+      56.62
+     ],
+     "others": {},
+     "seconds": 0.3567,
+     "program_processor_seconds": 0.0032,
+     "computer_processor_seconds": 0.26
+    }
+   ]
+  },
+  {
+   "part": "judge",
+   "at_once": 1,
+   "size": 1,
+   "pack": null,
+   "rounds": [
+    {
+     "planned": 10,
+     "sent": 10,
+     "times_ms": [
+      8.022,
+      5.415,
+      4.412,
+      4.124,
+      4.501,
+      4.067,
+      4.373,
+      4.892,
+      4.87,
+      4.943
+     ],
+     "others": {},
+     "seconds": 0.0497,
+     "program_processor_seconds": 0.034,
+     "computer_processor_seconds": 0.04
+    },
+    {
+     "planned": 10,
+     "sent": 10,
+     "times_ms": [
+      7.986,
+      6.21,
+      5.614,
+      5.188,
+      5.331,
+      5.412,
+      6.824,
+      5.591,
+      4.021,
+      6.308
+     ],
+     "others": {},
+     "seconds": 0.0585,
+     "program_processor_seconds": 0.038,
+     "computer_processor_seconds": 0.05
+    }
+   ]
+  },
+  {
+   "part": "judge",
+   "at_once": 1,
+   "size": 50,
+   "pack": null,
+   "rounds": [
+    {
+     "planned": 10,
+     "sent": 10,
+     "times_ms": [
+      9.962,
+      7.326,
+      6.989,
+      7.844,
+      7.263,
+      5.238,
+      4.798,
+      4.451,
+      4.467,
+      4.894
+     ],
+     "others": {},
+     "seconds": 0.0633,
+     "program_processor_seconds": 0.0421,
+     "computer_processor_seconds": 0.05
+    },
+    {
+     "planned": 10,
+     "sent": 10,
+     "times_ms": [
+      7.843,
+      6.905,
+      8.024,
+      6.514,
+      8.297,
+      9.205,
+      7.506,
+      8.739,
+      7.036,
+      6.895
+     ],
+     "others": {},
+     "seconds": 0.077,
+     "program_processor_seconds": 0.0497,
+     "computer_processor_seconds": 0.07
+    }
+   ]
+  },
+  {
+   "part": "judge",
+   "at_once": 1,
+   "size": 500,
+   "pack": null,
+   "rounds": [
+    {
+     "planned": 10,
+     "sent": 10,
+     "times_ms": [
+      10.939,
+      10.099,
+      9.176,
+      9.685,
+      8.118,
+      8.11,
+      10.693,
+      11.402,
+      10.976,
+      11.041
+     ],
+     "others": {},
+     "seconds": 0.1003,
+     "program_processor_seconds": 0.0699,
+     "computer_processor_seconds": 0.12
+    },
+    {
+     "planned": 10,
+     "sent": 10,
+     "times_ms": [
+      11.686,
+      10.012,
+      9.923,
+      8.583,
+      9.512,
+      10.305,
+      10.553,
+      9.527,
+      10.402,
+      9.612
+     ],
+     "others": {},
+     "seconds": 0.1002,
+     "program_processor_seconds": 0.0706,
+     "computer_processor_seconds": 0.12
+    }
+   ]
+  }
+ ]
+}
