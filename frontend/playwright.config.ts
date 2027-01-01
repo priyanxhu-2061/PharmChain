@@ -10,7 +10,9 @@ export default defineConfig({
     globalSetup: './e2e/support/checkAccounts.ts',
     outputDir: 'build/test-ui',
     preserveOutput: 'never',
-    reporter: 'list',
+    // UI_REPORT: a file for "bash app.sh evidence". Its messages could quote a page, so it is deleted
+    // after the names and the results have been read.
+    reporter: process.env.UI_REPORT ? [['list'], ['json', { outputFile: process.env.UI_REPORT }]] : 'list',
     fullyParallel: true,
     workers: 4,
     forbidOnly: true,

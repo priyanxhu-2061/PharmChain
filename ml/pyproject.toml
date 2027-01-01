@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "MediShield: simulated checks of packs, and the training of the anomaly score"
 requires-python = ">=3.12,<3.13"
 # Exact versions are in uv.lock. Another version of scikit-learn can give another model.
-dependencies = ["scikit-learn==1.10.0"]
+dependencies = ["matplotlib==3.11.2", "scikit-learn==1.10.0"]
 
 [dependency-groups]
 dev = [
@@ -19,7 +19,8 @@ package = false
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # app.detection is read from the API's folder, so that the simulator and the API share one code.
-pythonpath = [".", "../backend"]
+# ../test has measure_tables.py, with which a test reads the stored times.
+pythonpath = [".", "../backend", "../test"]
 
 [tool.ruff]
 line-length = 100

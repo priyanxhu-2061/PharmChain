@@ -2,3 +2,15 @@
 *.sh text eol=lf
 # The model names the SHA-256 of this file, and another line ending would change it.
 ml/assumptions.toml text eol=lf
+# The same for what the evaluation was made with, and its results are compared byte for byte.
+ml/*.py text eol=lf
+ml/*.toml text eol=lf
+ml/*.json text eol=lf
+backend/app/__init__.py text eol=lf
+backend/app/detection/* text eol=lf
+docs/*-vectors.json text eol=lf
+# As they were written: no line end is changed.
+results/detection/* -text
+results/detection/*.png binary
+results/performance/* -text
+results/tests/* -text

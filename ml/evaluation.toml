@@ -1,0 +1,75 @@
+# What Phase 7 compares, tries and varies. The numbers of the simulation are in assumptions.toml.
+#
+# The project owner approved the plan with these numbers on 30 December 2026, before any detection
+# figure had been worked out. They are not changed because of a result.
+
+# How many seeds of each purpose are used, from the first one on (assumptions.toml has the ranges).
+[runs]
+tuning = 30
+test = 30
+
+# --- Systems ---
+
+# "rules" are those that can warn. SCORE is the anomaly score. A system that does not see codes is
+# given each pack as if labels had no scratch code. R7 is left out, because it shows changed data and
+# not a copy.
+
+[systems.A]
+title = "Serial lookup"
+rules = []
+sees_codes = false
+
+[systems.B]
+title = "Scan rules"
+rules = ["R4", "R5"]
+sees_codes = false
+
+[systems.C]
+title = "Scan rules and score"
+rules = ["R4", "R5", "SCORE"]
+sees_codes = false
+
+[systems.D]
+title = "All rules"
+rules = ["R1", "R2", "R3", "R4", "R5", "R6"]
+sees_codes = true
+
+# The application as it is.
+[systems.E]
+title = "All rules and score"
+rules = ["R1", "R2", "R3", "R4", "R5", "R6", "SCORE"]
+sees_codes = true
+
+# --- Values ---
+
+# The order counts: if two choices are equal in all else, the first one in this order is taken.
+# "present" is what the application uses.
+
+# R3: wrong codes in 24 hours.
+[values.wrong_codes]
+present = 3
+tried = [2, 3, 4, 5]
+
+# R4: devices.
+[values.devices]
+present = 4
+tried = [2, 3, 4, 5, 6]
+
+# R5: scans in 10 minutes.
+[values.scans]
+present = 6
+tried = [3, 4, 5, 6, 8]
+
+# The limit of the score, as a percentile over the honest packs of the training.
+[values.score_percentile]
+present = 99
+tried = [90, 95, 97, 99, 99.5]
+
+# --- Variations ---
+
+# One at a time, in place of the number in assumptions.toml, with the present values.
+[variations]
+copied_packs = [0.01, 0.10]
+buyers_who_check = [0.10, 0.60]
+# The share of this attack. The other two keep their proportion.
+LABEL_ONLY = [0.20, 0.80]

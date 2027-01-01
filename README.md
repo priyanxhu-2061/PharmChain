@@ -5,9 +5,10 @@ Design: `docs/superpowers/specs/2026-12-23-medishield-design.md`.
 
 | | |
 |---|---|
-| **Implemented** | The Fabric network and contract (Phase 2). Four gateways, the HTTP API with login and users, PostgreSQL, organisation approval and suspension, medicines and batches (Phase 3). The services that follow a pack (Phase 4a): units with signed labels and scratch codes, shipments that are accepted, rejected or cancelled, sales, recalls, stock, and the ledger history of a unit. The web application (Phase 4b): pages for the four organisations, printable label sheets, and browser tests. The buyer's check (Phase 5): a page without sign-in that scans a label, takes its scratch code once and shows a result, also for phones on the same network, and a limited check without a connection. Clone detection (Phase 6): seven rules and an anomaly score judge each pack after every check, the regulator examines the alerts and closes cases, and a buyer can be told of unusual activity. |
+| **Implemented** | The Fabric network and contract (Phase 2). Four gateways, the HTTP API with login and users, PostgreSQL, organisation approval and suspension, medicines and batches (Phase 3). The services that follow a pack (Phase 4a): units with signed labels and scratch codes, shipments that are accepted, rejected or cancelled, sales, recalls, stock, and the ledger history of a unit. The web application (Phase 4b): pages for the four organisations, printable label sheets, and browser tests. The buyer's check (Phase 5): a page without sign-in that scans a label, takes its scratch code once and shows a result, also for phones on the same network, and a limited check without a connection. Clone detection (Phase 6): seven rules and an anomaly score judge each pack after every check, the regulator examines the alerts and closes cases, and a buyer can be told of unusual activity. The evaluation (Phase 7): how many copied packs each part of the detection finds **in a simulation**, how fast the system answers on one computer, and which test covers which requirement. |
 | **Built, not tested** | The buyer's check on a real phone and with a printed label. "Test with a real phone" below is the open test of Phase 5. |
-| **Proposed, not implemented** | The evaluation of clone detection (Phase 7). **How well the rules and the score find copies has not been measured**, so this file gives no figure for it. |
+| **Not known** | How well the detection works with real buyers, medicines and copies. It was measured on simulated packs only, whose behaviour the project invented. See "What the evaluation shows". |
+| **Open decision** | In the simulation the anomaly score made the result worse. What to do with it, and with the values of the rules, is for the project owner to decide ([`results/decision.md`](results/decision.md)). The application is unchanged. |
 | **Future** | Outside the current plan, for example one API and database for each organisation, TLS between all services and more than one orderer. |
 
 What the ledger can show is whether a record still matches what was written,
@@ -110,8 +111,11 @@ bash app.sh reconcile   # settle writes whose outcome nobody learned
 bash app.sh test        # backend tests, on a throwaway database
 bash app.sh test-ml     # tests of the simulator and the training; needs no Docker
 bash app.sh train       # trains the anomaly score again; see "The anomaly score" first
+bash app.sh evaluate tables --check  # do the tables of the detection belong to its results? see "The evaluation"
+bash app.sh measure --short  # measures times; ADDS PACKS FOR EVER, see "Times of the running system"
 bash test/app.test.sh   # checks the running system; needs up and seed
 bash app.sh test-ui     # browser tests on the running system; needs up and seed
+bash app.sh evidence    # all tests, linked to the requirements; ADDS DATA FOR EVER, asks first
 bash app.sh down        # stop and remove the containers; the database is kept
 bash app.sh clean       # delete the containers and the database; asks first
 ```
@@ -211,6 +215,9 @@ units, their shipments, sales and checks, one rejected recall and one approved o
 alone it leaves four closed cases, which settle the alerts of its packs. If it stops with FAIL, some
 packs can stay in the regulator's list. So can a pack whose anomaly score alone was above the limit. It approves a recall of its own batch only. Run nothing else
 beside it, and do not run it while phones are using port 5174.
+
+It searches all commits for the secrets of this installation, so it needs a copy of the project made with
+`git clone`. In a ZIP download, which has no commits, it stops there with "could not read the commits".
 
 On a network that inspects HTTPS, the image build cannot verify the download
 servers. Give it that network's certificate file, without turning verification
@@ -470,8 +477,8 @@ equal severity in the list, and above a limit it raises the alert `SCORE`. It ne
 buyer reads, never gives a severity above Low and never decides a case.
 
 **The simulated behaviour is invented.** The project chose every number of it itself, and they are
-in `ml/assumptions.toml`: no measured data on buyers were used. Whether the score adds anything to the
-rules is a question for Phase 7.
+in `ml/assumptions.toml`: no measured data on buyers were used. **In the simulation the score made the
+result worse** (see "What the evaluation shows"): it found few more copies and gave many more false alarms.
 
 What the stored model is, as `backend/app/detection/model.json` says: 3,510 simulated packs from the
 seeds 1000 to 1004, scikit-learn 1.10.0, limit 0.609. The limit is the 99th percentile of the scores
@@ -479,28 +486,68 @@ of the honest packs among them, **each at its last check**. The API gives a scor
 also at the first, so this does not mean that 1 % of the checks of honest buyers are above it.
 
 ```bash
-bash app.sh test-ml   # the first time, uv downloads the packages: about 260 MB on disk
-bash app.sh train     # writes the model again and prints its version and the number of rows
+bash app.sh test-ml   # the first time, uv downloads the packages: about 350 MB on disk
+bash app.sh train     # writes both models again and prints their versions and the number of rows
 ```
 
 Both run in Ubuntu without Docker and need `uv` (step 5 of the setup). `train` replaces two files that
-belong together, `backend/app/detection/model.json` and `docs/score-vectors.json`. With unchanged code
-and assumptions it wrote equal files again; this was tried on one computer only.
+belong together, `backend/app/detection/model.json` and `docs/score-vectors.json`, and a second model,
+`ml/scan-only-model.json`, which is for the evaluation only: the API never reads it. With
+unchanged code and assumptions it wrote equal files again; this was tried on one computer only.
 
 **Train again after a change** in `ml/assumptions.toml`, `ml/simulate.py`, `ml/train.py`,
 `backend/app/detection/features.py`, or a count in `rules.py` that the features use. `test-ml` fails
 until then. After it:
 
-1. Run `bash app.sh test` and `bash app.sh test-ml`, and commit both files together. `git checkout` of
-   the two brings the earlier model back.
-2. Run `bash app.sh up`. The model is part of the API's image, so `up --no-build` keeps the old one.
-3. The version changes with the trees. Each alert has the version of its score. **Open alerts keep
+1. Write `docs/replay-vectors.json` again, which holds expected scores:
+   `(cd ml && PYTHONPATH=../backend uv run --locked python vectors.py)`.
+2. Run `bash app.sh test` and `bash app.sh test-ml`, and commit all four files together. `git checkout`
+   of the four brings the earlier models back.
+3. Run `bash app.sh up`. The model is part of the API's image, so `up --no-build` keeps the old one.
+4. The version changes with the trees. Each alert has the version of its score. **Open alerts keep
    the old score until their pack is checked again**, so for some time the list compares scores of
    two models. An alert `SCORE` that the old model raised stays until its case is closed. Settled
    alerts are never changed.
 
 Do not train because of a result on the seeds 2000 to 2099 or 3000 to 3099: these are kept for tuning
-and for the test in Phase 7, and `train.py` refuses them.
+and for the test, and `train.py` refuses them. The stored results belong to the stored model and rules: after a new
+training, or a change in `backend/app/detection/` such as another limit of a rule, `evaluate test` refuses the
+stored choice.
+The test seeds 3000 to 3029 were used on 30 December 2026. **A change that is made because of their results
+cannot be proved with them**: it needs a new plan and seeds that nobody has looked at.
+
+### The evaluation
+
+It compares five systems, from a serial lookup to the application as it is, on
+simulated packs only (`ml/evaluation.toml`). It needs no Docker and changes nothing in the application.
+[`results/README.md`](results/README.md) explains the method, the results and their limits:
+
+```bash
+bash app.sh evaluate tune     # chooses values on the seeds 2000 to 2029: results/detection/tuning.json
+bash app.sh evaluate test     # the results on the seeds 3000 to 3029: results/detection/test.json
+bash app.sh evaluate tables   # tables and charts from these two files
+```
+
+The results are stored already, so use `--check`, for example `bash app.sh evaluate test --check`. Without it,
+`tune` and `test` write their file again.
+
+`test` refuses to run while anything is not committed, and if the choice was made with other code,
+settings or versions. It works the choice out again on the tuning seeds before it uses its own, and
+stops if the committed file is another. Python must be exactly 3.12.3 too, which uv takes from `ml/.python-version`: do not
+run `tune` again because another version was refused. With `--check`, each command works its files out again,
+compares every byte and changes nothing.
+
+`tables` simulates nothing. It writes `results/detection/tables.md`, which explains itself,
+`details.md` beside it with the smallest and the largest run of every figure, and four charts, each
+as SVG and as PNG for a page in A4. Run it again after either of the two files has
+changed; `--check` finds tables or charts that do not belong to them. The bytes were compared on one
+computer only. On another one, both texts should be the same, but the bytes of a chart can differ
+although it looks the same.
+
+The figures in the texts, in `results/README.md`, `results/decision.md`, here and in the design, are compared
+with the stored results by `ml/tests/test_documents.py`, a part of `test-ml`. **After changing a text with a figure, run
+`bash app.sh test-ml`.** Other words around a figure are fine. A new figure, a new heading of a part that is compared, or
+another wording of the few sentences in `VERDICTS` must be changed in that file too; the message says which.
 
 ### Check a pack with a phone
 
@@ -1079,6 +1126,127 @@ One `docker stats --no-stream` reading at 11:40 UTC, just after that run, withou
 
 The test database used another 325 MiB.
 
+### What the evaluation shows (Phase 7)
+
+The complete text is [`results/README.md`](results/README.md): method, results, limits and how to repeat them.
+**The figures on detection are about simulated packs, whose behaviour the project invented. They are not the
+accuracy of MediShield in the real world.** Means of 30 runs with 2000 packs each, about 99.0 of them copied, with
+the values that the application uses. F1 joins precision and recall in one number, and higher is better:
+
+| System | Copied packs found | Honest packs warned about | Precision | Recall | F1 |
+|---|---|---|---|---|---|
+| A: Serial lookup | 0.0 | 0.0 | none | 0.000 | 0.000 |
+| B: Scan rules | 60.9 | 0.6 | 0.990 | 0.615 | 0.757 |
+| C: Scan rules and score | 61.1 | 6.5 | 0.903 | 0.617 | 0.732 |
+| D: All rules | 84.6 | 79.9 | 0.515 | 0.855 | 0.642 |
+| E: All rules and score, the application as it is | 85.6 | 94.1 | 0.477 | 0.865 | 0.614 |
+
+- All rules found more copied packs than the scan rules alone, with many more false alarms. In the application
+  as it is, more than half of the warned packs were honest.
+- **The anomaly score lowered F1**, in E against D and in C against B.
+- Which system has the higher F1 depends on the assumptions, such as how many buyers check.
+
+Times on one cloud computer with 4 processors, which runs all four organisations: a single sale took 2069 ms
+(median), because a block closes only after 2 s or with 10 writes, and a single check of a label 43.5 ms. With
+32 checks at the same time the median was 617 ms. In that run, 13 of 2307 checks were answered without the
+pack being judged.
+
+Which test covers which requirement, how many there are and when they ran is in
+[`results/tests/tables.md`](results/tests/tables.md) only.
+
+### Times of the running system
+
+`bash app.sh measure` measures how fast the running system on this computer answers: the registration,
+shipment and acceptance of packs, sales, uses of scratch codes and checks of labels, some of them by up to
+32 at the same time.
+
+**It writes to the real ledger and the real database, and packs on the ledger can never be removed.** Only
+deleting the whole system does that (`network.sh clean` and `app.sh clean`). The packs belong to one medicine
+and one batch named `PERF-` and the date. The program says how much it adds, and goes on only after you
+have typed `measure`:
+
+| | Packs | Transactions | Checks | Time, estimated |
+|---|---|---|---|---|
+| `--short`, a trial | 123 | 75 | 144 | about 2 minutes |
+| complete | 1611 | 632 | 2307 | about 11 minutes |
+
+```bash
+bash app.sh measure --short --name laptop-8cpu   # a trial of every part
+bash app.sh measure --name laptop-8cpu           # the complete run
+bash app.sh measure --tables                     # tables from all stored results; no request is sent
+```
+
+Run it in a terminal, after `up` and `seed`, and use the computer for nothing else meanwhile. It asks for
+the passwords of the four first admins and takes the same variables as "Browser tests". `--name` stands for
+the computer in the results: choose one that tells nothing about you. Without it, the name is `cloud-4cpu`,
+the project's cloud computer.
+
+The checks are spread over packs and pretended buyers so that no rule and no score raises an alert. This is
+worked out beforehand with the application's own rules, and the open alerts are counted before and after.
+If the system is not healthy, nothing is written. Ctrl-C ends the run in order: what was measured is kept in
+a file with `incomplete` in its name, and the packs made until then stay. At its end the program says how
+many packs and transactions were really added.
+
+A run is complete only if at least 80 % of the planned requests of each level have a complete answer, and
+everything could be read at the end. A few refused or waiting writes stay in it: they are results. The run
+stops when the system or a session is lost: after a round without any complete answer, with a 401, or with
+more than 2 lost answers. It is then incomplete, with the reason in the file and in the tables, and an
+earlier complete result stays as it is. A trial has few requests at each level, so a single failure can be
+enough there.
+
+**How to read the output.** `results/performance/<name>.json` holds every single time. `tables.md` beside
+it, which only `--tables` writes, has the median, the 95th percentile (from 20 answers on), the smallest and
+the largest. Look first at the column "Other answers": only complete and right answers have a time. Then at
+"Processors at work": if the measuring program itself was busy, the system may be faster than shown. A
+single write waits up to 2 s for its block. The figures are those of one computer that runs all four
+organisations, and most requests went past the web server and its limit. After each run, make the tables
+again, because `app.sh test` compares them with the files.
+
+### Requirements and their tests
+
+`bash app.sh evidence` runs all tests of the project and writes which of them show which requirement
+(F1 to F10, N1 to N6) and which of the seven security cases of the design. The answer is in
+[`results/tests/tables.md`](results/tests/tables.md).
+
+```bash
+bash app.sh evidence                   # runs everything; run "up" just before, and "seed" once; needs a terminal
+bash app.sh evidence --tables          # makes the tables again from the stored run; runs no test
+bash app.sh evidence --tables --check  # only compares them, and writes nothing
+```
+
+**It leaves data behind for ever.** The tests on the running system add medicines, batches and about 40
+packs, with their shipments, sales, checks, alerts and cases, and four users that are deactivated at the
+end. They also replace the API container a few times, stop a gateway and suspend the distributor for a
+moment, and open port 5174 to the network for about half a minute. So the command says this first, and goes
+on only when you type `evidence`. Run nothing else beside it. It asks for the passwords of the four first
+admins, as `test-ui` does, and only the browser tests get them. Ctrl-C ends it: the tests that run at that
+moment still clean up, so wait for the end. Nothing is stored then.
+
+Tests that cannot disturb each other run at the same time, at most two suites. Those on the running system
+follow one after another.
+
+**How to read the output.** Each line says what its tests show, and what nobody tested here and why. A line
+has passed only if every test that it names ran and passed. A skipped test counts as not run. If a test
+failed or did not run, the tables say so at the top, and the command ends with an error. The tables also
+have the open ports of all containers, and what `npm audit` and `pip-audit` knew about the packages that
+day: "not done" means that the service gave no answer. An audit that was not done or found something is no error
+of the command. It is named at the end and at the top of the tables, so look there.
+
+`test/evidence.toml` names the tests of each line. Read a test before you name it there, and claim only what
+it shows. After a change there, run `evidence --tables`: `app.sh test` checks that each named test exists and
+that the tables are those of the stored run. A test that this run did not have is then shown as "did not
+run", the tables say at the top that the run is not complete, and `evidence --tables --check` ends with an
+error until the next `evidence`. A test that was changed under the same name keeps its stored result; the
+commit in the tables says which version ran.
+
+`evidence` refuses to start if the running contract, or the code of the running API (`backend/app` and
+`backend/alembic`), is not that of this folder. **The web server and the gateways are not compared: run `up` first**, or the
+tables may name a version that did not run. A finished run replaces the
+stored results, also if a test failed; Git keeps the old ones if they were committed.
+
+Not part of it: `network/test/network.test.sh`, which stops parts of the network, and
+`app.sh evaluate test --check`, which repeats the measured detection.
+
 ## Limitations
 
 The buyer's check:
@@ -1117,15 +1285,18 @@ The buyer's check:
 
 Clone detection:
 
-- **How well it works is not known.** No figure exists before Phase 7, and even that will be about
-  simulated packs.
+- **How well it works with real packs is not known.** The evaluation used simulated packs only. There, 94.1 of
+  1901.0 honest packs got a warning, and 13.4 of 99.0 copied packs got none.
+- **The anomaly score lowered F1 in the simulation.** The application still uses it, for the alert `SCORE` and
+  for the order of packs of equal severity.
 - **A copy that nobody checks is not seen.** Nor is one whose first check comes before that of the
   genuine pack, until somebody checks the genuine one.
 - **The model learned from simulated behaviour whose assumptions are the project's own**
   (`ml/assumptions.toml`). Recalled packs, records that do not match and outcomes that are not
-  known were not simulated. In the simulation a sale older than about 210 days occurs only with
-  copies, which gives the score an advantage there that real packs need not give (180 + 30 days in
-  that file).
+  known were not simulated, nor were closed cases or checks that are answered without judging. In the
+  simulation, checks more than about 210 days after the sale are nearly always those of copies (180 + 30 days
+  in that file). This could favour the score, but in the evaluation it alone warned about no pack at such an
+  age.
 - A copied pack whose code is unknown is, in the simulation, never checked before the genuine pack is
   sold, and the sale of a pack whose code was copied is never recorded late.
 - The limit of the score comes from packs at their last check, not from single checks. An

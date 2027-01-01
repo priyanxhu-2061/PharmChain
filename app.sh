@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the MediShield application on top of the Fabric network:
-# app.sh up [--no-build] [--phone ADDRESS]|seed|reconcile|test|test-ml|test-ui|train|down|clean
+# app.sh up [--no-build] [--phone ADDRESS]|seed|reconcile|test|test-ml|test-ui|train|evaluate|measure|evidence|down|clean
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -407,25 +407,77 @@ test_ml() {
   in_ml ruff format --check .
 }
 
-# Writes backend/app/detection/model.json and docs/score-vectors.json again.
+# Writes backend/app/detection/model.json, docs/score-vectors.json and ml/scan-only-model.json again.
 train() { in_ml python train.py; }
 
+# evaluate tune|test|tables [--check] : what each part of the detection finds in simulated packs
+# (results/detection). There is no option for other seeds.
+evaluate() {
+  [[ $# == 1 || ($# == 2 && $2 == --check) ]] || usage
+  [[ $1 == tune || $1 == test || $1 == tables ]] || usage
+  in_ml python evaluate.py "$@"
+}
+
+# Whether these options ask for a measurement. With any other, such as --help, --tables or a mistyped
+# one, measure.py needs no running system.
+is_measurement() {
+  while (($#)); do
+    case "$1" in
+      --short | --name=*) shift ;;
+      --name)
+        (($# > 1)) || return 1
+        shift 2
+        ;;
+      *) return 1 ;;
+    esac
+  done
+}
+
+# measure [--short] [--name NAME] | --tables [--check] : how fast the running system answers
+# (results/performance). It adds packs to the ledger that can never be removed, says how many, and asks
+# first. --tables makes the tables from what is stored, without any request.
+measure() {
+  command -v uv >/dev/null || fail "uv is missing. See README.md."
+  if is_measurement "$@"; then
+    check_docker
+    check_fabric
+    [[ -n $(app_compose ps --status running --quiet api) ]] ||
+      fail "The application is not running. Run: bash app.sh up"
+    # Judging a pack is measured there, never in the real database.
+    app_compose --profile test up -d --wait --wait-timeout 120 db-test
+  fi
+  cd "$ROOT/backend"
+  PYTHONPATH="$ROOT/backend" uv run --locked python "$ROOT/test/measure.py" "$@"
+}
+
 # Browser tests (frontend/e2e) on the running application, as the admins of the four organisations.
-# UI_EMAIL_<ORGANISATION> names another admin than the first one. A password comes from
-# UI_PASSWORD_<ORGANISATION> or is asked for. The tests get it in their environment, never on a
-# command line.
+# UI_REPORT is a file for a report, for "evidence".
 test_ui() {
-  local org email password
+  check_browser_tests
+  ask_for_passwords
+  cd "$ROOT/frontend"
+  # With these set, Playwright would log what is typed.
+  unset DEBUG PWDEBUG
+  node_modules/.bin/playwright test
+}
+
+check_browser_tests() {
   check_docker
   [[ -n $(app_compose ps --status running --quiet web) ]] ||
     fail "The application is not running. Run: bash app.sh up"
   bash "$NETWORK_DIR/scripts/check-node.sh"
-  cd "$ROOT/frontend"
-  [[ -x node_modules/.bin/playwright ]] || fail "The packages of the pages are missing. Run: (cd frontend && npm ci)"
+  [[ -x $ROOT/frontend/node_modules/.bin/playwright ]] || fail "The packages of the pages are missing. Run: (cd frontend && npm ci)"
   # CHROMIUM_PATH: another Chromium than the one that Playwright downloads.
-  node -e 'const { chromium } = require("@playwright/test");
-    process.exit(require("fs").existsSync(process.env.CHROMIUM_PATH || chromium.executablePath()) ? 0 : 1)' ||
+  (cd "$ROOT/frontend" && node -e 'const { chromium } = require("@playwright/test");
+    process.exit(require("fs").existsSync(process.env.CHROMIUM_PATH || chromium.executablePath()) ? 0 : 1)') ||
     fail "Chromium is missing. Run: (cd frontend && npx playwright install --with-deps chromium)"
+}
+
+# UI_EMAIL_<ORGANISATION> names another admin than the first one. A password comes from
+# UI_PASSWORD_<ORGANISATION> or is asked for. The tests get it in their environment, never on a
+# command line.
+ask_for_passwords() {
+  local org email password
   for org in "${ORGS[@]}"; do
     email="UI_EMAIL_${org^^}" password="UI_PASSWORD_${org^^}"
     export "$email=${!email:-admin@$(org_domain "$org")}"
@@ -438,9 +490,25 @@ test_ui() {
     fi
     export "${password?}"
   done
-  # With these set, Playwright would log what is typed.
-  unset DEBUG PWDEBUG
-  node_modules/.bin/playwright test
+}
+
+# Runs all tests and links them to the requirements: test/evidence.py, which says what stays behind
+# and asks before it starts.
+evidence() {
+  local folder
+  command -v uv >/dev/null || fail "uv is missing. See README.md."
+  # With any option it runs no test.
+  if (($# == 0)); then
+    check_docker
+    check_fabric
+    check_browser_tests
+    for folder in chaincode gateway frontend e2e; do
+      [[ -d $ROOT/$folder/node_modules ]] || fail "Packages are missing. Run: (cd $folder && npm ci)"
+    done
+    ask_for_passwords
+  fi
+  cd "$ROOT/backend"
+  PYTHONPATH="$ROOT/backend" uv run --locked python "$ROOT/test/evidence.py" "$@"
 }
 
 down() {
@@ -463,9 +531,17 @@ clean() {
 }
 
 usage() {
-  echo "usage: app.sh up [--no-build] [--phone ADDRESS]|seed|reconcile|test|test-ml|test-ui|train|down|clean" >&2
+  echo "usage: app.sh up [--no-build] [--phone ADDRESS]|seed|reconcile|test|test-ml|test-ui|train|evaluate|measure|evidence|down|clean" >&2
   echo "  --phone ADDRESS  also opens the check of a pack to phones on the same network. ADDRESS is this" >&2
   echo "                   computer's own there, such as 192.168.1.20. A plain \"up\" closes it again." >&2
+  echo "  evaluate tune|test|tables [--check]  measures the detection on simulated packs. See README.md," >&2
+  echo "                   \"The evaluation\"." >&2
+  echo "  measure [--short] [--name NAME]  measures how fast the running system answers. It adds packs that" >&2
+  echo "                   stay on the ledger for ever, and asks first. \"measure --tables [--check]\" makes" >&2
+  echo "                   the tables. See README.md, \"Times of the running system\"." >&2
+  echo "  evidence         runs all tests and writes which of them show which requirement. It adds data that" >&2
+  echo "                   stays on the ledger for ever, and asks first. \"evidence --tables [--check]\" makes" >&2
+  echo "                   the tables. See README.md, \"Requirements and their tests\"." >&2
   exit 2
 }
 
@@ -475,6 +551,18 @@ case "${1-}" in
     up "$@"
     ;;
   seed | reconcile | train | down | clean) "$1" ;;
+  evaluate)
+    shift
+    evaluate "$@"
+    ;;
+  measure)
+    shift
+    measure "$@"
+    ;;
+  evidence)
+    shift
+    evidence "$@"
+    ;;
   test) run_tests ;;
   test-ml) test_ml ;;
   test-ui)

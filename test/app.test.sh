@@ -30,6 +30,9 @@ absent() {
   [[ $status == 1 ]]
 }
 
+# readable FILE : its pieces of at least 12 characters that a person can read, one on each line.
+readable() { LC_ALL=C grep -aoE '[ -~]{12,}' "$1"; }
+
 # service NAME : the ID of that container of the application, running or not.
 service() {
   docker ps -aq --filter label=com.docker.compose.project=medishield-app \
@@ -313,6 +316,59 @@ docker inspect "${containers[@]}" >"$tmp/inspect"
 absent -qF -f "$tmp/file-secrets" "$tmp/inspect" ||
   fail "docker inspect shows a database password, the pepper or a private key"
 echo "ok: docker inspect shows no database password, no pepper and no private key"
+
+# All secrets of the installation: also the passwords of the certificate authorities and the enrolment
+# secrets (network/.env), the key for phones, and the keys of peers, orderer, administrators and
+# gateways. Of a key each line is searched for. Written to files that only this user can read.
+# Stops if a kind is missing, because the search would pass without it.
+list_secrets() {
+  local org place file wanted=(token label web)
+  grep -rlE -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' secrets network/organizations >"$tmp/key-files" ||
+    fail "found no private key"
+  {
+    cat "$tmp/file-secrets"
+    xargs -d '\n' grep -hv '^-----' <"$tmp/key-files"
+    sed -n 's/^[A-Z_]*=//p' network/.env
+  } >"$tmp/all-secrets"
+  absent -qE '^.{0,15}$' "$tmp/all-secrets" || fail "a line among the secrets is so short that it proves nothing"
+  [[ $(sed -n 's/^[A-Z_]*=//p' network/.env | wc -l) == 19 ]] || fail "network/.env does not hold its 19 secrets"
+  for file in secrets/db-password secrets/db-app-password secrets/pepper; do
+    grep -qxF -f "$file" "$tmp/all-secrets" || fail "the list of secrets lacks $file"
+  done
+  # There only after "up --phone".
+  [[ ! -e secrets/phone-private.pem ]] || wanted+=(phone)
+  for file in "${wanted[@]}"; do
+    grep -qxF "secrets/$file-private.pem" "$tmp/key-files" || fail "the list of secrets lacks secrets/$file-private.pem"
+  done
+  for org in "${ORGS[@]}" orderer; do
+    if [[ $org == orderer ]]; then
+      wanted=(orderer/msp/keystore/ orderer/tls/ users/Admin/msp/keystore/ ca-admin/msp/keystore/)
+    else
+      wanted=(peer/msp/keystore/ peer/tls/ users/Admin/msp/keystore/ users/gateway/msp/keystore/ ca-admin/msp/keystore/)
+    fi
+    for place in "${wanted[@]}"; do
+      grep -qF "network/organizations/$(org_domain "$org")/$place" "$tmp/key-files" ||
+        fail "the list of secrets lacks a key of $org in $place"
+    done
+  done
+}
+list_secrets
+# holds_no_secret FILE : none is in it. A copy with one more line, the last of the secrets, shows that
+# the search would find it.
+holds_no_secret() {
+  LC_ALL=C absent -qaF -f "$tmp/all-secrets" "$1" || return 1
+  { cat "$1" && echo && tail -n 1 "$tmp/all-secrets"; } >"$tmp/planted"
+  LC_ALL=C grep -qaF -f "$tmp/all-secrets" "$tmp/planted" || fail "the search for secrets proves nothing"
+  rm "$tmp/planted"
+}
+
+# Every change of every commit that this copy of the project has, merges and files that Git calls
+# binary included.
+git log --all --patch -m --text >"$tmp/history" || fail "could not read the commits: this needs a copy made with Git"
+grep -qF 'compose.yaml' "$tmp/history" || fail "the commits read do not even hold compose.yaml"
+holds_no_secret "$tmp/history" || fail "a secret of this installation is in a commit"
+rm "$tmp/history"
+echo "ok: no commit holds a password of the database or a certificate authority, an enrolment secret, the pepper or a private key of this installation"
 
 # Looks through every file the gateway's user can read, and the environment, for PEM private
 # keys, and prints a SHA-256 of each one's contents and where it is. The same for the pepper, whose
@@ -1924,7 +1980,7 @@ exec {hold_in}>&- {hold_out}<&-
 sleep 1
 answer 400 no-store "$WEB/api/v1/verify/scan" -X POST
 phone_answer 400 no-store /api/v1/verify/scan -X POST
-echo "ok: both servers allow 5 checks a second and 20 at once for an address, answer 429 above that, and let the staff work"
+echo "ok: both servers stop some of 40 checks sent one after another, and one more while 20 are open, with 429, and let the staff work"
 
 # With no API, neither server writes the address of a buyer down. Two containers of their own, on a
 # network where nothing is called "api"; the log line of another path shows that the search works.
@@ -2059,14 +2115,34 @@ for i in 1 2 3 4 5 6; do
 done
 echo "ok: X-Forwarded-For does not get around the limit on failed logins"
 
+# For the database and the ledger, also the passwords of this run's users.
+printf '%s\n' "$mfr_password" "$pha_password" "$reg_password" "$dst_password" "$wrong_password" >>"$tmp/all-secrets"
 # Everything in the database, as text. Written to a file that only this user can read.
 docker exec "$db" pg_dump -U medishield medishield >"$tmp/dump" || fail "could not read the database"
 grep -qF "A-$run" "$tmp/dump" || fail "the copy of the database does not even hold this run's batch"
 absent -qiF -f <(sed -n 's/^code //p' "$tmp/session-secrets") "$tmp/dump" || fail "a scratch code is in the database"
 absent -qiF -f <(sed -n 's/^\(wrong-code\|device\) //p' "$tmp/session-secrets") "$tmp/dump" ||
   fail "a wrong code or a device secret is in the database"
-absent -qF -f "$tmp/file-secrets" "$tmp/dump" || fail "a key, a password or the pepper is in the database"
+holds_no_secret "$tmp/dump" || fail "a key, a password or the pepper is in the database"
 echo "ok: the database holds no scratch code, no device secret, no pepper, no password in plain text and no key"
+
+# The blocks as the regulator's peer keeps them. What a transaction says is in them as plain text.
+docker exec "peer0.$(org_domain regulator)" sh -c \
+  "cat /var/hyperledger/production/ledgersData/chains/chains/$CHANNEL/blockfile_*" >"$tmp/blocks" ||
+  fail "could not read the blocks of the ledger"
+grep -qaF "${a[0]}" "$tmp/blocks" || fail "the blocks read do not even hold a pack of this run"
+absent -qaiF -f <(sed -n 's/^\(code\|wrong-code\|device\|device-hash\) //p' "$tmp/session-secrets") "$tmp/blocks" ||
+  fail "a scratch code, or a device's secret or hash, is on the ledger"
+holds_no_secret "$tmp/blocks" || fail "a secret of this installation is on the ledger"
+# Reasons and notes that this run typed in, and any email address.
+absent -qaF -e "test request" -e "test rejection" -e "test: " -e "case notes" "$tmp/blocks" ||
+  fail "a reason or a note is on the ledger as plain text"
+# Addresses only in readable text: signatures and hashes are random bytes, which can look like a short one.
+readable "$tmp/blocks" >"$tmp/text"
+grep -qF "${a[0]}" "$tmp/text" || fail "the readable text of the blocks does not even hold a pack of this run"
+LC_ALL=C absent -qE '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[a-z]{2,})+' "$tmp/text" || fail "an email address is on the ledger"
+rm "$tmp/blocks" "$tmp/text"
+echo "ok: the blocks of the ledger hold no password, enrolment secret, pepper or private key of the installation, no email address, and no scratch code, device or typed reason of this run"
 
 # Last, so that the logs hold everything done above. Every container of both projects.
 {

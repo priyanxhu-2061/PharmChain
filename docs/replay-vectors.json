@@ -1,0 +1,3357 @@
+{
+ "description": "Simulated packs, their checks in order, and the open alerts and the score after each check. Made by ml/vectors.py. The packs are chosen so that every attack, every rule and some rare moments occur, so nothing can be counted from them. Times are in UTC. raised_at and last_seen_at are numbers of checks, from 1. times: how often the evidence was new. value: the count in the evidence.",
+ "seed": 1000,
+ "model": "a95576324ff9",
+ "packs": [
+  {
+   "number": 3,
+   "attack": "COPY_CHECKED_FIRST",
+   "sale_at": "2026-02-11T05:25:06.117316+00:00",
+   "used_at": "2026-02-16T05:23:49.305184+00:00",
+   "used_by": "copy 1",
+   "checks": [
+    {
+     "at": "2026-02-16T05:23:42.317149+00:00",
+     "device": "copy 1",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.478633796,
+     "open": {}
+    },
+    {
+     "at": "2026-02-16T05:23:49.305184+00:00",
+     "device": "copy 1",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "PASSED",
+     "score": 0.360374934,
+     "open": {}
+    },
+    {
+     "at": "2026-02-23T02:33:21.156316+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.518777849,
+     "open": {
+      "R6": {
+       "severity": "LOW",
+       "value": 1,
+       "raised_at": 3,
+       "last_seen_at": 3,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-02-23T02:34:48.461128+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.467089629,
+     "open": {
+      "R6": {
+       "severity": "LOW",
+       "value": 2,
+       "raised_at": 3,
+       "last_seen_at": 4,
+       "times": 2
+      }
+     }
+    },
+    {
+     "at": "2026-02-23T02:38:42.475404+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.472353782,
+     "open": {
+      "R6": {
+       "severity": "LOW",
+       "value": 3,
+       "raised_at": 3,
+       "last_seen_at": 5,
+       "times": 3
+      }
+     }
+    },
+    {
+     "at": "2026-02-23T02:41:26.904359+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.487527432,
+     "open": {
+      "R6": {
+       "severity": "LOW",
+       "value": 4,
+       "raised_at": 3,
+       "last_seen_at": 6,
+       "times": 4
+      }
+     }
+    },
+    {
+     "at": "2026-02-23T02:42:25.203562+00:00",
+     "device": "buyer",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.533123733,
+     "open": {
+      "R6": {
+       "severity": "LOW",
+       "value": 4,
+       "raised_at": 3,
+       "last_seen_at": 6,
+       "times": 4
+      }
+     }
+    },
+    {
+     "at": "2026-02-23T02:43:52.815044+00:00",
+     "device": "buyer",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "ALREADY_USED",
+     "score": 0.541425112,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 1,
+       "raised_at": 8,
+       "last_seen_at": 8,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 4,
+       "raised_at": 3,
+       "last_seen_at": 6,
+       "times": 4
+      }
+     }
+    },
+    {
+     "at": "2026-03-03T10:36:46.598209+00:00",
+     "device": "copy 17",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.536437564,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 1,
+       "raised_at": 8,
+       "last_seen_at": 8,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 5,
+       "raised_at": 3,
+       "last_seen_at": 9,
+       "times": 5
+      }
+     }
+    },
+    {
+     "at": "2026-03-03T10:37:28.470377+00:00",
+     "device": "copy 17",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "ALREADY_USED",
+     "score": 0.544469364,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 2,
+       "raised_at": 8,
+       "last_seen_at": 10,
+       "times": 2
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 5,
+       "raised_at": 3,
+       "last_seen_at": 9,
+       "times": 5
+      }
+     }
+    },
+    {
+     "at": "2026-03-05T12:55:28.567359+00:00",
+     "device": "copy 11",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.547237814,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 2,
+       "raised_at": 8,
+       "last_seen_at": 10,
+       "times": 2
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 4,
+       "raised_at": 11,
+       "last_seen_at": 11,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 6,
+       "raised_at": 3,
+       "last_seen_at": 11,
+       "times": 6
+      }
+     }
+    },
+    {
+     "at": "2026-03-11T18:45:37.536102+00:00",
+     "device": "copy 7",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.553271491,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 2,
+       "raised_at": 8,
+       "last_seen_at": 10,
+       "times": 2
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 5,
+       "raised_at": 11,
+       "last_seen_at": 12,
+       "times": 2
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 7,
+       "raised_at": 3,
+       "last_seen_at": 12,
+       "times": 7
+      }
+     }
+    },
+    {
+     "at": "2026-03-11T18:47:36.525013+00:00",
+     "device": "copy 7",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "ALREADY_USED",
+     "score": 0.555783973,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 3,
+       "raised_at": 8,
+       "last_seen_at": 13,
+       "times": 3
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 5,
+       "raised_at": 11,
+       "last_seen_at": 12,
+       "times": 2
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 7,
+       "raised_at": 3,
+       "last_seen_at": 12,
+       "times": 7
+      }
+     }
+    },
+    {
+     "at": "2026-03-20T20:49:15.202457+00:00",
+     "device": "copy 5",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.55736422,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 3,
+       "raised_at": 8,
+       "last_seen_at": 13,
+       "times": 3
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 6,
+       "raised_at": 11,
+       "last_seen_at": 14,
+       "times": 3
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 8,
+       "raised_at": 3,
+       "last_seen_at": 14,
+       "times": 8
+      }
+     }
+    },
+    {
+     "at": "2026-03-20T20:53:36.671276+00:00",
+     "device": "copy 5",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "ALREADY_USED",
+     "score": 0.554595622,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 4,
+       "raised_at": 8,
+       "last_seen_at": 15,
+       "times": 4
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 6,
+       "raised_at": 11,
+       "last_seen_at": 14,
+       "times": 3
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 8,
+       "raised_at": 3,
+       "last_seen_at": 14,
+       "times": 8
+      }
+     }
+    },
+    {
+     "at": "2026-05-04T03:56:13.937989+00:00",
+     "device": "copy 9",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.552023789,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 4,
+       "raised_at": 8,
+       "last_seen_at": 15,
+       "times": 4
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 7,
+       "raised_at": 11,
+       "last_seen_at": 16,
+       "times": 4
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 9,
+       "raised_at": 3,
+       "last_seen_at": 16,
+       "times": 9
+      }
+     }
+    },
+    {
+     "at": "2026-05-04T03:59:23.473927+00:00",
+     "device": "copy 9",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "ALREADY_USED",
+     "score": 0.551595256,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 5,
+       "raised_at": 8,
+       "last_seen_at": 17,
+       "times": 5
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 7,
+       "raised_at": 11,
+       "last_seen_at": 16,
+       "times": 4
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 9,
+       "raised_at": 3,
+       "last_seen_at": 16,
+       "times": 9
+      }
+     }
+    },
+    {
+     "at": "2026-06-14T07:08:17.387869+00:00",
+     "device": "copy 4",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.564797307,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 5,
+       "raised_at": 8,
+       "last_seen_at": 17,
+       "times": 5
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 8,
+       "raised_at": 11,
+       "last_seen_at": 18,
+       "times": 5
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 10,
+       "raised_at": 3,
+       "last_seen_at": 18,
+       "times": 10
+      }
+     }
+    },
+    {
+     "at": "2026-06-14T07:10:08.505403+00:00",
+     "device": "copy 4",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "ALREADY_USED",
+     "score": 0.566293902,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 6,
+       "raised_at": 8,
+       "last_seen_at": 19,
+       "times": 6
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 8,
+       "raised_at": 11,
+       "last_seen_at": 18,
+       "times": 5
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 10,
+       "raised_at": 3,
+       "last_seen_at": 18,
+       "times": 10
+      }
+     }
+    }
+   ]
+  },
+  {
+   "number": 4,
+   "attack": null,
+   "sale_at": "2026-03-29T11:19:14.583932+00:00",
+   "used_at": "2026-04-03T19:50:39.863556+00:00",
+   "used_by": "buyer",
+   "checks": [
+    {
+     "at": "2026-04-03T19:40:27.075155+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.484687553,
+     "open": {}
+    },
+    {
+     "at": "2026-04-03T19:45:09.303477+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.368160237,
+     "open": {}
+    },
+    {
+     "at": "2026-04-03T19:47:34.914242+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.347706891,
+     "open": {}
+    },
+    {
+     "at": "2026-04-03T19:50:39.863556+00:00",
+     "device": "buyer",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "PASSED",
+     "score": 0.357478893,
+     "open": {}
+    }
+   ]
+  },
+  {
+   "number": 5,
+   "attack": null,
+   "sale_at": "2026-03-10T20:27:33.339092+00:00",
+   "used_at": "2026-03-12T01:06:22.577442+00:00",
+   "used_by": "buyer",
+   "checks": [
+    {
+     "at": "2026-03-12T00:57:35.558892+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.528073322,
+     "open": {}
+    },
+    {
+     "at": "2026-03-12T01:01:52.506780+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.372374241,
+     "open": {}
+    },
+    {
+     "at": "2026-03-12T01:05:39.029200+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.374442697,
+     "open": {}
+    },
+    {
+     "at": "2026-03-12T01:06:22.577442+00:00",
+     "device": "buyer",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "PASSED",
+     "score": 0.372524019,
+     "open": {}
+    }
+   ]
+  },
+  {
+   "number": 7,
+   "attack": null,
+   "sale_at": "2026-03-28T23:21:31.491859+00:00",
+   "used_at": "2026-04-01T14:03:56.208528+00:00",
+   "used_by": "buyer",
+   "checks": [
+    {
+     "at": "2026-04-01T14:01:53.087004+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.478881682,
+     "open": {}
+    },
+    {
+     "at": "2026-04-01T14:03:56.208528+00:00",
+     "device": "buyer",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "PASSED",
+     "score": 0.34451344,
+     "open": {}
+    }
+   ]
+  },
+  {
+   "number": 9,
+   "attack": null,
+   "sale_at": "2026-01-06T08:51:56.577617+00:00",
+   "used_at": "2026-05-21T18:07:29.401016+00:00",
+   "used_by": "buyer",
+   "checks": [
+    {
+     "at": "2026-05-21T18:06:01.016612+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.594351283,
+     "open": {}
+    },
+    {
+     "at": "2026-05-21T18:07:29.401016+00:00",
+     "device": "buyer",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "PASSED",
+     "score": 0.384384016,
+     "open": {}
+    },
+    {
+     "at": "2026-05-22T05:58:58.087200+00:00",
+     "device": "family of buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.491819446,
+     "open": {
+      "R6": {
+       "severity": "LOW",
+       "value": 1,
+       "raised_at": 3,
+       "last_seen_at": 3,
+       "times": 1
+      }
+     }
+    }
+   ]
+  },
+  {
+   "number": 19,
+   "attack": null,
+   "sale_at": "2026-02-28T00:22:25.889822+00:00",
+   "used_at": null,
+   "used_by": null,
+   "checks": [
+    {
+     "at": "2026-03-03T08:32:38.760181+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.480713056,
+     "open": {}
+    },
+    {
+     "at": "2026-03-03T08:34:02.885141+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.345268838,
+     "open": {}
+    }
+   ]
+  },
+  {
+   "number": 26,
+   "attack": null,
+   "sale_at": null,
+   "used_at": null,
+   "used_by": null,
+   "checks": [
+    {
+     "at": "2026-01-23T02:37:04.916115+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.530264088,
+     "open": {}
+    },
+    {
+     "at": "2026-02-12T12:48:44.260111+00:00",
+     "device": "buyer, new device",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.643908139,
+     "open": {
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 2,
+       "last_seen_at": 2,
+       "times": 1
+      }
+     }
+    }
+   ]
+  },
+  {
+   "number": 27,
+   "attack": null,
+   "sale_at": "2026-02-18T04:12:29.170798+00:00",
+   "used_at": "2026-05-05T15:44:02.293909+00:00",
+   "used_by": "buyer",
+   "checks": [
+    {
+     "at": "2026-05-05T15:34:16.743236+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.566077646,
+     "open": {}
+    },
+    {
+     "at": "2026-05-05T15:38:48.570858+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.393664099,
+     "open": {}
+    },
+    {
+     "at": "2026-05-05T15:40:28.224815+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.373629431,
+     "open": {}
+    },
+    {
+     "at": "2026-05-05T15:44:02.293909+00:00",
+     "device": "buyer",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "PASSED",
+     "score": 0.378591335,
+     "open": {}
+    },
+    {
+     "at": "2026-05-05T23:43:36.244612+00:00",
+     "device": "family of buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.434780594,
+     "open": {
+      "R6": {
+       "severity": "LOW",
+       "value": 1,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    }
+   ]
+  },
+  {
+   "number": 28,
+   "attack": null,
+   "sale_at": "2026-03-07T19:48:04.473261+00:00",
+   "used_at": null,
+   "used_by": null,
+   "checks": [
+    {
+     "at": "2026-06-12T06:47:24.064831+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.576864313,
+     "open": {}
+    },
+    {
+     "at": "2026-07-03T04:28:41.138862+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.593447842,
+     "open": {}
+    },
+    {
+     "at": "2026-07-03T04:30:41.619412+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.51139076,
+     "open": {}
+    }
+   ]
+  },
+  {
+   "number": 32,
+   "attack": "CODE_COPIED_AFTER_USE",
+   "sale_at": "2026-01-04T23:31:52.954766+00:00",
+   "used_at": "2026-01-05T15:43:26.158673+00:00",
+   "used_by": "buyer",
+   "checks": [
+    {
+     "at": "2026-01-05T15:41:07.919972+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.55275597,
+     "open": {}
+    },
+    {
+     "at": "2026-01-05T15:43:26.158673+00:00",
+     "device": "buyer",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "PASSED",
+     "score": 0.368689269,
+     "open": {}
+    },
+    {
+     "at": "2026-01-16T03:55:37.941330+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.477555461,
+     "open": {}
+    },
+    {
+     "at": "2026-01-16T03:59:25.806142+00:00",
+     "device": "buyer",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "ALREADY_CHECKED",
+     "score": 0.356169144,
+     "open": {}
+    },
+    {
+     "at": "2026-03-24T00:10:33.169928+00:00",
+     "device": "copy 2",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.532290164,
+     "open": {
+      "R6": {
+       "severity": "LOW",
+       "value": 1,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-03-24T00:14:18.268710+00:00",
+     "device": "copy 2",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "ALREADY_USED",
+     "score": 0.453640218,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 1,
+       "raised_at": 6,
+       "last_seen_at": 6,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 1,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-04-20T04:09:24.178446+00:00",
+     "device": "copy 2, new device",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.589090788,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 1,
+       "raised_at": 6,
+       "last_seen_at": 6,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 2,
+       "raised_at": 5,
+       "last_seen_at": 7,
+       "times": 2
+      }
+     }
+    },
+    {
+     "at": "2026-04-20T04:09:32.546804+00:00",
+     "device": "copy 2, new device",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.497081937,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 1,
+       "raised_at": 6,
+       "last_seen_at": 6,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 3,
+       "raised_at": 5,
+       "last_seen_at": 8,
+       "times": 3
+      }
+     }
+    },
+    {
+     "at": "2026-04-20T04:14:07.685884+00:00",
+     "device": "copy 2, new device",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "ALREADY_USED",
+     "score": 0.500414712,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 2,
+       "raised_at": 6,
+       "last_seen_at": 9,
+       "times": 2
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 3,
+       "raised_at": 5,
+       "last_seen_at": 8,
+       "times": 3
+      }
+     }
+    }
+   ]
+  },
+  {
+   "number": 35,
+   "attack": null,
+   "sale_at": "2026-01-03T07:16:32.206192+00:00",
+   "used_at": "2026-03-02T16:35:08.394914+00:00",
+   "used_by": "buyer",
+   "checks": [
+    {
+     "at": "2026-03-02T16:35:04.460814+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.56334171,
+     "open": {}
+    },
+    {
+     "at": "2026-03-02T16:35:08.394914+00:00",
+     "device": "buyer",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "PASSED",
+     "score": 0.382922507,
+     "open": {}
+    }
+   ]
+  },
+  {
+   "number": 37,
+   "attack": null,
+   "sale_at": "2026-01-24T11:37:03.895100+00:00",
+   "used_at": "2026-01-26T22:32:30.070696+00:00",
+   "used_by": "buyer",
+   "checks": [
+    {
+     "at": "2026-01-26T22:29:36.273193+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.497736753,
+     "open": {}
+    },
+    {
+     "at": "2026-01-26T22:32:30.070696+00:00",
+     "device": "buyer",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "PASSED",
+     "score": 0.349809543,
+     "open": {}
+    },
+    {
+     "at": "2026-01-26T22:35:36.415532+00:00",
+     "device": "family of buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.449427333,
+     "open": {
+      "R6": {
+       "severity": "LOW",
+       "value": 1,
+       "raised_at": 3,
+       "last_seen_at": 3,
+       "times": 1
+      }
+     }
+    }
+   ]
+  },
+  {
+   "number": 40,
+   "attack": "LABEL_ONLY",
+   "sale_at": "2026-01-01T21:57:03.688253+00:00",
+   "used_at": null,
+   "used_by": null,
+   "checks": [
+    {
+     "at": "2026-01-26T04:54:03.384365+00:00",
+     "device": "copy 4",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.540157223,
+     "open": {}
+    },
+    {
+     "at": "2026-01-26T04:55:55.376215+00:00",
+     "device": "copy 4",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.352369941,
+     "open": {}
+    },
+    {
+     "at": "2026-01-26T04:57:25.159664+00:00",
+     "device": "copy 4",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.416347003,
+     "open": {}
+    },
+    {
+     "at": "2026-01-26T05:01:50.500054+00:00",
+     "device": "copy 4",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.458264777,
+     "open": {}
+    },
+    {
+     "at": "2026-02-06T02:11:45.695721+00:00",
+     "device": "copy 1",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.471862798,
+     "open": {}
+    },
+    {
+     "at": "2026-02-06T02:12:39.278116+00:00",
+     "device": "copy 1",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.483538819,
+     "open": {}
+    },
+    {
+     "at": "2026-02-06T23:51:19.499752+00:00",
+     "device": "copy 8",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.496722088,
+     "open": {}
+    },
+    {
+     "at": "2026-02-06T23:55:35.251582+00:00",
+     "device": "copy 8",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.508033857,
+     "open": {}
+    },
+    {
+     "at": "2026-02-06T23:58:50.243648+00:00",
+     "device": "copy 8",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.520798985,
+     "open": {}
+    },
+    {
+     "at": "2026-02-21T19:41:48.950817+00:00",
+     "device": "copy 11",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.530933465,
+     "open": {
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 4,
+       "raised_at": 10,
+       "last_seen_at": 10,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-02-21T19:42:14.741174+00:00",
+     "device": "copy 11",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.528779706,
+     "open": {
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 4,
+       "raised_at": 10,
+       "last_seen_at": 10,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-02-21T19:46:54.183419+00:00",
+     "device": "copy 11",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.53328776,
+     "open": {
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 4,
+       "raised_at": 10,
+       "last_seen_at": 10,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-02-21T19:50:08.300925+00:00",
+     "device": "copy 11",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.533933963,
+     "open": {
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 4,
+       "raised_at": 10,
+       "last_seen_at": 10,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-02-28T06:46:37.163673+00:00",
+     "device": "copy 10",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.535027534,
+     "open": {
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 5,
+       "raised_at": 10,
+       "last_seen_at": 14,
+       "times": 2
+      }
+     }
+    },
+    {
+     "at": "2026-02-28T06:48:49.275585+00:00",
+     "device": "copy 10",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.55200538,
+     "open": {
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 5,
+       "raised_at": 10,
+       "last_seen_at": 14,
+       "times": 2
+      }
+     }
+    },
+    {
+     "at": "2026-02-28T06:51:08.646266+00:00",
+     "device": "copy 10",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.555371026,
+     "open": {
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 5,
+       "raised_at": 10,
+       "last_seen_at": 14,
+       "times": 2
+      }
+     }
+    },
+    {
+     "at": "2026-02-28T06:55:00.755974+00:00",
+     "device": "copy 10",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.556093685,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 3,
+       "raised_at": 17,
+       "last_seen_at": 17,
+       "times": 1
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 5,
+       "raised_at": 10,
+       "last_seen_at": 14,
+       "times": 2
+      }
+     }
+    },
+    {
+     "at": "2026-03-20T14:16:27.699615+00:00",
+     "device": "copy 11",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.557197312,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 3,
+       "raised_at": 17,
+       "last_seen_at": 17,
+       "times": 1
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 5,
+       "raised_at": 10,
+       "last_seen_at": 14,
+       "times": 2
+      }
+     }
+    },
+    {
+     "at": "2026-03-20T14:20:06.009349+00:00",
+     "device": "copy 11",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.557574432,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 3,
+       "raised_at": 17,
+       "last_seen_at": 17,
+       "times": 1
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 5,
+       "raised_at": 10,
+       "last_seen_at": 14,
+       "times": 2
+      }
+     }
+    },
+    {
+     "at": "2026-03-20T14:24:31.059165+00:00",
+     "device": "copy 11",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.564517169,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 3,
+       "raised_at": 17,
+       "last_seen_at": 17,
+       "times": 1
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 5,
+       "raised_at": 10,
+       "last_seen_at": 14,
+       "times": 2
+      }
+     }
+    },
+    {
+     "at": "2026-03-20T14:27:29.649927+00:00",
+     "device": "copy 11",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.567974252,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 3,
+       "raised_at": 17,
+       "last_seen_at": 17,
+       "times": 1
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 5,
+       "raised_at": 10,
+       "last_seen_at": 14,
+       "times": 2
+      }
+     }
+    },
+    {
+     "at": "2026-03-20T14:28:17.720242+00:00",
+     "device": "copy 11",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.57752723,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 3,
+       "raised_at": 17,
+       "last_seen_at": 17,
+       "times": 1
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 5,
+       "raised_at": 10,
+       "last_seen_at": 14,
+       "times": 2
+      }
+     }
+    }
+   ]
+  },
+  {
+   "number": 41,
+   "attack": "COPY_CHECKED_FIRST",
+   "sale_at": "2026-01-02T08:20:09.859009+00:00",
+   "used_at": "2026-01-04T18:27:35.709679+00:00",
+   "used_by": "copy 1",
+   "checks": [
+    {
+     "at": "2026-01-04T18:17:59.703399+00:00",
+     "device": "copy 1",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.499358517,
+     "open": {}
+    },
+    {
+     "at": "2026-01-04T18:22:16.458796+00:00",
+     "device": "copy 1",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.36689592,
+     "open": {}
+    },
+    {
+     "at": "2026-01-04T18:25:12.533018+00:00",
+     "device": "copy 1",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.355868494,
+     "open": {}
+    },
+    {
+     "at": "2026-01-04T18:27:35.709679+00:00",
+     "device": "copy 1",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "PASSED",
+     "score": 0.36338734,
+     "open": {}
+    },
+    {
+     "at": "2026-01-09T14:27:26.108411+00:00",
+     "device": "copy 1",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.368731326,
+     "open": {}
+    },
+    {
+     "at": "2026-01-09T14:31:51.930370+00:00",
+     "device": "copy 1",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "ALREADY_CHECKED",
+     "score": 0.388348143,
+     "open": {}
+    },
+    {
+     "at": "2026-02-04T09:33:40.791619+00:00",
+     "device": "copy 10",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.45084208,
+     "open": {
+      "R6": {
+       "severity": "LOW",
+       "value": 1,
+       "raised_at": 7,
+       "last_seen_at": 7,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-02-04T09:37:08.126213+00:00",
+     "device": "copy 10",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "ALREADY_USED",
+     "score": 0.457214802,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 1,
+       "raised_at": 8,
+       "last_seen_at": 8,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 1,
+       "raised_at": 7,
+       "last_seen_at": 7,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-02-23T12:50:28.642336+00:00",
+     "device": "copy 12",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.512812675,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 1,
+       "raised_at": 8,
+       "last_seen_at": 8,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 2,
+       "raised_at": 7,
+       "last_seen_at": 9,
+       "times": 2
+      }
+     }
+    },
+    {
+     "at": "2026-02-25T06:50:04.365043+00:00",
+     "device": "copy 14",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.531349221,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 1,
+       "raised_at": 8,
+       "last_seen_at": 8,
+       "times": 1
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 4,
+       "raised_at": 10,
+       "last_seen_at": 10,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 3,
+       "raised_at": 7,
+       "last_seen_at": 10,
+       "times": 3
+      }
+     }
+    },
+    {
+     "at": "2026-02-25T06:51:58.889003+00:00",
+     "device": "copy 14",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "ALREADY_USED",
+     "score": 0.52451282,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 2,
+       "raised_at": 8,
+       "last_seen_at": 11,
+       "times": 2
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 4,
+       "raised_at": 10,
+       "last_seen_at": 10,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 3,
+       "raised_at": 7,
+       "last_seen_at": 10,
+       "times": 3
+      }
+     }
+    },
+    {
+     "at": "2026-03-05T19:33:50.966614+00:00",
+     "device": "copy 6",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.536665541,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 2,
+       "raised_at": 8,
+       "last_seen_at": 11,
+       "times": 2
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 5,
+       "raised_at": 10,
+       "last_seen_at": 12,
+       "times": 2
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 4,
+       "raised_at": 7,
+       "last_seen_at": 12,
+       "times": 4
+      }
+     }
+    },
+    {
+     "at": "2026-03-05T19:38:13.719630+00:00",
+     "device": "copy 6",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.531830514,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 2,
+       "raised_at": 8,
+       "last_seen_at": 11,
+       "times": 2
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 5,
+       "raised_at": 10,
+       "last_seen_at": 12,
+       "times": 2
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 5,
+       "raised_at": 7,
+       "last_seen_at": 13,
+       "times": 5
+      }
+     }
+    },
+    {
+     "at": "2026-03-05T19:42:45.539714+00:00",
+     "device": "copy 6",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "ALREADY_USED",
+     "score": 0.533304039,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 3,
+       "raised_at": 8,
+       "last_seen_at": 14,
+       "times": 3
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 5,
+       "raised_at": 10,
+       "last_seen_at": 12,
+       "times": 2
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 5,
+       "raised_at": 7,
+       "last_seen_at": 13,
+       "times": 5
+      }
+     }
+    },
+    {
+     "at": "2026-03-06T17:37:17.550105+00:00",
+     "device": "copy 12",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.53959733,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 3,
+       "raised_at": 8,
+       "last_seen_at": 14,
+       "times": 3
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 5,
+       "raised_at": 10,
+       "last_seen_at": 12,
+       "times": 2
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 6,
+       "raised_at": 7,
+       "last_seen_at": 15,
+       "times": 6
+      }
+     }
+    },
+    {
+     "at": "2026-04-04T12:46:08.215831+00:00",
+     "device": "copy 2",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.563160288,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 3,
+       "raised_at": 8,
+       "last_seen_at": 14,
+       "times": 3
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 6,
+       "raised_at": 10,
+       "last_seen_at": 16,
+       "times": 3
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 7,
+       "raised_at": 7,
+       "last_seen_at": 16,
+       "times": 7
+      }
+     }
+    },
+    {
+     "at": "2026-04-04T12:48:17.941262+00:00",
+     "device": "copy 2",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "ALREADY_USED",
+     "score": 0.566679499,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 4,
+       "raised_at": 8,
+       "last_seen_at": 17,
+       "times": 4
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 6,
+       "raised_at": 10,
+       "last_seen_at": 16,
+       "times": 3
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 7,
+       "raised_at": 7,
+       "last_seen_at": 16,
+       "times": 7
+      }
+     }
+    },
+    {
+     "at": "2026-06-12T16:48:53.751793+00:00",
+     "device": "copy 8",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.580072013,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 4,
+       "raised_at": 8,
+       "last_seen_at": 17,
+       "times": 4
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 7,
+       "raised_at": 10,
+       "last_seen_at": 18,
+       "times": 4
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 8,
+       "raised_at": 7,
+       "last_seen_at": 18,
+       "times": 8
+      }
+     }
+    },
+    {
+     "at": "2026-06-12T16:53:10.729497+00:00",
+     "device": "copy 8",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "ALREADY_USED",
+     "score": 0.580799186,
+     "open": {
+      "R1": {
+       "severity": "HIGH",
+       "value": 5,
+       "raised_at": 8,
+       "last_seen_at": 19,
+       "times": 5
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 7,
+       "raised_at": 10,
+       "last_seen_at": 18,
+       "times": 4
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 8,
+       "raised_at": 7,
+       "last_seen_at": 18,
+       "times": 8
+      }
+     }
+    }
+   ]
+  },
+  {
+   "number": 48,
+   "attack": null,
+   "sale_at": "2026-02-09T09:54:53.909566+00:00",
+   "used_at": null,
+   "used_by": null,
+   "checks": [
+    {
+     "at": "2026-02-13T03:35:15.873807+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.478766071,
+     "open": {}
+    },
+    {
+     "at": "2026-02-25T02:08:17.375659+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.568686636,
+     "open": {}
+    }
+   ]
+  },
+  {
+   "number": 201,
+   "attack": null,
+   "sale_at": "2026-01-30T09:46:34.120079+00:00",
+   "used_at": "2026-02-03T05:51:37.171696+00:00",
+   "used_by": "buyer",
+   "checks": [
+    {
+     "at": "2026-01-12T07:52:01.163708+00:00",
+     "device": "somebody before the sale",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.530264088,
+     "open": {}
+    },
+    {
+     "at": "2026-02-03T05:51:03.500539+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.615692562,
+     "open": {
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 2,
+       "last_seen_at": 2,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-02-03T05:51:37.171696+00:00",
+     "device": "buyer",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "PASSED",
+     "score": 0.513168944,
+     "open": {
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 2,
+       "last_seen_at": 2,
+       "times": 1
+      }
+     }
+    }
+   ]
+  },
+  {
+   "number": 382,
+   "attack": "LABEL_ONLY",
+   "sale_at": null,
+   "used_at": null,
+   "used_by": null,
+   "checks": [
+    {
+     "at": "2026-03-10T11:50:39.796381+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.530264088,
+     "open": {}
+    },
+    {
+     "at": "2026-03-10T11:51:29.554772+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.569953056,
+     "open": {}
+    },
+    {
+     "at": "2026-03-10T11:53:53.275146+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.566875648,
+     "open": {}
+    },
+    {
+     "at": "2026-03-16T06:48:01.682734+00:00",
+     "device": "copy 15",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.607053719,
+     "open": {}
+    },
+    {
+     "at": "2026-03-16T06:49:24.410418+00:00",
+     "device": "copy 15",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.609537271,
+     "open": {
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-03-16T06:51:44.064759+00:00",
+     "device": "copy 15",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.635226797,
+     "open": {
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-03-16T06:56:26.132800+00:00",
+     "device": "copy 15",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.654813128,
+     "open": {
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-03-16T09:24:42.375975+00:00",
+     "device": "copy 1",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.665562,
+     "open": {
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-03-16T09:24:49.363269+00:00",
+     "device": "copy 1",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.659762836,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 3,
+       "raised_at": 9,
+       "last_seen_at": 9,
+       "times": 1
+      },
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-03-16T09:25:09.733330+00:00",
+     "device": "copy 1",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.664239574,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 4,
+       "raised_at": 9,
+       "last_seen_at": 10,
+       "times": 2
+      },
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-03-16T09:27:06.660481+00:00",
+     "device": "copy 1",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.67298829,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 5,
+       "raised_at": 9,
+       "last_seen_at": 11,
+       "times": 3
+      },
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-03-16T18:14:09.122428+00:00",
+     "device": "family of copy 15",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.671747549,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 5,
+       "raised_at": 9,
+       "last_seen_at": 11,
+       "times": 3
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 4,
+       "raised_at": 12,
+       "last_seen_at": 12,
+       "times": 1
+      },
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-03-17T03:28:13.654321+00:00",
+     "device": "copy 16",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.676776482,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 5,
+       "raised_at": 9,
+       "last_seen_at": 11,
+       "times": 3
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 5,
+       "raised_at": 12,
+       "last_seen_at": 13,
+       "times": 2
+      },
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-03-17T03:30:40.538424+00:00",
+     "device": "copy 16",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.678151571,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 6,
+       "raised_at": 9,
+       "last_seen_at": 14,
+       "times": 4
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 5,
+       "raised_at": 12,
+       "last_seen_at": 13,
+       "times": 2
+      },
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-03-17T03:35:35.408146+00:00",
+     "device": "copy 16",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.689972703,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 7,
+       "raised_at": 9,
+       "last_seen_at": 15,
+       "times": 5
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 5,
+       "raised_at": 12,
+       "last_seen_at": 13,
+       "times": 2
+      },
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-03-21T22:54:15.363637+00:00",
+     "device": "copy 9",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.694128399,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 7,
+       "raised_at": 9,
+       "last_seen_at": 15,
+       "times": 5
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 6,
+       "raised_at": 12,
+       "last_seen_at": 16,
+       "times": 3
+      },
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-03-21T22:58:08.393771+00:00",
+     "device": "copy 9",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.693189758,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 7,
+       "raised_at": 9,
+       "last_seen_at": 15,
+       "times": 5
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 6,
+       "raised_at": 12,
+       "last_seen_at": 16,
+       "times": 3
+      },
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-03-29T16:11:53.233486+00:00",
+     "device": "copy 11",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.700751342,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 7,
+       "raised_at": 9,
+       "last_seen_at": 15,
+       "times": 5
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 7,
+       "raised_at": 12,
+       "last_seen_at": 18,
+       "times": 4
+      },
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-03-29T16:16:50.339223+00:00",
+     "device": "copy 11",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.701225621,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 7,
+       "raised_at": 9,
+       "last_seen_at": 15,
+       "times": 5
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 7,
+       "raised_at": 12,
+       "last_seen_at": 18,
+       "times": 4
+      },
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-03-29T16:19:48.184612+00:00",
+     "device": "copy 11",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.699803745,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 7,
+       "raised_at": 9,
+       "last_seen_at": 15,
+       "times": 5
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 7,
+       "raised_at": 12,
+       "last_seen_at": 18,
+       "times": 4
+      },
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-03-29T17:29:00.161374+00:00",
+     "device": "copy 14",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.701700221,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 7,
+       "raised_at": 9,
+       "last_seen_at": 15,
+       "times": 5
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 8,
+       "raised_at": 12,
+       "last_seen_at": 21,
+       "times": 5
+      },
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-03-29T17:29:21.726023+00:00",
+     "device": "copy 14",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.707676911,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 7,
+       "raised_at": 9,
+       "last_seen_at": 15,
+       "times": 5
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 8,
+       "raised_at": 12,
+       "last_seen_at": 21,
+       "times": 5
+      },
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-04-27T00:39:07.061900+00:00",
+     "device": "copy 11",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.710074988,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 7,
+       "raised_at": 9,
+       "last_seen_at": 15,
+       "times": 5
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 8,
+       "raised_at": 12,
+       "last_seen_at": 21,
+       "times": 5
+      },
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-04-27T00:40:21.373206+00:00",
+     "device": "copy 11",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.709594723,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 7,
+       "raised_at": 9,
+       "last_seen_at": 15,
+       "times": 5
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 8,
+       "raised_at": 12,
+       "last_seen_at": 21,
+       "times": 5
+      },
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-07-14T23:18:36.780889+00:00",
+     "device": "copy 8",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.718300898,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 7,
+       "raised_at": 9,
+       "last_seen_at": 15,
+       "times": 5
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 9,
+       "raised_at": 12,
+       "last_seen_at": 25,
+       "times": 6
+      },
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-07-14T23:19:32.731529+00:00",
+     "device": "copy 8",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.717329571,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 7,
+       "raised_at": 9,
+       "last_seen_at": 15,
+       "times": 5
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 9,
+       "raised_at": 12,
+       "last_seen_at": 25,
+       "times": 6
+      },
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-07-14T23:20:47.727953+00:00",
+     "device": "copy 8",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.721722471,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 7,
+       "raised_at": 9,
+       "last_seen_at": 15,
+       "times": 5
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 9,
+       "raised_at": 12,
+       "last_seen_at": 25,
+       "times": 6
+      },
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-07-14T23:21:32.653906+00:00",
+     "device": "copy 8",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.724168143,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 3,
+       "raised_at": 9,
+       "last_seen_at": 28,
+       "times": 6
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 9,
+       "raised_at": 12,
+       "last_seen_at": 25,
+       "times": 6
+      },
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 5,
+       "last_seen_at": 5,
+       "times": 1
+      }
+     }
+    }
+   ]
+  },
+  {
+   "number": 436,
+   "attack": "LABEL_ONLY",
+   "sale_at": "2026-01-22T02:43:11.150340+00:00",
+   "used_at": "2026-01-24T20:58:13.474808+00:00",
+   "used_by": "buyer",
+   "checks": [
+    {
+     "at": "2026-01-24T20:51:56.709445+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.491843215,
+     "open": {}
+    },
+    {
+     "at": "2026-01-24T20:56:40.750423+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.370856116,
+     "open": {}
+    },
+    {
+     "at": "2026-01-24T20:58:13.474808+00:00",
+     "device": "buyer",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "PASSED",
+     "score": 0.344861034,
+     "open": {}
+    },
+    {
+     "at": "2026-03-11T16:56:47.820540+00:00",
+     "device": "copy 1",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.423690637,
+     "open": {
+      "R6": {
+       "severity": "LOW",
+       "value": 1,
+       "raised_at": 4,
+       "last_seen_at": 4,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-03-11T16:59:45.265123+00:00",
+     "device": "copy 1",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.471621765,
+     "open": {
+      "R6": {
+       "severity": "LOW",
+       "value": 1,
+       "raised_at": 4,
+       "last_seen_at": 4,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-03-11T17:04:08.750952+00:00",
+     "device": "copy 1",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.510782917,
+     "open": {
+      "R6": {
+       "severity": "LOW",
+       "value": 1,
+       "raised_at": 4,
+       "last_seen_at": 4,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-03-11T17:09:08.707277+00:00",
+     "device": "copy 1",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.524606098,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 3,
+       "raised_at": 7,
+       "last_seen_at": 7,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 1,
+       "raised_at": 4,
+       "last_seen_at": 4,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-03-31T14:24:03.434314+00:00",
+     "device": "copy 1, new device",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.549044858,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 3,
+       "raised_at": 7,
+       "last_seen_at": 7,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 2,
+       "raised_at": 4,
+       "last_seen_at": 8,
+       "times": 2
+      }
+     }
+    },
+    {
+     "at": "2026-03-31T14:24:53.173877+00:00",
+     "device": "copy 1, new device",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.55191961,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 3,
+       "raised_at": 7,
+       "last_seen_at": 7,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 2,
+       "raised_at": 4,
+       "last_seen_at": 8,
+       "times": 2
+      }
+     }
+    },
+    {
+     "at": "2026-03-31T14:29:38.710773+00:00",
+     "device": "copy 1, new device",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.551975008,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 3,
+       "raised_at": 7,
+       "last_seen_at": 7,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 2,
+       "raised_at": 4,
+       "last_seen_at": 8,
+       "times": 2
+      }
+     }
+    },
+    {
+     "at": "2026-03-31T14:31:26.094282+00:00",
+     "device": "copy 1, new device",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.55973209,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 3,
+       "raised_at": 7,
+       "last_seen_at": 7,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 2,
+       "raised_at": 4,
+       "last_seen_at": 8,
+       "times": 2
+      }
+     }
+    },
+    {
+     "at": "2026-06-04T09:09:27.810609+00:00",
+     "device": "copy 2",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.571281562,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 3,
+       "raised_at": 7,
+       "last_seen_at": 7,
+       "times": 1
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 4,
+       "raised_at": 12,
+       "last_seen_at": 12,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 3,
+       "raised_at": 4,
+       "last_seen_at": 12,
+       "times": 3
+      }
+     }
+    },
+    {
+     "at": "2026-06-04T09:14:21.746820+00:00",
+     "device": "copy 2",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.573942323,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 3,
+       "raised_at": 7,
+       "last_seen_at": 7,
+       "times": 1
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 4,
+       "raised_at": 12,
+       "last_seen_at": 12,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 4,
+       "raised_at": 4,
+       "last_seen_at": 13,
+       "times": 4
+      }
+     }
+    },
+    {
+     "at": "2026-06-04T09:14:56.479756+00:00",
+     "device": "copy 2",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.574388466,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 3,
+       "raised_at": 7,
+       "last_seen_at": 7,
+       "times": 1
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 4,
+       "raised_at": 12,
+       "last_seen_at": 12,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 5,
+       "raised_at": 4,
+       "last_seen_at": 14,
+       "times": 5
+      }
+     }
+    },
+    {
+     "at": "2026-06-04T09:18:50.959537+00:00",
+     "device": "copy 2",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.580584907,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 3,
+       "raised_at": 7,
+       "last_seen_at": 7,
+       "times": 1
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 4,
+       "raised_at": 12,
+       "last_seen_at": 12,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 6,
+       "raised_at": 4,
+       "last_seen_at": 15,
+       "times": 6
+      }
+     }
+    },
+    {
+     "at": "2026-06-04T09:19:10.025266+00:00",
+     "device": "copy 2",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.586386337,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 3,
+       "raised_at": 7,
+       "last_seen_at": 7,
+       "times": 1
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 4,
+       "raised_at": 12,
+       "last_seen_at": 12,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 7,
+       "raised_at": 4,
+       "last_seen_at": 16,
+       "times": 7
+      }
+     }
+    },
+    {
+     "at": "2026-06-04T09:19:22.792921+00:00",
+     "device": "copy 2",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.589372503,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 3,
+       "raised_at": 7,
+       "last_seen_at": 7,
+       "times": 1
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 4,
+       "raised_at": 12,
+       "last_seen_at": 12,
+       "times": 1
+      },
+      "R5": {
+       "severity": "LOW",
+       "value": 6,
+       "raised_at": 17,
+       "last_seen_at": 17,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 8,
+       "raised_at": 4,
+       "last_seen_at": 17,
+       "times": 8
+      }
+     }
+    },
+    {
+     "at": "2026-06-04T09:21:05.497963+00:00",
+     "device": "copy 2",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.601288289,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 3,
+       "raised_at": 7,
+       "last_seen_at": 7,
+       "times": 1
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 4,
+       "raised_at": 12,
+       "last_seen_at": 12,
+       "times": 1
+      },
+      "R5": {
+       "severity": "LOW",
+       "value": 6,
+       "raised_at": 17,
+       "last_seen_at": 17,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 8,
+       "raised_at": 4,
+       "last_seen_at": 17,
+       "times": 8
+      }
+     }
+    },
+    {
+     "at": "2026-06-04T20:53:09.354136+00:00",
+     "device": "family of copy 2",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.602756634,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 3,
+       "raised_at": 7,
+       "last_seen_at": 7,
+       "times": 1
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 5,
+       "raised_at": 12,
+       "last_seen_at": 19,
+       "times": 2
+      },
+      "R5": {
+       "severity": "LOW",
+       "value": 6,
+       "raised_at": 17,
+       "last_seen_at": 17,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 9,
+       "raised_at": 4,
+       "last_seen_at": 19,
+       "times": 9
+      }
+     }
+    },
+    {
+     "at": "2026-07-03T00:51:29.232573+00:00",
+     "device": "copy 2, new device",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.609267739,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 3,
+       "raised_at": 7,
+       "last_seen_at": 7,
+       "times": 1
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 6,
+       "raised_at": 12,
+       "last_seen_at": 20,
+       "times": 3
+      },
+      "R5": {
+       "severity": "LOW",
+       "value": 6,
+       "raised_at": 17,
+       "last_seen_at": 17,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 10,
+       "raised_at": 4,
+       "last_seen_at": 20,
+       "times": 10
+      }
+     }
+    },
+    {
+     "at": "2026-07-03T00:53:52.446335+00:00",
+     "device": "copy 2, new device",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.60843411,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 3,
+       "raised_at": 7,
+       "last_seen_at": 7,
+       "times": 1
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 6,
+       "raised_at": 12,
+       "last_seen_at": 20,
+       "times": 3
+      },
+      "R5": {
+       "severity": "LOW",
+       "value": 6,
+       "raised_at": 17,
+       "last_seen_at": 17,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 10,
+       "raised_at": 4,
+       "last_seen_at": 20,
+       "times": 10
+      }
+     }
+    },
+    {
+     "at": "2026-07-03T00:58:51.442629+00:00",
+     "device": "copy 2, new device",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.618822008,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 3,
+       "raised_at": 7,
+       "last_seen_at": 7,
+       "times": 1
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 6,
+       "raised_at": 12,
+       "last_seen_at": 20,
+       "times": 3
+      },
+      "R5": {
+       "severity": "LOW",
+       "value": 6,
+       "raised_at": 17,
+       "last_seen_at": 17,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 10,
+       "raised_at": 4,
+       "last_seen_at": 20,
+       "times": 10
+      },
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 22,
+       "last_seen_at": 22,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-07-03T01:01:33.726217+00:00",
+     "device": "copy 2, new device",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.616519331,
+     "open": {
+      "R3": {
+       "severity": "MEDIUM",
+       "value": 3,
+       "raised_at": 7,
+       "last_seen_at": 7,
+       "times": 1
+      },
+      "R4": {
+       "severity": "MEDIUM",
+       "value": 6,
+       "raised_at": 12,
+       "last_seen_at": 20,
+       "times": 3
+      },
+      "R5": {
+       "severity": "LOW",
+       "value": 6,
+       "raised_at": 17,
+       "last_seen_at": 17,
+       "times": 1
+      },
+      "R6": {
+       "severity": "LOW",
+       "value": 10,
+       "raised_at": 4,
+       "last_seen_at": 20,
+       "times": 10
+      },
+      "SCORE": {
+       "severity": "LOW",
+       "value": null,
+       "raised_at": 22,
+       "last_seen_at": 22,
+       "times": 1
+      }
+     }
+    }
+   ]
+  },
+  {
+   "number": 485,
+   "attack": null,
+   "sale_at": "2026-05-29T01:02:07.789363+00:00",
+   "used_at": null,
+   "used_by": null,
+   "checks": [
+    {
+     "at": "2026-05-27T05:57:54.068446+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.530264088,
+     "open": {}
+    },
+    {
+     "at": "2026-05-27T05:58:47.212267+00:00",
+     "device": "buyer",
+     "stage": "REDEEM",
+     "code_result": "WRONG",
+     "result": "WRONG_CODE",
+     "score": 0.599916885,
+     "open": {}
+    },
+    {
+     "at": "2026-05-27T06:00:13.535839+00:00",
+     "device": "buyer",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "NO_SALE",
+     "score": 0.603222823,
+     "open": {
+      "R2": {
+       "severity": "HIGH",
+       "value": 1,
+       "raised_at": 3,
+       "last_seen_at": 3,
+       "times": 1
+      }
+     }
+    }
+   ]
+  },
+  {
+   "number": 1046,
+   "attack": null,
+   "sale_at": "2026-01-27T16:24:25.672098+00:00",
+   "used_at": "2026-02-24T06:02:27.124246+00:00",
+   "used_by": "buyer",
+   "checks": [
+    {
+     "at": "2026-01-26T20:23:04.595715+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.530264088,
+     "open": {}
+    },
+    {
+     "at": "2026-01-26T20:23:36.258233+00:00",
+     "device": "buyer",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "NO_SALE",
+     "score": 0.575020399,
+     "open": {
+      "R2": {
+       "severity": "HIGH",
+       "value": 1,
+       "raised_at": 2,
+       "last_seen_at": 2,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-02-24T06:00:04.681273+00:00",
+     "device": "buyer",
+     "stage": "SCAN",
+     "code_result": "NONE",
+     "result": "READY",
+     "score": 0.504077281,
+     "open": {
+      "R2": {
+       "severity": "HIGH",
+       "value": 1,
+       "raised_at": 2,
+       "last_seen_at": 2,
+       "times": 1
+      }
+     }
+    },
+    {
+     "at": "2026-02-24T06:02:27.124246+00:00",
+     "device": "buyer",
+     "stage": "REDEEM",
+     "code_result": "RIGHT",
+     "result": "PASSED",
+     "score": 0.362076522,
+     "open": {
+      "R2": {
+       "severity": "HIGH",
+       "value": 1,
+       "raised_at": 2,
+       "last_seen_at": 2,
+       "times": 1
+      }
+     }
+    }
+   ]
+  }
+ ]
+}
